@@ -48,7 +48,6 @@ import torch.nn.functional as F
 import torch.utils.checkpoint
 from torch import Tensor
 from torch.autograd import Function
-from torch.jit import script
 
 module_logger = logging.getLogger(__name__)
 
@@ -201,9 +200,8 @@ class Entmoid15(Function):
         return output
 
     @staticmethod
-    @script
     def _forward(x: Tensor) -> Tensor:
-        """JIT-compiled closed-form forward pass for Entmoid15 (1.5-entmax over [x, 0])."""
+        """Closed-form forward pass for Entmoid15 (1.5-entmax over [x, 0])."""
         x_abs, is_pos = abs(x), x >= 0
         tau = (x_abs + torch.sqrt(F.relu(8 - x_abs**2))) / 2
         tau.masked_fill_(tau <= x_abs, 2.0)
@@ -216,9 +214,8 @@ class Entmoid15(Function):
         return Entmoid15._backward(ctx.saved_tensors[0], grad_output)
 
     @staticmethod
-    @script
     def _backward(output: Tensor, grad_output: Tensor) -> Tensor:
-        """JIT-compiled closed-form gradient computation for Entmoid15."""
+        """Closed-form gradient computation for Entmoid15."""
         gppr0, gppr1 = output.sqrt(), (1 - output).sqrt()
         grad_input = grad_output * gppr0
         q = grad_input / (gppr0 + gppr1)
