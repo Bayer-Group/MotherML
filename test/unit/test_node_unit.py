@@ -619,6 +619,7 @@ def test_tree_dropout_preserves_mean_and_masks_gradients():
     torch.testing.assert_close(features.grad, dropped)
     torch.testing.assert_close(dropped[:, ::2], dropped[:, 1::2])
     assert float((dropped == 0).float().mean()) == pytest.approx(0.25, abs=0.006)
+    dropped = dropped.detach()
     assert float(dropped.mean()) == pytest.approx(1.0, abs=0.01)
     assert float(dropped.var(unbiased=False)) == pytest.approx(0.25 / 0.75, abs=0.01)
 

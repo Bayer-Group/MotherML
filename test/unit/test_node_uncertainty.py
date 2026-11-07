@@ -704,6 +704,7 @@ def test_flow_dropout_overrides_restore_on_sampling_error(tiny_regression_data, 
         assert component.tree_dropout == 0.0
 
 
+@pytest.mark.filterwarnings("ignore:You set iterator_valid__shuffle=True:UserWarning")
 @pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
 @pytest.mark.parametrize("invalid_iterator", ["shuffle", "drop_last", "sampler"])
 def test_mc_dropout_rejects_misaligned_inference_rows(tiny_regression_data, model_class, invalid_iterator):
@@ -726,6 +727,7 @@ def test_mc_dropout_rejects_misaligned_inference_rows(tiny_regression_data, mode
     assert all(not module.training for module in model.module_.modules())
 
 
+@pytest.mark.filterwarnings("ignore:You set iterator_valid__shuffle=True:UserWarning")
 @pytest.mark.parametrize("return_quantiles", [False, True])
 def test_flow_mc_dropout_rejects_shuffled_rows(tiny_regression_data, return_quantiles):
     pytest.importorskip("zuko")
@@ -810,6 +812,7 @@ def test_inference_rejects_reordered_batch_sampler(tiny_regression_data):
         model.predict(inputs)
 
 
+@pytest.mark.filterwarnings("ignore:You set iterator_valid__shuffle=True:UserWarning")
 @pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
 @pytest.mark.parametrize("option", ["shuffle", "drop_last"])
 def test_fit_validation_allows_shuffled_rows(tiny_regression_data, model_class, option):
