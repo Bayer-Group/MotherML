@@ -394,7 +394,12 @@ class InputOutputShapeSetter(skorch.callbacks.Callback):
 
             return continuous_cols, categorical_cols
         else:
-            # For numpy arrays, treat all as continuous (backward compatibility)
+            if self.categorical_columns:
+                raise ValueError(
+                    f"cat_features={list(self.categorical_columns)} names columns, but the features are an array "
+                    "without column names. Pass a pandas DataFrame with those columns."
+                )
+            # Arrays have no column names, so every feature is continuous.
             n_features: int = X.shape[1] if hasattr(X, "shape") else len(X[0])
             self.feature_names_ = [f"feature_{i}" for i in range(n_features)]
             return self.feature_names_.copy(), []
@@ -488,12 +493,13 @@ class InputOutputShapeSetter(skorch.callbacks.Callback):
             output_dim: int = y.shape[1]
             target_type: str = "multi_target"
         elif "classifier" in str(type(net)).lower():
-            # Classification: count unique classes
-            if hasattr(y, "numpy"):
-                y_array: npt.NDArray[Any] = y.numpy()
+            # Continued training may see a batch without every class; the fitted label encoder knows them all.
+            target_encoder = getattr(net, "target_encoder_", None)
+            if target_encoder is not None:
+                output_dim: int = len(target_encoder.classes_)
             else:
-                y_array: npt.NDArray[Any] = np.asarray(y)
-            output_dim: int = len(np.unique(y_array))
+                y_array: npt.NDArray[Any] = y.numpy() if hasattr(y, "numpy") else np.asarray(y)
+                output_dim = len(np.unique(y_array))
             target_type: str = "single_target"
         else:
             # Single-dimensional output (single regression target)
@@ -579,79 +585,8 @@ class LossFunctionSetter(skorch.callbacks.Callback):
 
 
 # ==============================================================================
-# NODE BACKBONE - DEPENDS ON DENSE ODST BLOCK AND EMBEDDING
+# NODE HEADS AND MODULE
 # ==============================================================================
-
-
-class NODEBackbone(nn.Module):
-    """NODE backbone: assembles Embedding + Dense ODST Block from a config namespace.
-
-    This class is used internally by ``NODEModel`` (PyTorch Tabular style) and
-    constructs the core computation graph:  Dense ODST layers with sparse
-    activation functions.  Embedding is built lazily via ``_build_embedding_layer``.
-
-    Args:
-        config: Namespace / object with attributes:
-            ``continuous_dim``, ``embedded_cat_dim``, ``embedding_dims``,
-            ``embedding_dropout``, ``batch_norm_continuous_input``,
-            ``num_trees``, ``num_layers``, ``output_dim``,
-            ``additional_tree_output_dim``, ``max_layers_retained``,
-            ``input_dropout``, ``depth``, ``choice_function``,
-            ``bin_function``, ``initialize_response``,
-            ``initialize_selection_logits``, ``threshold_init_beta``,
-            ``threshold_init_cutoff``.
-                Optional ``tree_chunk_size`` defaults to 256; ``None`` disables tree chunking.
-    """
-
-    def __init__(self, config: Any, **kwargs: Any) -> None:
-        """Build the Dense ODST block (and its activation/binning functions) from `config`."""
-        super().__init__()
-        self.hparams = config
-
-        self.hparams.node_input_dim = (self.hparams.continuous_dim or 0) + (self.hparams.embedded_cat_dim or 0)
-
-        choice_func, bin_func = _resolve_node_activation_functions(
-            self.hparams.choice_function, self.hparams.bin_function
-        )
-
-        self.dense_block = DenseODSTBlock(
-            input_dim=self.hparams.node_input_dim,
-            num_trees=self.hparams.num_trees,
-            num_layers=self.hparams.num_layers,
-            tree_output_dim=self.hparams.output_dim + self.hparams.additional_tree_output_dim,
-            max_layers_retained=self.hparams.max_layers_retained,
-            input_dropout=self.hparams.input_dropout,
-            depth=self.hparams.depth,
-            choice_function=choice_func,
-            bin_function=bin_func,
-            initialize_response_=getattr(nn.init, self.hparams.initialize_response + "_"),
-            initialize_selection_logits_=getattr(nn.init, self.hparams.initialize_selection_logits + "_"),
-            threshold_init_beta=self.hparams.threshold_init_beta,
-            threshold_init_cutoff=self.hparams.threshold_init_cutoff,
-            tree_chunk_size=getattr(self.hparams, "tree_chunk_size", 256),
-        )
-        self.output_dim = self.hparams.output_dim + self.hparams.additional_tree_output_dim
-
-    def _build_embedding_layer(self) -> Embedding1dLayer:
-        """Create the embedding layer for continuous + categorical features."""
-        return Embedding1dLayer(
-            continuous_dim=self.hparams.continuous_dim,
-            categorical_embedding_dims=self.hparams.embedding_dims,
-            embedding_dropout=self.hparams.embedding_dropout,
-            batch_norm_continuous_input=self.hparams.batch_norm_continuous_input,
-        )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Pass features through the Dense ODST Block.
-
-        Args:
-            x: Embedded features ``[batch_size, node_input_dim]``.
-
-        Returns:
-            Tree outputs ``[batch_size, num_layers * num_trees, tree_output_dim]``.
-        """
-        x = self.dense_block(x)
-        return x
 
 
 # Note: MLPHead and FlowHead are imported from standalone modules.
@@ -675,120 +610,6 @@ class LinearHead(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Flatten ``[batch, trees, dim]`` → ``[batch, trees*dim]`` and project."""
         return self.net(x.reshape(x.shape[0], -1))
-
-
-class NODEModel(nn.Module):
-    """Full NODE model following PyTorch Tabular conventions.
-
-    Composes ``embedding_layer → backbone (Dense ODST) → head`` and
-    supports data-aware initialization of ODST thresholds.
-
-    Note:
-        This class is **not** used by the sklearn-compatible wrappers
-        (``NODEClassifier`` / ``NODERegressor``).  Those use
-        ``CompletePyTorchTabularNODE`` directly.  This class exists for
-        PyTorch Tabular integration.
-    """
-
-    def __init__(self, config: Any, **kwargs: Any) -> None:
-        """Store the config namespace and build the embedding/backbone/head submodules."""
-        super().__init__()
-        self.hparams = config
-        self._build_network()
-
-    def data_aware_initialization(self, datamodule: Any) -> None:
-        """Performs data-aware initialization for NODE."""
-        module_logger.info(
-            "Data Aware Initialization of NODE using a forward pass with "
-            f"{self.hparams.data_aware_init_batch_size} batch size...."
-        )
-        # Need a big batch to initialize properly
-        alt_loader = datamodule.train_dataloader(batch_size=self.hparams.data_aware_init_batch_size)
-        batch = next(iter(alt_loader))
-        for k, v in batch.items():
-            if isinstance(v, list) and (len(v) == 0):
-                continue
-            if not isinstance(v, list) and hasattr(v, "to"):
-                batch[k] = v.to(self.device)
-
-        # single forward pass to initialize the ODST
-        with torch.no_grad():
-            self(batch)
-
-    @property
-    def backbone(self) -> NODEBackbone:
-        """The Dense ODST backbone submodule."""
-        return self._backbone
-
-    @property
-    def embedding_layer(self) -> Embedding1dLayer:
-        """The continuous/categorical embedding submodule."""
-        return self._embedding_layer
-
-    @property
-    def head(self) -> nn.Module:
-        """The prediction head submodule (subset/linear/mlp/flow)."""
-        return self._head
-
-    def _build_network(self) -> None:
-        """Construct the backbone, embedding layer, and head, and wire them onto this module."""
-        self._backbone = NODEBackbone(self.hparams)
-        # Embedding Layer
-        self._embedding_layer = self._backbone._build_embedding_layer()
-        # Build the appropriate head based on head_type
-        self._head = self._build_head()
-
-    def _build_head(self) -> nn.Module:
-        """Build the appropriate head based on head_type configuration."""
-        head_type = getattr(self.hparams, "head_type", "subset")
-
-        # Calculate head input dimension
-        # Tree outputs are: [batch_size, num_layers, num_trees, total_output_dim]
-        # Head input is the flattened tree outputs: num_layers * num_trees * total_output_dim
-        head_input_dim = self.hparams.num_layers * self.hparams.num_trees * self.hparams.total_output_dim
-        head_output_dim = self.hparams.output_dim
-
-        if head_type == "subset":
-            # Original NODE behavior - subset and mean
-            return Lambda(self.subset)
-        elif head_type == "linear":
-            # Linear head (tree dropout applied before head)
-            return LinearHead(head_input_dim, head_output_dim)
-        elif head_type == "mlp":
-            mlp_hidden_dims = getattr(self.hparams, "mlp_hidden_dims", None)
-            mlp_dropout = getattr(self.hparams, "mlp_dropout", 0)
-            return MLPHead(head_input_dim, head_output_dim, mlp_hidden_dims, dropout=mlp_dropout, norm="none")
-        elif head_type == "flow":
-            # Flow head for probabilistic regression (tree dropout applied before head)
-            flow_type = getattr(self.hparams, "flow_type", "NSF")
-            flow_transforms = getattr(self.hparams, "flow_transforms", 3)
-            flow_bins = getattr(self.hparams, "flow_bins", 8)
-            flow_degree = getattr(self.hparams, "flow_degree", 16)
-            flow_signal = getattr(self.hparams, "flow_signal", 16)
-            flow_components = getattr(self.hparams, "flow_components", 8)
-            return FlowHead(
-                head_input_dim,
-                head_output_dim,
-                flow_type=flow_type,
-                flow_transforms=flow_transforms,
-                flow_bins=flow_bins,
-                flow_degree=flow_degree,
-                flow_signal=flow_signal,
-                flow_components=flow_components,
-            )
-        else:
-            raise ValueError(f"Unsupported head_type: {head_type}")
-
-    def subset(self, x: torch.Tensor) -> torch.Tensor:
-        """Subset head: slice first ``output_dim`` dims and average across trees."""
-        return x[..., : self.hparams.output_dim].mean(dim=-2)
-
-    def forward(self, x_dict: Dict[str, Optional[torch.Tensor]]) -> torch.Tensor:
-        """Embedding → backbone → head."""
-        x = self.embedding_layer(x_dict)
-        x = self.backbone(x)
-        x = self.head(x)
-        return x
 
 
 class CompletePyTorchTabularNODE(nn.Module):
@@ -1336,6 +1157,20 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
         """Convert targets to the dtype the criterion expects; implemented by each estimator."""
         raise NotImplementedError
 
+    def _has_fitted_encoders(self) -> bool:
+        """Whether a trained module and its feature encoders exist."""
+        return bool(self.initialized_) and hasattr(self, "feature_names_")
+
+    def _prepare_training_data(self, X: Any, y: Any, *, keep_encoders: bool) -> Tuple[npt.NDArray[Any], Any]:
+        """Encode raw training data, refitting the feature and target encoders unless ``keep_encoders``.
+
+        Continued training keeps the fitted encoders so category embeddings and class indices keep their meaning.
+        """
+        if keep_encoders:
+            self.batch_size = validate_batch_size(self.batch_size)
+            return self._prepare_input_data(X), self._prepare_fit_y(y, fit_encoder=False)
+        return self._prepare_fit_X(X), self._prepare_fit_y(y, fit_encoder=True)
+
     def partial_fit(self, X: Any, y: Any = None, classes: Any = None, **fit_params: Any) -> "_BaseNODEEstimator":
         """Continue training on raw inputs, encoding them like :meth:`fit`.
 
@@ -1343,9 +1178,7 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
         the learned embeddings keep their meaning.
         """
         if fit_params.get("_routing_method") != "fit":  # fit() has already prepared X and y
-            fitted = self.initialized_ and hasattr(self, "feature_names_")
-            X = self._prepare_input_data(X) if fitted else self._prepare_fit_X(X)
-            y = self._prepare_fit_y(y, fit_encoder=not fitted)
+            X, y = self._prepare_training_data(X, y, keep_encoders=self._has_fitted_encoders())
         return super().partial_fit(X, y, classes=classes, **fit_params)  # type: ignore[no-any-return]
 
     def _build_skorch_init_params(
@@ -2556,8 +2389,7 @@ class NODERegressor(_BaseNODEEstimator):
         fitted estimator before continued training. Scaling may improve density
         fit without improving the sampled-mode predictions returned by ``predict``.
         """
-        X = self._prepare_fit_X(X)
-        y = self._prepare_fit_y(y, fit_encoder=True)
+        X, y = self._prepare_training_data(X, y, keep_encoders=self.warm_start and self._has_fitted_encoders())
         return super().fit(X, y, **fit_params)  # type: ignore
 
     def _prepare_fit_y(self, y: Any, *, fit_encoder: bool) -> npt.NDArray[np.float32]:
@@ -3742,8 +3574,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
         **fit_params: Any,
     ) -> "NODEClassifier":
         """Enhanced fit method with DataFrame support."""
-        X = self._prepare_fit_X(X)
-        y = self._prepare_fit_y(y, fit_encoder=True)
+        X, y = self._prepare_training_data(X, y, keep_encoders=self.warm_start and self._has_fitted_encoders())
         return super().fit(X, y, **fit_params)  # type: ignore
 
     def _prepare_fit_y(self, y: Any, *, fit_encoder: bool) -> npt.NDArray[Any]:

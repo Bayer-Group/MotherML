@@ -1413,6 +1413,42 @@ def test_partial_fit_encodes_dataframes_and_keeps_encoders(model_class):
         assert model.classes_.tolist() == ["no", "yes"]
 
 
+@pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
+def test_warm_start_fit_keeps_encoders_and_cold_fit_refits(model_class):
+    features = _categorical_frame()
+    targets = np.where(np.arange(24) % 2, "yes", "no") if model_class is NODEClassifier else np.arange(24.0)
+    model = model_class(cat_features=["category"], warm_start=True, **_TINY_NODE).fit(features, targets)
+    embeddings = model.module_.embedding_layer.cat_embedding_layers[0].weight
+    # A subset with fewer categories and a single class would shift every code if the encoders were refitted.
+    subset = (features["category"] != 10).to_numpy() & (np.arange(24) % 2 == 1)
+
+    model.fit(features[subset], targets[subset])
+
+    assert model.label_encoders_["category"].classes_.tolist() == ["1", "10", "2"]
+    assert model.module_.embedding_layer.cat_embedding_layers[0].weight is embeddings
+    if model_class is NODEClassifier:
+        assert model.classes_.tolist() == ["no", "yes"]
+
+    model.partial_fit(features[subset], targets[subset])
+    assert model.module_.embedding_layer.cat_embedding_layers[0].weight is embeddings
+
+    cold_subset = features["category"] != 10
+    model.set_params(warm_start=False).fit(features[cold_subset], targets[cold_subset])
+
+    assert model.label_encoders_["category"].classes_.tolist() == ["1", "2"]
+
+
+@pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
+def test_cat_features_with_numpy_input_raises(model_class):
+    features = _categorical_frame()
+    model = model_class(cat_features=["category"], **_TINY_NODE)
+
+    with pytest.raises(ValueError, match="pandas DataFrame"):
+        model.fit(features.to_numpy(), np.arange(24) % 2)
+    with pytest.raises(ValueError, match="pandas DataFrame"):
+        model.partial_fit(features.to_numpy(), np.arange(24) % 2)
+
+
 @pytest.mark.parametrize(
     "model_class, targets, expected_width",
     [
