@@ -9,6 +9,8 @@ Note: All tests in this module are marked as 'serial' to prevent parallel execut
 issues with PyTorch and multiprocessing.
 """
 
+import pickle
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -1335,6 +1337,141 @@ def test_custom_categorical_callback_is_independent_after_clone():
 
     np.testing.assert_array_equal(model.label_encoders_["category"].classes_, expected_classes)
     assert model.module_.embedding_layer.cat_embedding_layers is not None
+
+
+_TINY_NODE = dict(num_trees=4, depth=2, max_epochs=1, batch_size=8, device="cpu", verbose=0)
+
+
+def _categorical_frame():
+    rng = np.random.default_rng(0)
+    return pd.DataFrame({"measure": rng.normal(size=24), "category": [1, 2, 10] * 8})
+
+
+@pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
+def test_numpy_and_float_inputs_reuse_fitted_category_encoding(model_class):
+    features = _categorical_frame()
+    model = model_class(cat_features=["category"], **_TINY_NODE).fit(features, np.arange(24) % 2)
+    output = model.predict_proba if model_class is NODEClassifier else model.predict
+    expected = output(features)
+
+    np.testing.assert_allclose(output(features.to_numpy()), expected)
+    # One NaN promotes an int column to float; integral floats must keep their category codes.
+    np.testing.assert_allclose(output(features.astype({"category": float})), expected)
+    prepared = model._prepare_data_for_node(features.to_numpy())
+    np.testing.assert_array_equal(prepared[:, 1], model.label_encoders_["category"].transform(["1", "2", "10"] * 8))
+    assert model._prepare_data_for_node(prepared) is prepared
+
+
+def test_get_params_and_clone_exclude_fitted_state():
+    features = _categorical_frame()
+    model = NODERegressor(cat_features=["category"], **_TINY_NODE).fit(features, np.arange(24, dtype=np.float32))
+
+    params = model.get_params()
+    assert not [name for name in params if name.startswith("_")]
+    assert not any(isinstance(value, pd.DataFrame) for value in vars(model).values())
+    cloned = clone(model)
+    assert not hasattr(cloned, "module_")
+    assert cloned.get_params(deep=False).keys() == model.get_params(deep=False).keys()
+    np.testing.assert_allclose(pickle.loads(pickle.dumps(model)).predict(features), model.predict(features))
+
+
+@pytest.mark.parametrize("callbacks", [None, []])
+def test_set_params_callbacks_keeps_required_callbacks(callbacks):
+    model = NODERegressor(**_TINY_NODE).set_params(callbacks=callbacks)
+
+    assert model.get_params()["callbacks"] == callbacks
+    model.fit(np.random.default_rng(0).normal(size=(24, 2)).astype(np.float32), np.arange(24, dtype=np.float32))
+    assert model.module_.input_dim == 2
+
+
+def test_classifier_rejects_bce_losses_for_label_targets():
+    features = np.random.default_rng(0).normal(size=(24, 2)).astype(np.float32)
+    labels = np.arange(24) % 2
+
+    with pytest.raises(ValueError, match="CrossEntropyLoss"):
+        NODEClassifier(criterion=nn.BCEWithLogitsLoss, **_TINY_NODE).fit(features, labels)
+    with pytest.raises(ValueError, match="BCEWithLogitsLoss instead"):
+        NODEClassifier(criterion=nn.BCELoss, **_TINY_NODE).fit(features, np.c_[labels, 1 - labels])
+    multilabel = NODEClassifier(criterion=nn.BCEWithLogitsLoss, **_TINY_NODE).fit(features, np.c_[labels, 1 - labels])
+    assert multilabel.predict(features).shape == (24, 2)
+
+
+@pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
+def test_partial_fit_encodes_dataframes_and_keeps_encoders(model_class):
+    features = _categorical_frame()
+    targets = np.where(np.arange(24) % 2, "yes", "no") if model_class is NODEClassifier else np.arange(24.0)
+    model = model_class(cat_features=["category"], **_TINY_NODE).partial_fit(features, targets)
+    classes = model.label_encoders_["category"].classes_.copy()
+    embeddings = model.module_.embedding_layer.cat_embedding_layers[0].weight
+
+    model.partial_fit(features.iloc[:8], targets[:8])
+
+    np.testing.assert_array_equal(model.label_encoders_["category"].classes_, classes)
+    assert model.module_.embedding_layer.cat_embedding_layers[0].weight is embeddings
+    assert len(model.predict(features)) == len(features)
+    if model_class is NODEClassifier:
+        assert model.classes_.tolist() == ["no", "yes"]
+
+
+@pytest.mark.parametrize(
+    "model_class, targets, expected_width",
+    [
+        (NODERegressor, np.zeros(10), 256 * (1 + 3)),
+        (NODEClassifier, np.arange(10) % 5, 256 * (5 + 3)),
+        (NODEClassifier, np.zeros((10, 2)), 256 * (2 + 3)),
+    ],
+)
+def test_mlp_search_space_scales_with_head_input_and_tunes_depth(model_class, targets, expected_width):
+    import optuna
+
+    trial = optuna.create_study().ask()
+    suggested = {"num_layers": 1, "num_trees": 256, "additional_tree_output_dim": 3}
+    model_class(head_type="mlp")._suggest_mlp_params(trial, dict(suggested), "", targets)
+
+    width = trial.distributions["mlp_hidden_dim_1"]
+    assert width.low == max(64, expected_width // 10)
+    assert width.high <= expected_width // 2
+    assert "mlp_num_layers" in trial.params
+
+    custom_trial = optuna.create_study().ask()
+    params = model_class(head_type="mlp", mlp_hidden_dims=[12, 6])._suggest_mlp_params(
+        custom_trial, dict(suggested), "", targets
+    )
+    assert "mlp_num_layers" not in custom_trial.params
+    assert len(params["mlp_hidden_dims"]) == 2
+
+
+def test_mlp_search_space_caps_hidden_width():
+    import optuna
+
+    trial = optuna.create_study().ask()
+    suggested = {"num_layers": 1, "num_trees": 2048, "additional_tree_output_dim": 3}
+    NODEClassifier(head_type="mlp")._suggest_mlp_params(trial, suggested, "", np.arange(20) % 10)
+
+    assert trial.distributions["mlp_hidden_dim_1"].high <= 4096
+
+
+def test_classifier_rejects_flow_head_in_set_params():
+    with pytest.raises(ValueError, match="not supported for classification"):
+        NODEClassifier().set_params(head_type="flow")
+
+
+def test_single_target_predictions_are_one_dimensional():
+    features = np.random.default_rng(0).normal(size=(24, 2)).astype(np.float32)
+    model = NODERegressor(**_TINY_NODE).fit(features, features[:, 0])
+
+    assert model.predict(features).shape == (24,)
+    two_targets = NODERegressor(**_TINY_NODE).fit(features, features)
+    assert two_targets.predict(features).shape == (24, 2)
+
+
+def test_set_params_mlp_hidden_dims_none_matches_constructor_default():
+    model = NODERegressor(head_type="mlp", num_trees=256, depth=2, mlp_hidden_dims=[12])
+
+    model.set_params(mlp_hidden_dims=None)
+
+    assert model.get_params()["mlp_hidden_dims"] == [128, 64, 32]
+    assert clone(model).get_params()["mlp_hidden_dims"] == [128, 64, 32]
 
 
 @pytest.mark.parametrize(

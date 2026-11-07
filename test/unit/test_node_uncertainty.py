@@ -152,6 +152,31 @@ def test_node_flow_quantiles_available():
     assert (np.diff(q, axis=1) >= -1e-4).all()
 
 
+def test_flow_quantile_levels_and_cost(monkeypatch):
+    """predict_quantiles returns exactly the requested levels without the uncertainty decomposition."""
+    pytest.importorskip("zuko")
+    X_train, X_test, y_train, _ = _regression_data()
+    reg = NODERegressor(
+        head_type="flow",
+        flow_type="NICE",
+        input_dropout=0.1,
+        num_trees=8,
+        depth=2,
+        max_epochs=1,
+        device="cpu",
+        verbose=0,
+    ).fit(X_train, y_train)
+
+    _, merged = reg.predict_uncertainty(X_test[:8], return_quantiles=True, quantiles=[0.9, 0.1], num_samples=20)
+    assert merged.shape == (8, 5)  # sorted({0.1, 0.9} | {0.25, 0.5, 0.75})
+
+    def fail(*args, **kwargs):
+        raise AssertionError("predict_quantiles must not run the combined-uncertainty decomposition")
+
+    monkeypatch.setattr(reg, "predict_with_combined_uncertainty", fail)
+    assert reg.predict_quantiles(X_test[:8], quantiles=[0.9, 0.1], num_samples=20).shape == (8, 2)
+
+
 def test_predict_uncertainty_warns_when_all_dropouts_zero():
     """NODE emits a warning when MC-dropout uncertainty is requested with dropout=0."""
     X_train, X_test, y_train, _ = _regression_data()
@@ -171,6 +196,38 @@ def test_predict_uncertainty_warns_when_all_dropouts_zero():
 
     with pytest.warns(UserWarning, match="MC-dropout repeats are deterministic"):
         _ = reg.predict_uncertainty(X_test, num_samples=16)
+
+
+def test_classifier_predict_uncertainty_warns_when_all_dropouts_zero():
+    X_train, X_test, y_train, _ = _classification_data()
+    clf = NODEClassifier(
+        input_dropout=0.0, tree_dropout=0.0, num_trees=8, depth=2, max_epochs=1, device="cpu", verbose=0
+    ).fit(X_train, y_train)
+
+    with pytest.warns(UserWarning, match="MC-dropout repeats are deterministic"):
+        clf.predict_uncertainty(X_test[:8], num_samples=4)
+
+
+def test_flow_dropout_pred_column_is_predict_mode(monkeypatch):
+    pytest.importorskip("zuko")
+    X_train, X_test, y_train, _ = _regression_data()
+    reg = NODERegressor(
+        head_type="flow",
+        flow_type="NICE",
+        input_dropout=0.1,
+        num_trees=8,
+        depth=2,
+        max_epochs=1,
+        device="cpu",
+        verbose=0,
+    ).fit(X_train, y_train)
+    mode = np.arange(8, dtype=np.float32)
+    monkeypatch.setattr(reg, "predict", lambda X, num_samples=1000: mode)
+
+    frame = reg.predict_uncertainty(X_test[:8], num_samples=4, num_flow_samples=8)
+
+    np.testing.assert_array_equal(frame["pred"], mode)
+    assert not np.array_equal(frame["mean_predictions"], mode)
 
 
 def test_predict_uncertainty_dropout_overrides_are_temporary():
@@ -397,6 +454,7 @@ def test_flow_sampling_controls_are_forwarded(monkeypatch):
         }
 
     monkeypatch.setattr(model, "predict_with_combined_uncertainty", combined)
+    monkeypatch.setattr(model, "predict", lambda features, num_samples=1000: np.zeros(len(features)))
     model.predict_uncertainty(np.zeros((2, 1), dtype=np.float32), num_mc_samples=3, num_flow_samples=17)
 
     assert calls[0]["num_mc_samples"] == 3
@@ -730,7 +788,7 @@ def test_inference_accepts_ordered_custom_sampling(tiny_regression_data, samplin
     with torch.no_grad():
         expected = model._to_target_units(model.module_(torch.from_numpy(inputs)).numpy())
 
-    np.testing.assert_allclose(model.predict(inputs), expected, rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(model.predict(inputs), expected.ravel(), rtol=1e-5, atol=1e-6)
 
 
 def test_inference_rejects_reordered_batch_sampler(tiny_regression_data):
@@ -948,7 +1006,10 @@ def test_mc_passes_keep_rows_aligned_with_changing_batch_sizes(tiny_regression_d
     # Classifiers leave mean_predictions unset; the probability is in proba_1.
     column = "proba_1" if task == "classification" else "mean_predictions"
     np.testing.assert_allclose(result[column], expected, atol=1e-4)
-    assert batches.iterations == (1 if task == "classification" else 2)
+    if task == "flow":
+        np.testing.assert_allclose(result["pred"], inputs[:, 0], atol=1e-4)
+    # Flow heads read the data for quantiles, the MC-dropout passes and the deterministic mode.
+    assert batches.iterations == {"classification": 1, "regression": 2, "flow": 3}[task]
     assert all(not module.training for module in model.module_.modules())
 
 

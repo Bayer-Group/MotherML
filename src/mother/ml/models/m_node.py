@@ -93,6 +93,7 @@ References:
 import copy
 import logging
 import warnings
+import weakref
 from contextlib import contextmanager
 from functools import partial
 from inspect import signature
@@ -175,6 +176,10 @@ module_logger = logging.getLogger(__name__)
 # where ``self`` is not yet available.  Shared across NODERegressor and NODEClassifier.
 DEFAULT_QUANTILES: list[float] = [0.25, 0.5, 0.75]
 
+_DEFAULT_MLP_HIDDEN_DIMS: Tuple[int, ...] = (128, 64, 32)
+# Upper bound for the tuned first MLP width; multiclass heads would otherwise reach >100M-parameter layers.
+_MAX_TUNED_MLP_HIDDEN_DIM: int = 4096
+
 # Fixed early-stopping patience used when a validation split is active.
 # Defined at module level rather than as an ``__init__`` parameter because it is
 # a project-wide convention, not a per-instance tunable.
@@ -186,6 +191,22 @@ _INFERENCE_ROW_ERROR = (
     "reset custom sampling with iterator_valid__sampler=None and iterator_valid__batch_sampler=None. "
     "Custom iterators and collate functions must preserve row order and batch length."
 )
+
+
+def _category_key(value: Any) -> str:
+    """Map a category value to its encoder key; integral numbers share one key across dtypes."""
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value))
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    if isinstance(value, (float, np.floating)) and np.isfinite(value) and float(value).is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _category_keys(values: pd.Series) -> pd.Series:
+    """Encoder keys for a categorical column, so ``1``, ``1.0`` and ``np.int64(1)`` match."""
+    return values.astype(object).map(_category_key)
 
 
 class _IndexedInferenceDataset(torch.utils.data.Dataset):
@@ -326,6 +347,13 @@ class InputOutputShapeSetter(skorch.callbacks.Callback):
         self.categorical_columns_: List[str] = []
         self.categorical_embedding_dims_: List[Tuple[int, int]] = []
         self.feature_names_: List[str] = []
+        self._last_prepared: Optional[weakref.ref] = None
+
+    def __getstate__(self) -> Dict[str, Any]:
+        """Drop the weak reference to the last prepared batch, which cannot be pickled."""
+        state = self.__dict__.copy()
+        state["_last_prepared"] = None
+        return state
 
     def _detect_feature_types(self, X: Union[pd.DataFrame, npt.NDArray[np.float32]]) -> Tuple[List[str], List[str]]:
         """Split features into continuous vs categorical based on explicit declaration.
@@ -384,7 +412,7 @@ class InputOutputShapeSetter(skorch.callbacks.Callback):
             for col in self.categorical_columns_:
                 # Create and fit label encoder
                 le: LabelEncoder = LabelEncoder()
-                le.fit(X[col].astype(str))  # Convert to string to handle mixed types
+                le.fit(_category_keys(X[col]))
                 self.label_encoders_[col] = le
 
                 # Calculate embedding dimension
@@ -393,14 +421,32 @@ class InputOutputShapeSetter(skorch.callbacks.Callback):
                 self.categorical_embedding_dims_.append((n_categories + 1, embedding_dim))
 
     def _prepare_data_for_node(self, X: Union[pd.DataFrame, npt.NDArray[np.float32]]) -> npt.NDArray[np.float32]:
-        """Preserve fitted column order and reserve the last category code for unknown values."""
+        """Preserve fitted column order and reserve the last category code for unknown values.
+
+        Arrays are positional and must follow the fitted column order. Passing back the array this method just
+        returned is a no-op, so prediction methods can hand prepared features to each other without encoding
+        categorical codes twice.
+        """
+        if self._last_prepared is not None and self._last_prepared() is X:
+            return X  # type: ignore[return-value]
+        prepared = self._encode_features(X)
+        self._last_prepared = weakref.ref(prepared)
+        return prepared
+
+    def _encode_features(self, X: Union[pd.DataFrame, npt.NDArray[np.float32]]) -> npt.NDArray[np.float32]:
+        """Encode raw features into the float32 matrix consumed by the NODE module."""
+        if not isinstance(X, pd.DataFrame) and self.categorical_columns_:
+            values = np.asarray(X)
+            if values.ndim != 2 or values.shape[1] != len(self.feature_names_):
+                raise ValueError(f"Expected a 2D array with {len(self.feature_names_)} features.")
+            X = pd.DataFrame(values, columns=self.feature_names_).infer_objects()
         if isinstance(X, pd.DataFrame):
             if not X.columns.is_unique or set(X.columns) != set(self.feature_names_):
                 raise ValueError("Input columns must match the columns used during fit.")
             processed = X.loc[:, self.feature_names_].copy()
             for column in self.categorical_columns_:
                 encoder = self.label_encoders_[column]
-                values = processed[column].astype(str)
+                values = _category_keys(processed[column])
                 known = values.isin(encoder.classes_)
                 encoded = np.full(len(processed), len(encoder.classes_), dtype=np.int64)
                 if known.any():
@@ -424,24 +470,16 @@ class InputOutputShapeSetter(skorch.callbacks.Callback):
         X: Union[pd.DataFrame, npt.NDArray[np.float32]],
         y: Union[pd.Series, npt.NDArray[Any]],
     ) -> None:
-        """Enhanced dimension detection with categorical feature support."""
-        # Use original DataFrame if available, otherwise use X
-        original_X: Union[pd.DataFrame, npt.NDArray[np.float32]] = getattr(net, "_original_X_train", X)
+        """Enhanced dimension detection with categorical feature support.
 
-        # === FEATURE TYPE DETECTION ===
-        self.continuous_columns_, self.categorical_columns_ = self._detect_feature_types(original_X)
+        ``fit`` and ``partial_fit`` detect feature types and fit the encoders on the raw input before training, and
+        ``X`` here is already encoded, so detection only runs for a net trained without that preparation.
+        """
+        if not self.feature_names_:
+            self.continuous_columns_, self.categorical_columns_ = self._detect_feature_types(X)
+            self._setup_categorical_encoders(X)
 
-        # === CATEGORICAL FEATURE SETUP ===
-        self._setup_categorical_encoders(original_X)
-
-        # === INPUT DIMENSION DETECTION ===
-        # Total input dimension is all features combined
-        if hasattr(original_X, "shape") and len(original_X.shape) >= 2:
-            input_dim: int = original_X.shape[1]  # Number of features
-        elif hasattr(original_X, "columns"):  # DataFrame
-            input_dim: int = len(original_X.columns)
-        else:
-            input_dim: int = 1  # Fallback for edge cases
+        input_dim = len(self.feature_names_)
 
         # === OUTPUT DIMENSION DETECTION ===
         # Determine output dimension based on the target data
@@ -1036,7 +1074,6 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
     feature_names_: List[str]
     target_type_: str
     _prepare_data_for_node: Callable
-    _is_dataframe_input: bool
 
     def _store_node_parameters(
         self,
@@ -1283,17 +1320,33 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
         # Re-check at fit time: set_params and direct attribute assignment can change batch_size after
         # construction, and an invalid value would otherwise only fail deep inside training.
         self.batch_size = validate_batch_size(self.batch_size)
-        self._is_dataframe_input = isinstance(X, pd.DataFrame)
-        if not self._is_dataframe_input:
+        if not isinstance(X, pd.DataFrame):
             X = np.asarray(X, dtype=np.float32)
             if X.ndim != 2:
                 raise ValueError("Expected a 2D array of features.")
-        self._original_X_train = X
+        # Direct attribute assignment can replace the prepared list and drop the injected callbacks.
+        self.callbacks = self._prepare_callbacks(self.callbacks, train_split=self.train_split)
         callback_objects = [callback[1] if isinstance(callback, tuple) else callback for callback in self.callbacks]
         shape_setter = next(callback for callback in callback_objects if isinstance(callback, InputOutputShapeSetter))
         shape_setter.continuous_columns_, shape_setter.categorical_columns_ = shape_setter._detect_feature_types(X)
         shape_setter._setup_categorical_encoders(X)
         return shape_setter._prepare_data_for_node(X)
+
+    def _prepare_fit_y(self, y: Any, *, fit_encoder: bool) -> npt.NDArray[Any]:
+        """Convert targets to the dtype the criterion expects; implemented by each estimator."""
+        raise NotImplementedError
+
+    def partial_fit(self, X: Any, y: Any = None, classes: Any = None, **fit_params: Any) -> "_BaseNODEEstimator":
+        """Continue training on raw inputs, encoding them like :meth:`fit`.
+
+        The first call on an unfitted estimator learns the feature and target encoders; later calls reuse them, so
+        the learned embeddings keep their meaning.
+        """
+        if fit_params.get("_routing_method") != "fit":  # fit() has already prepared X and y
+            fitted = self.initialized_ and hasattr(self, "feature_names_")
+            X = self._prepare_input_data(X) if fitted else self._prepare_fit_X(X)
+            y = self._prepare_fit_y(y, fit_encoder=not fitted)
+        return super().partial_fit(X, y, classes=classes, **fit_params)  # type: ignore[no-any-return]
 
     def _build_skorch_init_params(
         self,
@@ -1405,7 +1458,9 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
         Excludes dynamically constructed 'module' and 'module__*' params so
         sklearn clone() works correctly (our __init__ reconstructs the module).
         """
-        params = super().get_params(deep=deep)
+        # Skorch reports every attribute without a trailing underscore, including private fit state
+        # (e.g. the bound feature encoder) that must not reach clone() or __init__.
+        params = {key: value for key, value in super().get_params(deep=deep).items() if not key.startswith("_")}
 
         # Remove dynamically constructed parameters that shouldn't be passed to __init__
         params.pop("module", None)  # Module is constructed from NODE params
@@ -1445,6 +1500,13 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
                 validate_tree_chunk_size(params[name])
         if "batch_size" in params:
             params["batch_size"] = validate_batch_size(params["batch_size"])
+        if "mlp_hidden_dims" in params and params["mlp_hidden_dims"] is None:
+            params["mlp_hidden_dims"] = list(_DEFAULT_MLP_HIDDEN_DIMS)
+        if "callbacks" in params:
+            self._original_callbacks = params["callbacks"]
+            params["callbacks"] = self._prepare_callbacks(
+                params["callbacks"], train_split=params.get("train_split", self.train_split)
+            )
         dropout_parameters = {"input_dropout", "tree_dropout", "mlp_dropout", "embedding_dropout"}
         validate_dropout_rates(
             **{
@@ -1462,6 +1524,11 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
                 if isinstance(callback, InputOutputShapeSetter):
                     callback.categorical_columns = params["cat_features"]
         if not self._supports_flow_configuration:
+            if "flow" in (params.get("head_type"), params.get("module__head_type")):
+                raise ValueError(
+                    "head_type='flow' is not supported for classification. "
+                    "Flow heads are only available for NODERegressor."
+                )
             invalid_flow_params = sorted(k for k in params if k.startswith("flow_"))
             if invalid_flow_params:
                 raise TypeError(
@@ -1893,38 +1960,49 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
 
         return suggested_params
 
+    def _target_output_dim(self, y: Union[pd.DataFrame, pd.Series, npt.NDArray[Any], None]) -> int:
+        """Module output width for these targets, matching ``InputOutputShapeSetter``."""
+        if y is None:
+            return 1
+        targets = np.asarray(y)
+        if targets.ndim > 1 and targets.shape[1] > 1:
+            return int(targets.shape[1])
+        if isinstance(self, NeuralNetClassifier):
+            return len(np.unique(targets))
+        return 1
+
     def _suggest_mlp_params(
         self,
         trial: Trial,
         suggested_params: Dict[str, Any],
         prefix: str,
+        y: Union[pd.DataFrame, pd.Series, npt.NDArray[Any], None] = None,
     ) -> Dict[str, Any]:
         """Suggest MLP head hyperparameters.
 
         Called by :meth:`suggested_params_head` when the selected (or fixed)
         head type is ``"mlp"``.  Extracted as a helper so both
         ``NODERegressor`` and ``NODEClassifier`` can reuse it.
+
+        The hidden-width range is relative to the head input, ``num_layers * num_trees *
+        (output_dim + additional_tree_output_dim)``, so it scales with the number of classes or targets.
+        The number of hidden layers is tuned (1-4) unless ``mlp_hidden_dims`` was set to a
+        non-default architecture, whose depth is then kept.
         """
-        # Calculate head input dimension
         num_layers = suggested_params.get(prefix + "num_layers", self.num_layers)
         num_trees = suggested_params.get(prefix + "num_trees", self.num_trees)
         additional_output = suggested_params.get(prefix + "additional_tree_output_dim", self.additional_tree_output_dim)
-        total_output_dim = (
-            len(self.cat_features) + len(self.cont_features) + additional_output
-            if hasattr(self, "cat_features") and hasattr(self, "cont_features")
-            else 1 + additional_output
-        )
-        expected_input_dim = num_layers * num_trees * total_output_dim
+        expected_input_dim = num_layers * num_trees * (self._target_output_dim(y) + additional_output)
 
-        # Determine number of MLP hidden layers (respect user's if set, else tune 1-4)
-        if hasattr(self, "mlp_hidden_dims") and self.mlp_hidden_dims is not None:
-            num_mlp_layers = len(self.mlp_hidden_dims)
+        user_hidden_dims = getattr(self, "mlp_hidden_dims", None)
+        if user_hidden_dims is not None and list(user_hidden_dims) != list(_DEFAULT_MLP_HIDDEN_DIMS):
+            num_mlp_layers = len(user_hidden_dims)
         else:
             num_mlp_layers = trial.suggest_int(prefix + "mlp_num_layers", 1, 4)
 
         # Tune first hidden layer (10-50% of NODE output), derive rest with 2x compression
-        min_hidden = max(64, expected_input_dim // 10)
-        max_hidden = expected_input_dim // 2
+        max_hidden = min(expected_input_dim // 2, _MAX_TUNED_MLP_HIDDEN_DIM)
+        min_hidden = min(max(64, expected_input_dim // 10), max_hidden)
         step = max(16, expected_input_dim // 64)
         max_hidden = min_hidden + ((max_hidden - min_hidden) // step) * step
         hidden_dim_1 = trial.suggest_int(prefix + "mlp_hidden_dim_1", min_hidden, max_hidden, step=step, log=False)
@@ -2178,7 +2256,7 @@ class NODERegressor(_BaseNODEEstimator):
 
         # Resolve mutable default for mlp_hidden_dims
         if mlp_hidden_dims is None:
-            mlp_hidden_dims = [128, 64, 32]
+            mlp_hidden_dims = list(_DEFAULT_MLP_HIDDEN_DIMS)
 
         # Store all NODE parameters using base class method
         self._store_node_parameters(
@@ -2479,8 +2557,12 @@ class NODERegressor(_BaseNODEEstimator):
         fit without improving the sampled-mode predictions returned by ``predict``.
         """
         X = self._prepare_fit_X(X)
-        y = np.asarray(y, dtype=np.float32)
+        y = self._prepare_fit_y(y, fit_encoder=True)
         return super().fit(X, y, **fit_params)  # type: ignore
+
+    def _prepare_fit_y(self, y: Any, *, fit_encoder: bool) -> npt.NDArray[np.float32]:
+        """Regression targets are float32; target scaling is learned separately from the training split."""
+        return np.asarray(y, dtype=np.float32)
 
     def predict(
         self,
@@ -2503,7 +2585,8 @@ class NODERegressor(_BaseNODEEstimator):
                 ``ValueError``.
 
         Returns:
-            Predictions array, or full sampled flow distribution with shape
+            Predictions array of shape ``(n_samples,)`` for a single target or
+            ``(n_samples, n_targets)`` otherwise, or full sampled flow distribution with shape
             ``(n_molecules, num_samples, output_dim)`` when
             ``return_sample_distribution=True``.
 
@@ -2539,7 +2622,9 @@ class NODERegressor(_BaseNODEEstimator):
         else:
             if return_sample_distribution:
                 raise ValueError("return_sample_distribution=True is only available for flow heads (head_type='flow').")
-            return self._to_target_units(super().predict(X))
+            predictions = self._to_target_units(super().predict(X))
+            # Single-target predictions are 1-D for every head, like the flow head and other Mother models.
+            return predictions.ravel() if predictions.ndim == 2 and predictions.shape[1] == 1 else predictions
 
     def predict_flow_head(
         self,
@@ -2640,6 +2725,11 @@ class NODERegressor(_BaseNODEEstimator):
         inference call and are restored afterwards; they never modify the fitted
         estimator or its subsequent deterministic :meth:`predict` calls.
 
+        With ``return_quantiles=True``, ``DEFAULT_QUANTILES`` (``[0.25, 0.5, 0.75]``) are
+        always added to ``quantiles`` and the levels are sorted, so the quantile array has one
+        column per level in ``sorted(set(quantiles) | {0.25, 0.5, 0.75})``. Use
+        :meth:`predict_quantiles` for exactly the requested levels.
+
         Args:
             input_dropout: Temporary feature-wise ODST-input dropout rate in
                 ``[0.0, 1.0)``. ``None`` preserves the fitted rate.
@@ -2698,8 +2788,11 @@ class NODERegressor(_BaseNODEEstimator):
                 Only supported for flow heads, where quantiles are sampled from the
                 learned conditional distribution. Requesting quantiles for a non-flow
                 (MC-dropout) head raises ``ValueError``.
-            quantiles: List of quantiles to calculate the uncertainty.
-                Default: ``[0.25, 0.5, 0.75]`` (``DEFAULT_QUANTILES``).
+            quantiles: Quantile levels to sample when ``return_quantiles=True``.
+                ``DEFAULT_QUANTILES`` (``[0.25, 0.5, 0.75]``) are always added so the
+                interquartile levels are reported, and the levels are sorted; the
+                returned columns are therefore ``sorted(set(quantiles) | {0.25, 0.5, 0.75})``.
+                Use :meth:`predict_quantiles` to get exactly the requested levels.
             uncertainty_for_opt: If True, return only a single uncertainty column
                 for optimisation / active learning (default False). Returns the
                 epistemic ``knowledge_uncertainty`` when available, falling back to
@@ -2728,7 +2821,8 @@ class NODERegressor(_BaseNODEEstimator):
         Returns:
             Union[pd.DataFrame, tuple[pd.DataFrame, np.ndarray]]:
                 - If ``return_quantiles=False`` (default): A DataFrame with columns:
-                    - ``'pred'``: The point prediction for each sample.
+                    - ``'pred'``: The point prediction for each sample, the same as
+                      :meth:`predict` (the sampled mode for flow heads).
                     - ``'mean_predictions'``: The mean predictions for each sample.
                     - ``'knowledge_uncertainty'``: Epistemic uncertainty (from MC Dropout if
                       available, else ``None``).
@@ -2750,8 +2844,9 @@ class NODERegressor(_BaseNODEEstimator):
                   ``total_uncertainty`` are NaN for multi-target regression.
                 - If ``return_quantiles=True``: A tuple containing:
                     - The DataFrame described above.
-                    - ``np.ndarray`` of quantile values with shape
-                      ``(n_samples, n_quantiles)``.
+                    - ``np.ndarray`` of quantile values with shape ``(n_samples, n_levels)``
+                      (``(n_samples, n_levels, n_targets)`` for multi-target), one column per
+                      level in ``sorted(set(quantiles) | {0.25, 0.5, 0.75})``.
                 - If ``uncertainty_for_opt=True``: a ``pd.DataFrame`` with exactly one column
                   (like CatBoost and RandomForest): ``knowledge_uncertainty`` (epistemic) —
                   BALSA-EMD scores for a flow head with dropout, MC-dropout std/IQR for a
@@ -2766,10 +2861,11 @@ class NODERegressor(_BaseNODEEstimator):
             >>> reg.fit(X_train, y_train)
             >>> results = reg.predict_uncertainty(X_test)
             >>> print(results[["mean_predictions", "total_uncertainty"]].head())
-            >>> # With quantiles (like TabPFN / RandomForest)
+            >>> # With quantiles (like TabPFN / RandomForest); 0.25 and 0.75 are added
             >>> results, quantiles_array = reg.predict_uncertainty(
             ...     X_test, return_quantiles=True, quantiles=[0.025, 0.5, 0.975]
             ... )
+            >>> lower, q25, median, q75, upper = quantiles_array.T
         """
         if num_samples < 1 or num_flow_samples < 1 or (num_mc_samples is not None and num_mc_samples < 1):
             raise ValueError("Sampling counts must be positive.")
@@ -2797,61 +2893,14 @@ class NODERegressor(_BaseNODEEstimator):
         # Flow entropies are one likelihood over all targets, so they stay joint (unprefixed) columns.
         joint_fields = ("knowledge_uncertainty", "data_uncertainty", "total_uncertainty") if is_flow_head else ()
 
-        # Defensive copy to avoid mutating the default list
-        quantiles = list(quantiles)
+        # The IQR levels are always reported, so the quantile columns are the sorted union with DEFAULT_QUANTILES.
+        quantiles = sorted(set(quantiles) | set(DEFAULT_QUANTILES))
 
-        # Ensure DEFAULT_QUANTILES are included for IQR calculation
-        for q in DEFAULT_QUANTILES:
-            if q not in quantiles:
-                quantiles.append(q)
-        quantiles = sorted(quantiles)
-
-        # Compute quantiles only for flow heads.
-        # When dropout is active, pool samples across MC-dropout passes so quantiles
-        # reflect total uncertainty (epistemic + aleatoric), not aleatoric only.
         quantile_predictions = None
         if return_quantiles and is_flow_head:
-            X_prep = self._prepare_data_for_node(X)
-            model = self.module_
-            model.eval()
-
-            if has_dropout:
-                # Split the sample budget across MC passes.
-                n_mc = num_mc_samples if num_mc_samples is not None else max(5, num_samples // 20)
-                n_flow_per_pass = max(10, num_samples // n_mc)
-                model.training = True
-                for _m in model.modules():
-                    if isinstance(_m, (DenseODSTBlock, nn.Dropout)):
-                        _m.training = True
-                all_quantiles = []
-                try:
-                    with torch.no_grad():
-                        for batch in self._get_inference_iterator(X_prep):
-                            features = batch[0] if isinstance(batch, (tuple, list)) else batch
-                            features = features.to(self.device)
-                            pooled = torch.cat(
-                                [
-                                    self._flow_in_target_units(model(features)).sample(torch.Size([n_flow_per_pass]))
-                                    for _ in range(n_mc)
-                                ],
-                                dim=0,
-                            )
-                            all_quantiles.append(
-                                torch.stack([torch.quantile(pooled, quantile, dim=0) for quantile in quantiles], dim=0)
-                            )
-                finally:
-                    model.eval()
-            else:
-                all_quantiles = []
-                with torch.no_grad():
-                    for yp in self.forward_iter(X_prep, training=False):
-                        samples = yp.sample(torch.Size([num_samples]))  # (S, batch, D)
-                        all_quantiles.append(torch.stack([torch.quantile(samples, q, dim=0) for q in quantiles], dim=0))
-
-            quantile_predictions = torch.cat(all_quantiles, dim=1).cpu().numpy()  # (n_q, N, D)
-            quantile_predictions = np.transpose(quantile_predictions, (1, 0, 2))  # (N, n_q, D)
-            if quantile_predictions.shape[2] == 1:
-                quantile_predictions = quantile_predictions.squeeze(axis=2)
+            quantile_predictions = self._flow_quantiles(
+                X, quantiles, num_samples=num_samples, num_mc_samples=num_mc_samples, has_dropout=has_dropout
+            )
 
         # Flow head with dropout: use combined uncertainty (best option)
         if is_flow_head and has_dropout:
@@ -2864,15 +2913,15 @@ class NODERegressor(_BaseNODEEstimator):
                 return_all=True,
             )
 
-            pred = stats["predictions"]
             knowledge_unc = stats["knowledge_uncertainty"]
             data_unc = stats["data_uncertainty"]  # Always 1D (scalar per sample)
             total_unc = stats["total_uncertainty"]  # Always 1D (scalar per sample)
 
             results = _build_uncertainty_frame(
                 {
-                    "pred": pred,
-                    "mean_predictions": pred,
+                    # The point prediction is the mode, as returned by predict(); the MC-pooled mean is separate.
+                    "pred": self.predict(X, num_samples=num_samples),
+                    "mean_predictions": stats["predictions"],
                     "knowledge_uncertainty": knowledge_unc,
                     "data_uncertainty": data_unc,  # Always scalar
                     "total_uncertainty": total_unc,  # Always scalar
@@ -2965,6 +3014,63 @@ class NODERegressor(_BaseNODEEstimator):
 
         return results
 
+    def _flow_quantiles(
+        self,
+        X: Union[pd.DataFrame, npt.NDArray[np.float32]],
+        quantiles: List[float],
+        *,
+        num_samples: int,
+        num_mc_samples: Optional[int],
+        has_dropout: bool,
+    ) -> npt.NDArray[np.float32]:
+        """Sample flow quantiles in target units, shaped ``(N, n_q)`` or ``(N, n_q, n_targets)``.
+
+        With active dropout, samples are pooled across MC-dropout passes so the quantiles reflect total
+        (epistemic + aleatoric) uncertainty, not aleatoric only.
+        """
+        X_prep = self._prepare_data_for_node(X)
+        model = self.module_
+        model.eval()
+
+        if has_dropout:
+            # Split the sample budget across MC passes.
+            n_mc = num_mc_samples if num_mc_samples is not None else max(5, num_samples // 20)
+            n_flow_per_pass = max(10, num_samples // n_mc)
+            model.training = True
+            for _m in model.modules():
+                if isinstance(_m, (DenseODSTBlock, nn.Dropout)):
+                    _m.training = True
+            all_quantiles = []
+            try:
+                with torch.no_grad():
+                    for batch in self._get_inference_iterator(X_prep):
+                        features = batch[0] if isinstance(batch, (tuple, list)) else batch
+                        features = features.to(self.device)
+                        pooled = torch.cat(
+                            [
+                                self._flow_in_target_units(model(features)).sample(torch.Size([n_flow_per_pass]))
+                                for _ in range(n_mc)
+                            ],
+                            dim=0,
+                        )
+                        all_quantiles.append(
+                            torch.stack([torch.quantile(pooled, quantile, dim=0) for quantile in quantiles], dim=0)
+                        )
+            finally:
+                model.eval()
+        else:
+            all_quantiles = []
+            with torch.no_grad():
+                for yp in self.forward_iter(X_prep, training=False):
+                    samples = yp.sample(torch.Size([num_samples]))  # (S, batch, D)
+                    all_quantiles.append(torch.stack([torch.quantile(samples, q, dim=0) for q in quantiles], dim=0))
+
+        quantile_predictions = torch.cat(all_quantiles, dim=1).cpu().numpy()  # (n_q, N, D)
+        quantile_predictions = np.transpose(quantile_predictions, (1, 0, 2))  # (N, n_q, D)
+        if quantile_predictions.shape[2] == 1:
+            quantile_predictions = quantile_predictions.squeeze(axis=2)
+        return quantile_predictions  # type: ignore[no-any-return]
+
     def predict_quantiles(
         self,
         X: Union[pd.DataFrame, npt.NDArray[np.float32]],
@@ -3012,26 +3118,16 @@ class NODERegressor(_BaseNODEEstimator):
         invalid = [q for q in quantiles if not 0 <= q <= 1]
         if invalid:
             raise ValueError(f"Quantiles must be in [0, 1]. Got invalid values: {invalid}")
-        quantiles = sorted(quantiles)
+        if num_samples < 1:
+            raise ValueError("Sampling counts must be positive.")
 
-        # predict_uncertainty internally appends DEFAULT_QUANTILES for IQR calculation.
-        # We call it with the user's quantiles, then filter back to only what was requested.
-        merged = sorted(set(quantiles) | set(DEFAULT_QUANTILES))
-
-        _, all_quantile_predictions = self.predict_uncertainty(
+        return self._flow_quantiles(
             X,
+            sorted(quantiles),
             num_samples=num_samples,
-            return_quantiles=True,
-            quantiles=list(merged),
+            num_mc_samples=None,
+            has_dropout=self._has_active_dropout(include_mlp=False),
         )
-
-        # Filter to only the user-requested quantile columns
-        user_indices = [merged.index(q) for q in quantiles]
-        if all_quantile_predictions.ndim == 2:
-            return all_quantile_predictions[:, user_indices]
-        else:
-            # multi-target: (n_samples, n_quantiles, n_targets)
-            return all_quantile_predictions[:, user_indices, :]
 
     def predict_with_combined_uncertainty(
         self,
@@ -3342,7 +3438,7 @@ class NODERegressor(_BaseNODEEstimator):
             selected_head = self.head_type
 
         if selected_head == "mlp":
-            suggested_params = self._suggest_mlp_params(trial, suggested_params, prefix)
+            suggested_params = self._suggest_mlp_params(trial, suggested_params, prefix, y)
 
         if selected_head == "flow":
             suggested_params = self._suggest_flow_params(trial, suggested_params, prefix)
@@ -3545,7 +3641,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
 
         # Resolve mutable default for mlp_hidden_dims
         if mlp_hidden_dims is None:
-            mlp_hidden_dims = [128, 64, 32]
+            mlp_hidden_dims = list(_DEFAULT_MLP_HIDDEN_DIMS)
 
         # Keep internal defaults for shared base-class wiring (classifier never uses flow head).
         flow_type = "NSF"
@@ -3647,30 +3743,40 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
     ) -> "NODEClassifier":
         """Enhanced fit method with DataFrame support."""
         X = self._prepare_fit_X(X)
+        y = self._prepare_fit_y(y, fit_encoder=True)
+        return super().fit(X, y, **fit_params)  # type: ignore
 
-        # Convert y to appropriate dtype based on criterion
-        # BCELoss/BCEWithLogitsLoss need float32; CrossEntropyLoss needs int64.
+    def _prepare_fit_y(self, y: Any, *, fit_encoder: bool) -> npt.NDArray[Any]:
+        """Encode labels: float32 indicators for multi-label targets, int64 class indices otherwise.
+
+        Raises:
+            ValueError: For ``nn.BCELoss`` (the module outputs logits), or ``nn.BCEWithLogitsLoss`` with 1-D
+                labels, whose single logit the multi-class output layer cannot provide.
+        """
         if isinstance(y, (pd.DataFrame, pd.Series)):
             y = y.values
+        y = np.asarray(y)
+        criterion_class = self.criterion if isinstance(self.criterion, type) else type(self.criterion)
+        if self._user_provided_criterion and criterion_class is nn.BCELoss:
+            raise ValueError("NODEClassifier outputs logits; use nn.BCEWithLogitsLoss instead of nn.BCELoss.")
 
-        self.target_encoder_ = None
+        if y.ndim > 1 and y.shape[1] > 1:
+            if fit_encoder:
+                self.target_encoder_ = None
+            return y.astype(np.float32)
 
-        # Multi-label: shape (n, k) with k > 1 → float32 for BCEWithLogitsLoss
-        if hasattr(y, "shape") and len(y.shape) > 1 and y.shape[1] > 1:
-            y = np.asarray(y, dtype=np.float32)
-        else:
-            # For single-target classification, ensure y is 1D
-            if hasattr(y, "shape") and len(y.shape) > 1:
-                y = y.flatten()
-
-            criterion_class = self.criterion if isinstance(self.criterion, type) else type(self.criterion)
-            if self._user_provided_criterion and criterion_class in (nn.BCELoss, nn.BCEWithLogitsLoss):
-                y = np.asarray(y, dtype=np.float32)
-            else:
-                self.target_encoder_ = LabelEncoder()
-                y = self.target_encoder_.fit_transform(y)
-
-        return super().fit(X, y, **fit_params)  # type: ignore
+        y = y.ravel()
+        if self._user_provided_criterion and criterion_class is nn.BCEWithLogitsLoss:
+            raise ValueError(
+                "nn.BCEWithLogitsLoss requires a 2-D multi-label indicator target of shape (n_samples, n_labels). "
+                "For binary or multiclass labels, keep the default nn.CrossEntropyLoss."
+            )
+        if fit_encoder:
+            self.target_encoder_ = LabelEncoder()
+            return self.target_encoder_.fit_transform(y)
+        if self.target_encoder_ is None:
+            raise ValueError("Targets must be 2-D multi-label indicators, as during the first fit.")
+        return self.target_encoder_.transform(y)
 
     @property
     def classes_(self) -> npt.NDArray[Any]:
@@ -3817,6 +3923,9 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             )
 
         from scipy.stats import entropy
+
+        if not self._has_active_dropout(include_mlp=True):
+            self._warn_zero_dropout_mc("predict_uncertainty (classification)")
 
         # Monte-Carlo dropout probability samples: (num_samples, n_datapoints, n_classes)
         probabilities = self._mc_dropout_proba_samples(X, num_samples)
@@ -3987,7 +4096,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             selected_head = self.head_type
 
         if selected_head == "mlp":
-            suggested_params = self._suggest_mlp_params(trial, suggested_params, prefix)
+            suggested_params = self._suggest_mlp_params(trial, suggested_params, prefix, y)
 
         return suggested_params
 
