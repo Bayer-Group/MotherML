@@ -86,6 +86,9 @@ node = [
 ### Chemprop-based fingerprints (CheMeleon/GNN)
 chemprop = [
   "chemprop>=2.2,<3",
+  # chemprop imports cuik-molmaker, whose wheels link one exact rdkit release;
+  # raise this cap only once cuik-molmaker-pin publishes a matching build.
+  "rdkit<2026.9",
 ]
 
 ### TabICL
