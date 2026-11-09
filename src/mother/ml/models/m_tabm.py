@@ -55,6 +55,24 @@ _EMBEDDING_DEFAULTS = {
 }
 
 
+def _compute_bins_allowing_constant_columns(x_num: npt.NDArray[np.float32], n_bins: int) -> list[Tensor]:
+    """Compute PWL bin edges, giving constant columns the fixed edges ``[c, c + 1, c + 2]``.
+
+    ``compute_bins`` rejects constant columns, which are common in tabular data (for example a fingerprint bit
+    that is never set in a training fold). With fixed edges starting at ``c``, such a column encodes to zeros on the
+    training data, carrying no information, and new values are encoded by their distance from ``c``. Two bins
+    rather than one, because the encoder warns about every single-bin feature each time the network is built.
+    """
+    values = torch.from_numpy(x_num)
+    constant = (values == values[0]).all(dim=0)
+    varying = torch.nonzero(~constant).flatten()
+    varying_bins = iter(compute_bins(values[:, varying], n_bins=n_bins) if len(varying) else [])
+    offsets = torch.tensor([0.0, 1.0, 2.0], dtype=values.dtype)
+    return [
+        values[0, column] + offsets if constant[column] else next(varying_bins) for column in range(values.shape[1])
+    ]
+
+
 class _TabMNet(NeuralNet):
     """Skorch wrapper that configures TabM's grouped optimizer parameters."""
 
@@ -544,7 +562,9 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         if self.num_emb_type == "pwl" and self.numeric_indices_:
             if len(X) < 3:
                 raise ValueError("Piecewise-linear embeddings require at least 3 training samples.")
-            self.bins_ = compute_bins(torch.from_numpy(inputs["x_num"]), n_bins=min(self.num_emb_n_bins, len(X) - 1))
+            self.bins_ = _compute_bins_allowing_constant_columns(
+                inputs["x_num"], n_bins=min(self.num_emb_n_bins, len(X) - 1)
+            )
         self.n_blocks_ = self.n_blocks if self.n_blocks is not None else (2 if self.bins_ is not None else 3)
 
         # Skorch instantiates Model from these module__ parameters, including

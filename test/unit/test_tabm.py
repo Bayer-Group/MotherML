@@ -1,6 +1,7 @@
 import pickle
 import subprocess
 import sys
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
@@ -33,6 +34,7 @@ from mother.ml.models.nn_losses import (
 from mother.ml.models.tabm_utils import (
     PiecewiseLinearEmbeddings,
     PiecewiseLinearEncoding,
+    compute_bins,
 )
 from mother.optimization.core import MotherTuner
 from mother.pipeline_utils import get_model, mother_cv
@@ -227,6 +229,28 @@ def test_piecewise_bins_are_fold_local_and_capped(data, small_params):
 
 
 @pytest.mark.parametrize("estimator", [TabMRegressorMother, TabMClassifierMother])
+@pytest.mark.parametrize("quantile_transform", [True, False])
+def test_piecewise_embeddings_accept_constant_columns(data, small_params, estimator, quantile_transform):
+    X, y = data
+    if estimator is TabMClassifierMother:
+        y = (y > 0).astype(int)
+    # A never-set fingerprint bit: constant within the training data.
+    X = X.assign(constant=0.0)
+    model = estimator(**small_params, num_emb_type="pwl", num_emb_n_bins=8, quantile_transform=quantile_transform)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        model.fit(X, y)
+
+    numeric = model._prepare_features(X, fitting=False)["x_num"]
+    expected = compute_bins(torch.from_numpy(numeric[:, :3]), n_bins=8)
+    for actual, edges in zip(model.bins_[:3], expected):
+        torch.testing.assert_close(actual, edges)
+    torch.testing.assert_close(model.bins_[3], numeric[0, 3] + torch.tensor([0.0, 1.0, 2.0]))
+    assert np.isfinite(model.predict(X.assign(constant=1.0))).all()
+
+
+@pytest.mark.parametrize("estimator", [TabMRegressorMother, TabMClassifierMother])
 @pytest.mark.parametrize("arch_type", ["tabm", "tabm-mini"])
 @pytest.mark.parametrize("num_emb_type", ["none", "pwl", "linear", "linear_relu", "periodic"])
 def test_automatic_depth(data, small_params, estimator, arch_type, num_emb_type):
@@ -287,13 +311,8 @@ def test_piecewise_embeddings_reject_unsupported_training_data(data, small_param
     model = TabMRegressorMother(**small_params, num_emb_type="pwl")
     with pytest.raises(ValueError, match="at least 3 training samples"):
         model.fit(X.iloc[:2], y[:2])
-    with pytest.raises(ValueError, match="two distinct values"):
-        model.fit(X.assign(a=1), y)
     with pytest.raises(NotFittedError):
         model.predict(X)
-    # Constant numeric columns remain supported with embeddings disabled.
-    model.set_params(num_emb_type="none").fit(X.assign(a=1), y)
-    assert np.isfinite(model.predict(X.assign(a=1))).all()
 
 
 def test_piecewise_encoding_with_unequal_bin_counts_accepts_any_batch_shape():
