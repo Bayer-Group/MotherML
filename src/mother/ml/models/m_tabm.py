@@ -46,6 +46,8 @@ module_logger = logging.getLogger(__name__)
 # running in parallel threads (e.g. joblib's threading backend) must not overlap.
 _TORCH_RNG_LOCK = threading.Lock()
 _EMBEDDING_TYPES = ("linear", "linear_relu", "periodic", "pwl")
+# Lower end of the tuned epoch range; fewer epochs badly undertrain all but the smallest datasets.
+_MIN_TUNED_MAX_EPOCHS = 10
 _EMBEDDING_DEFAULTS = {
     "d_embedding": 16,
     "num_emb_n_bins": 48,
@@ -130,6 +132,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         lr: float = 0.002,
         weight_decay: float = 0.0003,
         max_epochs: int = 100,
+        tune_max_epochs: bool = True,
         batch_size: int = 256,
         cat_features: Sequence[str | int] | None = None,
         scale_features: bool = True,
@@ -162,7 +165,8 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 The fitted depth is available as ``n_blocks_``.
             d_block: Width of each MLP block.
             dropout: Dropout rate used by the MLP backbone.
-            k: Number of ensemble members.
+            k: Number of ensemble members. MotherTuner searches 16, 32 and 64;
+                fewer members give clearly worse predictions and calibration.
             arch_type: Ensemble architecture. ``"tabm"`` (default) gives
                 members their own small adjustments throughout the shared
                 network. ``"tabm-mini"`` uses member-specific input adjustments
@@ -251,8 +255,18 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 strongly. Tuned when focal loss is used.
             lr: AdamW learning rate.
             weight_decay: AdamW weight decay for parameters not excluded by
-                TabM's parameter-group rules.
-            max_epochs: Fixed number of skorch training epochs.
+                TabM's parameter-group rules. Not tuned by MotherTuner,
+                as it had little effect in benchmarks.
+            max_epochs: Number of skorch training epochs. Training always
+                runs all epochs; there is no early stopping. When
+                ``tune_max_epochs`` is true, this is also the upper bound for
+                MotherTuner, which then searches the epoch count between
+                ``min(10, max_epochs)`` and ``max_epochs`` on a log scale, so
+                ``max_epochs`` caps the runtime of every trial. The default
+                first trial uses ``max_epochs``.
+            tune_max_epochs: Whether MotherTuner tunes the epoch count up to
+                ``max_epochs``. ``False`` keeps ``max_epochs`` fixed during
+                tuning.
             batch_size: Number of samples per training mini-batch.
             cat_features: Categorical DataFrame column names or array column
                 indices. All other columns are treated as numeric.
@@ -291,6 +305,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         self.lr = lr
         self.weight_decay = weight_decay
         self.max_epochs = max_epochs
+        self.tune_max_epochs = tune_max_epochs
         self.batch_size = batch_size
         self.cat_features = cat_features
         self.scale_features = scale_features
@@ -370,6 +385,8 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             raise ValueError("num_emb_activation must be a boolean.")
         if not isinstance(self.scale_features, bool):
             raise ValueError("scale_features must be a boolean.")
+        if not isinstance(self.tune_max_epochs, bool):
+            raise ValueError("tune_max_epochs must be a boolean.")
         if not isinstance(self.quantile_transform, bool):
             raise ValueError("quantile_transform must be a boolean.")
         allowed_losses = self._task_losses()
@@ -754,12 +771,15 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         """
         parameters = {
             prefix + "lr": trial.suggest_float(prefix + "lr", 1e-4, 1e-2, log=True),
-            prefix + "weight_decay": trial.suggest_float(prefix + "weight_decay", 1e-6, 1e-2, log=True),
             prefix + "n_blocks": trial.suggest_int(prefix + "n_blocks", 1, 4),
             prefix + "d_block": trial.suggest_categorical(prefix + "d_block", [64, 128, 256, 512]),
             prefix + "dropout": trial.suggest_float(prefix + "dropout", 0.0, 0.5),
-            prefix + "k": trial.suggest_categorical(prefix + "k", [8, 16, 32]),
+            prefix + "k": trial.suggest_categorical(prefix + "k", [16, 32, 64]),
         }
+        if self._tunes_max_epochs():
+            parameters[prefix + "max_epochs"] = trial.suggest_int(
+                prefix + "max_epochs", min(_MIN_TUNED_MAX_EPOCHS, self.max_epochs), self.max_epochs, log=True
+            )
         if self.arch_type == "auto":
             parameters[prefix + "arch_type"] = trial.suggest_categorical(prefix + "arch_type", ["tabm", "tabm-mini"])
         embedding_type = self.num_emb_type
@@ -807,6 +827,10 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         """
         return suggested_params
 
+    def _tunes_max_epochs(self) -> bool:
+        """Whether MotherTuner searches the epoch count, which needs a range below ``max_epochs``."""
+        return self.tune_max_epochs and self.max_epochs > min(_MIN_TUNED_MAX_EPOCHS, self.max_epochs)
+
     def default_parameters(self, prefix: str = "") -> dict[str, Any]:
         """Return Mother's default tuning values with an optional prefix.
 
@@ -820,13 +844,14 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             prefix + name: value
             for name, value in {
                 "lr": 0.002,
-                "weight_decay": 0.0003,
                 "n_blocks": 3,
                 "d_block": 256,
                 "dropout": 0.1,
                 "k": 32,
             }.items()
         }
+        if self._tunes_max_epochs():
+            parameters[prefix + "max_epochs"] = self.max_epochs
         if self.arch_type == "auto":
             parameters[prefix + "arch_type"] = "tabm"
         embedding_type = self.num_emb_type
@@ -1026,6 +1051,7 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         lr: float = 0.002,
         weight_decay: float = 0.0003,
         max_epochs: int = 100,
+        tune_max_epochs: bool = True,
         batch_size: int = 256,
         cat_features: Sequence[str | int] | None = None,
         scale_features: bool = True,
@@ -1073,6 +1099,7 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
             lr=lr,
             weight_decay=weight_decay,
             max_epochs=max_epochs,
+            tune_max_epochs=tune_max_epochs,
             batch_size=batch_size,
             cat_features=cat_features,
             scale_features=scale_features,

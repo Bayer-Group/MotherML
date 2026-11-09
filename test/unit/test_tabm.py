@@ -291,6 +291,37 @@ def test_tuning_overrides_depth(data, small_params, n_blocks):
     assert model.n_blocks == n_blocks
 
 
+@pytest.mark.parametrize("estimator", [TabMRegressorMother, TabMClassifierMother])
+def test_tuning_searches_epochs_up_to_max_epochs(data, small_params, estimator):
+    X, y = data
+    model = estimator(**(small_params | {"max_epochs": 40}))
+    assert model.default_parameters()["max_epochs"] == 40
+
+    trial = FixedTrial(model.default_parameters() | {"max_epochs": 12})
+    suggested = model.get_hyperparameter_space(X, y, trial)
+
+    assert suggested["max_epochs"] == 12
+    distribution = trial.distributions["max_epochs"]
+    assert (distribution.low, distribution.high, distribution.log) == (10, 40, True)
+    assert model.max_epochs == 40
+
+
+@pytest.mark.parametrize("params", [{"max_epochs": 40, "tune_max_epochs": False}, {"max_epochs": 10}])
+def test_fixed_or_short_epoch_budgets_are_not_tuned(data, small_params, params):
+    X, y = data
+    model = TabMRegressorMother(**(small_params | params))
+    trial = FixedTrial(model.default_parameters())
+    suggested = model.get_hyperparameter_space(X, y, trial)
+    assert "max_epochs" not in suggested
+    assert "max_epochs" not in model.default_parameters()
+
+
+def test_tune_max_epochs_must_be_boolean(data, small_params):
+    X, y = data
+    with pytest.raises(ValueError, match="tune_max_epochs must be a boolean"):
+        TabMRegressorMother(**small_params, tune_max_epochs="yes").fit(X, y)
+
+
 @pytest.mark.parametrize("num_emb_type", ["none", "pwl"])
 def test_categorical_only_skips_numerical_embeddings(data, small_params, num_emb_type):
     X, y = data
@@ -985,7 +1016,7 @@ def test_auto_embedding_type_tuning(data, small_params, embedding_type, extra_pa
     X, y = data
     model = TabMRegressorMother(**small_params, num_emb_type="auto")
     defaults = model.default_parameters()
-    names = ("lr", "weight_decay", "n_blocks", "d_block", "dropout", "k", "loss_function")
+    names = ("lr", "n_blocks", "d_block", "dropout", "k", "loss_function")
     values = {name: defaults[name] for name in names}
     values.update({"num_emb_type": embedding_type, "d_embedding": 7} | extra_params)
 
@@ -1014,7 +1045,7 @@ def test_auto_embedding_tuning_can_select_none(data, small_params):
     X, y = data
     model = TabMRegressorMother(**small_params, num_emb_type="auto")
     defaults = model.default_parameters()
-    names = ("lr", "weight_decay", "n_blocks", "d_block", "dropout", "k", "loss_function")
+    names = ("lr", "n_blocks", "d_block", "dropout", "k", "loss_function")
     values = {name: defaults[name] for name in names}
     trial = FixedTrial(values | {"num_emb_type": "none"})
     suggested = model.get_hyperparameter_space(X, y, trial)
@@ -1027,7 +1058,7 @@ def test_auto_embedding_tuning_can_select_none(data, small_params):
 
 def _base_values(model):
     defaults = model.default_parameters()
-    return {name: defaults[name] for name in ("lr", "weight_decay", "n_blocks", "d_block", "dropout", "k")}
+    return {name: defaults[name] for name in ("lr", "n_blocks", "d_block", "dropout", "k")}
 
 
 @pytest.mark.parametrize("target_type", ["single_target", "multi_target"])

@@ -360,9 +360,11 @@ feature is represented with `d_embedding` values inside the model, increasing
 the backbone's input size and computational cost without adding new measured
 information.
 Categorical encoding is unchanged; categorical-only inputs do not use numerical
-embeddings. PWL training requires at least three rows and at least two distinct
-values per numeric column. Remove constant numeric columns upstream or leave
-PWL embeddings disabled.
+embeddings. PWL training requires at least three rows. Numeric columns that are
+constant in the training data (for example a fingerprint bit that is never set
+in a fold) get fixed intervals starting at their value: they encode to zeros
+during training and carry no information, and new values at prediction time are
+encoded by their distance from the training value.
 
 By default, `n_blocks=None` follows pytabkit's automatic-depth heuristic: use
 two blocks when PWL embeddings are active on numeric features, otherwise three.
@@ -389,6 +391,35 @@ default first trial uses PWL with width 16 and 48 bins. `"auto"` is for tuning;
 direct `.fit()` requires a specific embedding type. Embeddings remain opt-in:
 `num_emb_type="none"` does not search or enable them. Rooted pipelines
 automatically prefix these parameters like the other model hyperparameters.
+
+### Recommended configuration
+
+For medium and large datasets, PWL embeddings with the `"tabm-mini"`
+architecture are a good starting point:
+
+```python
+from mother.ml.models.m_tabm import TabMRegressorMother
+
+recommended_regressor = TabMRegressorMother(num_emb_type="pwl", arch_type="tabm-mini")
+```
+
+In a one-setting-at-a-time benchmark on scikit-learn datasets, this
+combination gave the best TabM result on California housing (R² 0.858 against
+0.845 with the defaults, 20,640 rows), Friedman #1 (0.953 against 0.948, 1,000
+rows) and breast cancer (accuracy 0.979 against 0.974). PWL alone was similar.
+`"tabm-mini"` on its own did not help; the gain comes from the combination,
+which matches the TabM paper's recommended variant.
+
+On very small datasets the defaults can overfit, because training runs for
+the full `max_epochs`. On diabetes (442 rows), the default R² was 0.39, while
+25 epochs gave 0.49, on par with ridge regression, and PWL slightly reduced
+accuracy. Fewer epochs or a smaller network help there; MotherTuner tunes the
+epoch count up to `max_epochs` (see below).
+
+The benchmark also showed that ensemble size matters: with `k=1`, R² dropped
+by 0.04 to 0.08 and classification log loss rose sharply, so keep `k` at 16
+or more. Feature scaling should stay on unless features are already on a
+small, comparable range: without it, California R² fell to about 0.
 
 ### Training, tuning, and predictions
 
@@ -486,16 +517,24 @@ automatically prefix these parameters like the other model hyperparameters.
   Probabilities are averaged across members before decoding labels using
   `classes_`.
 - Training uses skorch mini-batches and AdamW, retaining upstream zero-weight-decay
-  parameter groups. `max_epochs` is a fixed budget: this initial version has no
-  internal validation split or early stopping.
+  parameter groups. Training always runs all `max_epochs` epochs: this version has
+  no internal validation split or early stopping.
+- `max_epochs` is also the runtime cap for tuning. With `tune_max_epochs=True`
+  (default), MotherTuner searches the epoch count between `min(10, max_epochs)`
+  and `max_epochs` on a logarithmic scale, so no trial trains longer than the
+  cap you set; the default first trial uses `max_epochs`. Set
+  `tune_max_epochs=False` to keep the epoch count fixed. With `max_epochs` of 10
+  or less there is no range to search, and the value stays fixed.
 - CPU is the default; use `device="cuda"` for an available CUDA device.
   `random_state` seeds training while restoring the caller's PyTorch CPU and
   selected CUDA generator state afterward. GPU execution is not guaranteed to
   be bitwise deterministic.
 - Mother discovers the wrappers under `algorithm="tabm"`. They support sklearn
   cloning, serialization, pipelines, cross-validation, and MotherTuner.
-  The initial tuning space covers learning rate, weight decay, depth, width,
-  dropout, and ensemble size.
+  The tuning space covers learning rate, depth, width, dropout, ensemble size
+  (`k` from 16, 32 and 64) and the epoch count up to `max_epochs`. Weight decay
+  is not tuned, because it had little effect in benchmarks; set it directly if
+  needed.
 - `predict_uncertainty()` reports regression member spread and the classification
   entropy decomposition described below.
 
