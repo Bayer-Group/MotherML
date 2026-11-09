@@ -29,7 +29,10 @@ dependencies = [
   "optuna>=4.2.0,<5",
   "pandas>=2.2,<3.0",
   "pydantic-settings>=2.4.0,<3",
-  "rdkit>=2024.9.1",
+  # Capped for every install, not just the chemprop extra, so fingerprints and descriptors come from the same
+  # rdkit release everywhere: chemprop imports cuik-molmaker, whose wheels link one exact rdkit release.
+  # Raise this cap only once cuik-molmaker-pin publishes a matching build.
+  "rdkit>=2024.9.1,<2026.9",
   "scikit-learn>=1.9.0,<1.10",
   "scipy>=1.11.1,<2",
   "colorama>=0.4.6,<0.5",
@@ -86,9 +89,6 @@ node = [
 ### Chemprop-based fingerprints (CheMeleon/GNN)
 chemprop = [
   "chemprop>=2.2,<3",
-  # chemprop imports cuik-molmaker, whose wheels link one exact rdkit release;
-  # raise this cap only once cuik-molmaker-pin publishes a matching build.
-  "rdkit<2026.9",
 ]
 
 ### TabICL

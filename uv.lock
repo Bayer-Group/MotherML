@@ -2694,7 +2694,6 @@ dependencies = [
 [package.optional-dependencies]
 chemprop = [
     { name = "chemprop" },
-    { name = "rdkit" },
 ]
 clustering = [
     { name = "kmedoids" },
@@ -2780,8 +2779,7 @@ requires-dist = [
     { name = "plotly", marker = "extra == 'report'", specifier = ">=6.0.1,<7" },
     { name = "pydantic-settings", specifier = ">=2.4.0,<3" },
     { name = "quantile-forest", specifier = ">=1.4.2,<2" },
-    { name = "rdkit", specifier = ">=2024.9.1" },
-    { name = "rdkit", marker = "extra == 'chemprop'", specifier = "<2026.9" },
+    { name = "rdkit", specifier = ">=2024.9.1,<2026.9" },
     { name = "scanpy", marker = "extra == 'rna'" },
     { name = "scikit-learn", specifier = ">=1.9.0,<1.10" },
     { name = "scipy", specifier = ">=1.11.1,<2" },
