@@ -394,21 +394,25 @@ automatically prefix these parameters like the other model hyperparameters.
 
 ### Recommended configuration
 
-For medium and large datasets, PWL embeddings with the `"tabm-mini"`
-architecture are a good starting point:
+PWL embeddings with the `"tabm-mini"` architecture, the TabM paper's
+recommended variant, are worth trying, but compare them with the defaults on
+your data:
 
 ```python
 from mother.ml.models.m_tabm import TabMRegressorMother
 
-recommended_regressor = TabMRegressorMother(num_emb_type="pwl", arch_type="tabm-mini")
+pwl_mini_regressor = TabMRegressorMother(num_emb_type="pwl", arch_type="tabm-mini")
 ```
 
-In a one-setting-at-a-time benchmark on scikit-learn datasets, this
-combination gave the best TabM result on California housing (R² 0.858 against
-0.845 with the defaults, 20,640 rows), Friedman #1 (0.953 against 0.948, 1,000
-rows) and breast cancer (accuracy 0.979 against 0.974). PWL alone was similar.
-`"tabm-mini"` on its own did not help; the gain comes from the combination,
-which matches the TabM paper's recommended variant.
+In benchmarks on scikit-learn datasets, this combination gave the best TabM
+result on California housing (R² 0.858 against 0.845 with the defaults, 20,640
+rows), Friedman #1 (0.953 against 0.948) and breast cancer (accuracy 0.979
+against 0.974), and `"tabm-mini"` on its own did not help. On synthetic
+classification data with Gaussian features it was worse than the defaults,
+however: accuracy 0.918 against 0.941 on `make_gaussian_quantiles` and 0.841
+against 0.875 on `make_classification` (20 features, 3 classes). Use
+`num_emb_type="auto"` and `arch_type="auto"` with MotherTuner to let tuning
+decide.
 
 On very small datasets the defaults can overfit, because training runs for
 the full `max_epochs`. On diabetes (442 rows), the default R² was 0.39, while
