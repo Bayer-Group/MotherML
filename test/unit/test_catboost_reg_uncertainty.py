@@ -1,8 +1,11 @@
 import pickle
+import tempfile
 import unittest
+from pathlib import Path
 from typing import List
-from unittest.mock import MagicMock, patch
+from unittest.mock import call, patch
 
+import catboost
 import numpy as np
 import pandas as pd
 import pytest
@@ -437,41 +440,126 @@ class TestCatboostModels(unittest.TestCase):
         )
 
     def test_CatboostGaussianProcessRegressorMother_predict_uncertainty_forwards_new_predict_parameters(self) -> None:
-        """Test forwarding kwargs from predict_uncertainty into underlying sampled models."""
+        """Test forwarding kwargs from predict_uncertainty into the per-sample tree-range predictions."""
         model = CatboostGaussianProcessRegressorMother(samples=2, prior_iterations=10, verbose=False)
-
-        mock_model_a = MagicMock()
-        mock_model_b = MagicMock()
-        mock_model_a.predict.return_value = np.array([1.0, 2.0, 3.0])
-        mock_model_b.predict.return_value = np.array([2.0, 3.0, 4.0])
-        model.models_ = [mock_model_a, mock_model_b]
-
+        model.fit(self.X, self.y_regression)
         X_small = self.X.iloc[:3]
-        results = model.predict_uncertainty(X_small, thread_count=2, prediction_type="RawFormulaVal")
+
+        with patch.object(CatBoostRegressor, "predict", autospec=True, return_value=np.zeros(3)) as mock_predict:
+            results = model.predict_uncertainty(X_small, thread_count=2, prediction_type="RawFormulaVal")
 
         self.assertIsInstance(results, pd.DataFrame)
         self.assertIn("knowledge_uncertainty", results.columns)
         self.assertEqual(len(results), len(X_small))
-        mock_model_a.predict.assert_called_once_with(X_small, thread_count=2, prediction_type="RawFormulaVal")
-        mock_model_b.predict.assert_called_once_with(X_small, thread_count=2, prediction_type="RawFormulaVal")
+        self.assertEqual(
+            mock_predict.call_args_list,
+            [
+                call(
+                    model,
+                    X_small,
+                    ntree_start=ntree_start,
+                    ntree_end=ntree_end,
+                    thread_count=2,
+                    prediction_type="RawFormulaVal",
+                )
+                for ntree_start, ntree_end in model.posterior_tree_ranges_
+            ],
+        )
 
     def test_CatboostGaussianProcessRegressorMother_predict_forwards_new_predict_parameters(self) -> None:
-        """Test forwarding kwargs from predict into underlying sampled models."""
+        """Test forwarding kwargs from predict into a single prediction of the merged model."""
         model = CatboostGaussianProcessRegressorMother(samples=2, prior_iterations=10, verbose=False)
-
-        mock_model_a = MagicMock()
-        mock_model_b = MagicMock()
-        mock_model_a.predict.return_value = np.array([1.0, 2.0, 3.0])
-        mock_model_b.predict.return_value = np.array([3.0, 4.0, 5.0])
-        model.models_ = [mock_model_a, mock_model_b]
-
+        model.fit(self.X, self.y_regression)
         X_small = self.X.iloc[:3]
-        predictions = model.predict(X_small, thread_count=2, prediction_type="RawFormulaVal")
+
+        with patch.object(CatBoostRegressor, "predict", autospec=True, return_value=np.zeros(3)) as mock_predict:
+            predictions = model.predict(X_small, thread_count=2, prediction_type="RawFormulaVal")
 
         self.assertIsInstance(predictions, np.ndarray)
         self.assertEqual(len(predictions), len(X_small))
-        mock_model_a.predict.assert_called_once_with(X_small, thread_count=2, prediction_type="RawFormulaVal")
-        mock_model_b.predict.assert_called_once_with(X_small, thread_count=2, prediction_type="RawFormulaVal")
+        mock_predict.assert_called_once_with(model, X_small, thread_count=2, prediction_type="RawFormulaVal")
+
+    def test_CatboostGaussianProcessRegressorMother_merged_model_reproduces_posterior_samples(self) -> None:
+        """Test that the merged CatBoost model reproduces every posterior sample, their mean and their std."""
+        sampled = {}
+        sample_gaussian_process = catboost.core.sample_gaussian_process
+
+        def capture_samples(*args, **kwargs):
+            sampled["models"] = sample_gaussian_process(*args, **kwargs)
+            return sampled["models"]
+
+        model = CatboostGaussianProcessRegressorMother(samples=3, prior_iterations=20, verbose=False)
+        with patch("catboost.core.sample_gaussian_process", side_effect=capture_samples):
+            model.fit(self.X, self.y_regression)
+        expected = np.array([sample.predict(self.X) for sample in sampled["models"]])
+
+        self.assertEqual(model.tree_count_, sum(sample.tree_count_ for sample in sampled["models"]))
+        self.assertEqual(model.posterior_tree_ranges_, [(0, 1000), (1000, 2000), (2000, 3000)])
+        np.testing.assert_allclose(model.predict_posterior_samples(self.X), expected, atol=1e-9)
+        np.testing.assert_allclose(model.predict(self.X), expected.mean(axis=0), atol=1e-9)
+        np.testing.assert_allclose(
+            model.predict_uncertainty(self.X)["knowledge_uncertainty"], expected.std(axis=0), atol=1e-9
+        )
+
+    def test_CatboostGaussianProcessRegressorMother_merge_handles_unequal_samples(self) -> None:
+        """Test that samples with different tree counts, biases and scales are reconstructed from the merge."""
+        samples = [
+            CatBoostRegressor(iterations=iterations, random_seed=seed, verbose=False).fit(self.X, self.y_regression)
+            for seed, iterations in enumerate([30, 70, 45])
+        ]
+        samples[1].set_scale_and_bias(0.5, 1.7)
+        expected = np.array([sample.predict(self.X) for sample in samples])
+
+        model = CatboostGaussianProcessRegressorMother()
+        model._merge_posterior_samples(samples)
+
+        self.assertEqual(model.posterior_tree_ranges_, [(0, 30), (30, 100), (100, 145)])
+        np.testing.assert_allclose(model.predict_posterior_samples(self.X), expected, atol=1e-9)
+        np.testing.assert_allclose(model.predict(self.X), expected.mean(axis=0), atol=1e-9)
+
+    def test_CatboostGaussianProcessRegressorMother_save_and_load_model_keep_uncertainty(self) -> None:
+        """Test that the posterior sample layout survives CatBoost's own save_model/load_model."""
+        model = CatboostGaussianProcessRegressorMother(samples=3, prior_iterations=20, verbose=False)
+        model.fit(self.X, self.y_regression)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "gp_catboost.cbm"
+            model.save_model(str(path))
+            loaded = CatboostGaussianProcessRegressorMother().load_model(str(path))
+
+        self.assertEqual(loaded.posterior_tree_ranges_, model.posterior_tree_ranges_)
+        pd.testing.assert_frame_equal(loaded.predict_uncertainty(self.X), model.predict_uncertainty(self.X))
+
+    def test_CatboostGaussianProcessRegressorMother_unpickles_legacy_list_of_samples(self) -> None:
+        """Test that states from versions storing a list of separate models are merged on unpickling."""
+        samples = [
+            CatBoostRegressor(iterations=20, random_seed=seed, verbose=False).fit(self.X, self.y_regression)
+            for seed in range(3)
+        ]
+        state = CatboostGaussianProcessRegressorMother(samples=3).__getstate__()
+        state["models_"] = samples
+
+        model = CatboostGaussianProcessRegressorMother()
+        model.__setstate__(state)
+
+        expected = np.array([sample.predict(self.X) for sample in samples])
+        np.testing.assert_allclose(model.predict_posterior_samples(self.X), expected, atol=1e-9)
+
+    def test_CatboostGaussianProcessRegressorMother_predict_posterior_samples_rejects_tree_ranges(self) -> None:
+        """Test that per-sample tree ranges cannot be overridden by the caller."""
+        model = CatboostGaussianProcessRegressorMother(samples=2, prior_iterations=10, verbose=False)
+        model.fit(self.X, self.y_regression)
+
+        with self.assertRaisesRegex(ValueError, "ntree_start and ntree_end"):
+            model.predict_posterior_samples(self.X, ntree_end=10)
+
+    def test_CatboostGaussianProcessRegressorMother_predict_before_fit_raises(self) -> None:
+        """Test that predicting with an unfitted model raises a clear error."""
+        model = CatboostGaussianProcessRegressorMother()
+
+        for method in (model.predict, model.predict_uncertainty, model.predict_posterior_samples):
+            with self.assertRaisesRegex(RuntimeError, "not been fitted"):
+                method(self.X)
 
     def test_CatboostGaussianProcessRegressorMother_fit_rejects_multi_target_after_set_params(self) -> None:
         """Test fail-fast in fit when target_type is changed to unsupported value via set_params."""

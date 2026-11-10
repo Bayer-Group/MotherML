@@ -29,6 +29,7 @@ Mother framework compatibility.
 """
 
 import copy
+import json
 import logging
 import re
 from functools import wraps
@@ -761,11 +762,16 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
     It provides mean predictions and epistemic (knowledge) uncertainty estimates, and
     integrates with the Mother framework for hyperparameter optimization and uncertainty-aware workflows.
 
+    After fitting, the posterior samples are merged into this estimator as a single CatBoost model whose
+    plain prediction is the mean over the samples. Each sample occupies a contiguous range of trees in the
+    merged model; the ranges are stored in the model metadata, so per-sample predictions and the knowledge
+    uncertainty remain available after pickling or ``save_model``/``load_model``.
+
     Attributes
     ----------
-    models_ : list
-        List of CatBoost models representing posterior samples (the ensemble).
-    params : dict
+    posterior_tree_ranges_ : list of tuple of int
+        ``(ntree_start, ntree_end)`` of every posterior sample in the merged model.
+    gp_params : dict
         Dictionary of parameters used for sampling and fitting.
 
     Methods
@@ -774,6 +780,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         Fit the ensemble of CatBoost models using Gaussian Process sampling.
     predict(X)
         Predict mean.
+    predict_posterior_samples(X)
+        Predict with every posterior sample individually.
     predict_uncertainty(X, uncertainty_for_opt=False)
         Estimate mean and uncertainty.
     get_params(deep=True)
@@ -787,6 +795,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
     __setstate__(state)
         Support for unpickling.
     """
+
+    _POSTERIOR_SAMPLES_METADATA_KEY = "mother_gp_posterior_samples"
 
     def __init__(
         self,
@@ -917,9 +927,6 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             "eps": eps,
             "verbose": verbose,
         }
-
-        # Initialize empty models list
-        self.models_ = []
 
     def get_params(self, deep=True):
         """
@@ -1061,7 +1068,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             f"automatically updating posterior_iterations to: {posterior_iterations}."
         )
 
-        self.models_ = catboost.core.sample_gaussian_process(
+        posterior_samples = catboost.core.sample_gaussian_process(
             X=X,
             y=y,
             samples=self.samples,
@@ -1076,7 +1083,52 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             eps=self.eps,
             verbose=self.gp_params["verbose"],
         )
+        self._merge_posterior_samples(posterior_samples)
         return self
+
+    def _merge_posterior_samples(self, posterior_samples: list[CatBoostRegressor]) -> None:
+        """
+        Merge the posterior samples into this estimator as a single CatBoost model.
+
+        The merged model is the sum of the samples with weight ``1 / n_samples`` each, so its plain prediction
+        is the posterior mean. The tree range and bias of every sample are taken from the sample itself, so
+        samples with different tree counts (e.g. after early stopping) are reconstructed correctly.
+
+        Args:
+            posterior_samples : list[CatBoostRegressor]
+                Fitted posterior samples as returned by ``catboost.core.sample_gaussian_process``.
+        """
+        if not posterior_samples:
+            raise ValueError("At least one posterior sample is required.")
+
+        tree_ends = np.cumsum([model.tree_count_ for model in posterior_samples])
+        layout = {
+            "tree_ranges": [
+                [int(end - model.tree_count_), int(end)] for model, end in zip(posterior_samples, tree_ends)
+            ],
+            "biases": [float(model.get_scale_and_bias()[1]) for model in posterior_samples],
+        }
+        weight = 1.0 / len(posterior_samples)
+        merged = catboost.sum_models(posterior_samples, weights=[weight] * len(posterior_samples))
+        self.load_model(blob=merged._serialize_model())
+        self.get_metadata()[self._POSTERIOR_SAMPLES_METADATA_KEY] = json.dumps(layout)
+
+    def _posterior_samples_layout(self) -> dict:
+        """Return the tree ranges and biases of the posterior samples stored in the model metadata."""
+        if not self.is_fitted():
+            raise RuntimeError("Model has not been fitted yet. Call 'fit' first.")
+        layout = dict(self.get_metadata()).get(self._POSTERIOR_SAMPLES_METADATA_KEY)
+        if layout is None:
+            raise RuntimeError(
+                "The CatBoost model contains no posterior sample layout. "
+                "It was not fitted by CatboostGaussianProcessRegressorMother."
+            )
+        return json.loads(layout)
+
+    @property
+    def posterior_tree_ranges_(self) -> list[tuple[int, int]]:
+        """``(ntree_start, ntree_end)`` of every posterior sample in the merged model."""
+        return [tuple(tree_range) for tree_range in self._posterior_samples_layout()["tree_ranges"]]
 
     def predict(self, X: pd.DataFrame, **kwargs) -> np.ndarray:
         """
@@ -1090,15 +1142,44 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
                 Examples: prediction_type, ntree_start, ntree_end, thread_count, etc.
 
         Returns:
-            np.ndarray: Mean predictions averaged over all ensemble models.
+            np.ndarray: Mean prediction over all posterior samples.
         """
-        if not hasattr(self, "models_") or not self.models_:
+        if not self.is_fitted():
             module_logger.error("Prediction requested before model was fitted. Call 'fit' before 'predict'.")
             raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict'.")
 
-        predictions = np.array([model.predict(X, **kwargs) for model in self.models_])
-        mean_predictions = predictions.mean(axis=0)
-        return mean_predictions
+        return super().predict(X, **kwargs)
+
+    def predict_posterior_samples(self, X: pd.DataFrame, **kwargs) -> np.ndarray:
+        """
+        Predict with every posterior sample of the merged model.
+
+        Args:
+            X : pd.DataFrame
+                Input data.
+            **kwargs
+                Additional keyword arguments passed to CatBoostRegressor.predict(), e.g. thread_count.
+                ``ntree_start`` and ``ntree_end`` are set per sample and cannot be passed.
+
+        Returns:
+            np.ndarray: Predictions of shape ``(n_posterior_samples, n_rows)``.
+        """
+        if not self.is_fitted():
+            raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict_posterior_samples'.")
+        if {"ntree_start", "ntree_end"} & kwargs.keys():
+            raise ValueError("ntree_start and ntree_end are set per posterior sample and cannot be passed.")
+
+        layout = self._posterior_samples_layout()
+        n_samples = len(layout["tree_ranges"])
+        merged_bias = self.get_scale_and_bias()[1]
+        predictions = []
+        for (ntree_start, ntree_end), sample_bias in zip(layout["tree_ranges"], layout["biases"]):
+            weighted_trees = super().predict(X, ntree_start=ntree_start, ntree_end=ntree_end, **kwargs)
+            # CatBoost adds the merged model's bias only to tree ranges that start at the first tree
+            if ntree_start == 0:
+                weighted_trees = weighted_trees - merged_bias
+            predictions.append(n_samples * weighted_trees + sample_bias)
+        return np.array(predictions)
 
     def predict_uncertainty(self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs) -> pd.DataFrame:
         """
@@ -1110,16 +1191,16 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             uncertainty_for_opt : bool
                 If True, return only uncertainty for optimization.
             **kwargs
-                Additional keyword arguments passed to CatBoostRegressor.predict().
-                Examples: prediction_type, ntree_start, ntree_end, thread_count, etc.
+                Additional keyword arguments passed to CatBoostRegressor.predict(), e.g. thread_count.
 
         Returns:
-            pd.DataFrame: Predictions with uncertainty (knowledge_uncertainty computed as std across models).
+            pd.DataFrame: Predictions with uncertainty (knowledge_uncertainty computed as std across
+                posterior samples).
         """
-        if not hasattr(self, "models_") or not self.models_:
+        if not self.is_fitted():
             raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict_uncertainty'.")
 
-        predictions = np.array([model.predict(X, **kwargs) for model in self.models_])
+        predictions = self.predict_posterior_samples(X, **kwargs)
 
         mean_predictions = predictions.mean(axis=0)
         knowledge_uncertainty = predictions.std(axis=0)
@@ -1199,7 +1280,6 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
                 "delta": self.delta,
                 "eps": self.eps,
                 "gp_params": getattr(self, "gp_params", {}),
-                "models_": getattr(self, "models_", []),
             }
         )
         return state
@@ -1219,10 +1299,14 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         self.delta = state.pop("delta", 0)
         self.eps = state.pop("eps", 1e-4)
         self.gp_params = state.pop("gp_params", {})
-        self.models_ = state.pop("models_", [])
+        legacy_posterior_samples = state.pop("models_", None)
 
         # Let parent handle the rest
         super().__setstate__(state)
+
+        # Pickles from versions that stored the posterior samples as a list of separate models
+        if legacy_posterior_samples and not self.is_fitted():
+            self._merge_posterior_samples(legacy_posterior_samples)
 
 
 class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _CatboostHyperParams):
