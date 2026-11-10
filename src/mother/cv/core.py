@@ -48,16 +48,16 @@ class _InstantiateFingerprintGenerator(BaseEstimator):
 
     def fit(
         self,
-        X: Any = None,
+        valid_compounds: Any = None,
         y: Any = None,
     ) -> BaseEstimator:
         """Create and initialize the fingerprint generator.
 
         This method creates a new fingerprint generator using the configured parameters.
-        X and y parameters exist for compatibility with scikit-learn's API but are not used.
+        valid_compounds and y parameters exist for compatibility with scikit-learn's API but are not used.
 
         Args:
-            X (Any, optional): Ignored. Exists for scikit-learn compatibility.
+            valid_compounds (Any, optional): Ignored. Exists for scikit-learn compatibility.
             y (Any, optional): Ignored. Exists for scikit-learn compatibility.
 
         Returns:
@@ -92,13 +92,13 @@ class DefaultGrouping(BaseEstimator, TransformerMixin):
         self.name: str = "groups"
         self.is_fitted: bool = False
 
-    def fit(self, X: Iterable[Any]) -> BaseEstimator:
+    def fit(self, valid_compounds: Iterable[Any]) -> BaseEstimator:
         """Fit the grouping estimator.
 
         This method marks the estimator as fitted. Should be called before transform.
 
         Args:
-            X (Iterable[Any]): The training data.
+            valid_compounds (Iterable[Any]): The training data.
 
         Returns:
             BaseEstimator: The fitted estimator (self).
@@ -106,10 +106,10 @@ class DefaultGrouping(BaseEstimator, TransformerMixin):
         self.is_fitted = True
         return self
 
-    def transform(self, X: Iterable[Any]) -> npt.NDArray[Any]:
+    def transform(self, valid_compounds: Iterable[Any]) -> npt.NDArray[Any]:
         check_is_fitted(self, "is_fitted")
         try:
-            X_np: npt.NDArray[np.float64] = np.asarray(X, dtype=np.float64)
+            X_np: npt.NDArray[np.float64] = np.asarray(valid_compounds, dtype=np.float64)
         except ValueError as e:
             raise ValueError("Input contains non-numeric data, which cannot be converted to a numeric type.") from e
         if np.isnan(X_np).any():
@@ -138,11 +138,11 @@ class TimeSeriesGrouping(DefaultGrouping):
         self.name = "time-series-group"
         self.datetime_fmt: str = datetime_fmt
 
-    def fit(self, X: Iterable[Any], y=None) -> BaseEstimator:
+    def fit(self, valid_compounds: Iterable[Any], y=None) -> BaseEstimator:
         module_logger.debug(
             "Checking if all elements in input are of type datetime or can be formatted to the given format string"
         )
-        for element in list(X):
+        for element in list(valid_compounds):
             if not isinstance(element, datetime):
                 try:
                     datetime.strptime(element, self.datetime_fmt)
@@ -151,13 +151,13 @@ class TimeSeriesGrouping(DefaultGrouping):
         self.is_fitted: bool = True
         return self
 
-    def transform(self, X: Iterable[Any]) -> npt.NDArray[np.datetime64]:
+    def transform(self, valid_compounds: Iterable[Any]) -> npt.NDArray[np.datetime64]:
         module_logger.info("Check if input is sorted and can be used for Time Series Split")
         module_logger.debug("Raise if input is not sorted")
         check_is_fitted(self, "is_fitted")
         X: List[datetime] = [
             datetime.strptime(element, self.datetime_fmt) if not isinstance(element, datetime) else element
-            for element in X
+            for element in valid_compounds
         ]
         if X != sorted(X):
             raise ValueError("Provided data are not sorted and can not be used for Time Series Split.")
@@ -193,11 +193,10 @@ class TanimotoGroupingFromMols(
         """
         super().__init__(radius, fp_size, include_chirality)
         self.similarity_threshold: float = similarity_threshold
-        self.name = "tanimoto-group"
 
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
         check_is_fitted(self, "generator")
-
+        assert self.generator is not None
         fingerprints: tuple[DataStructs.ExplicitBitVect, ...] = self.generator.GetFingerprints(
             valid_compounds, kwargs.get("numThreads", 1)
         )
