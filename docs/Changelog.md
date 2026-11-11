@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v2.1.11 (2026-11-08)
+
+### Chores
+
+- **deps-dev**: Bump ruff from 0.16.10 to 0.17.3
+  ([#107](https://github.com/Bayer-Group/MotherML/pull/107),
+  [`af68bb6`](https://github.com/Bayer-Group/MotherML/commit/af68bb687707926769cc29ffc7252096ebb2b833))
+
+
+## v2.1.10 (2026-11-07)
+
+### Chores
+
+- **deps**: Bump rdkit from 2026.3.6 to 2026.9.1
+  ([#108](https://github.com/Bayer-Group/MotherML/pull/108),
+  [`c3499a8`](https://github.com/Bayer-Group/MotherML/commit/c3499a84cfca0de409e735a8282a6cf120bbeaf2))
+
+
+## v2.1.9 (2026-11-07)
+
+### Chores
+
+- **deps-dev**: Update uv-build requirement
+  ([#109](https://github.com/Bayer-Group/MotherML/pull/109),
+  [`65d2d98`](https://github.com/Bayer-Group/MotherML/commit/65d2d9803c984c5bb95880fc7692101738a10a3f))
+
+
 ## v2.1.8 (2026-11-07)
 
 ### Chores
