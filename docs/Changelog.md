@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v2.1.11 (2026-11-08)
+
+### Chores
+
+- **deps-dev**: Bump ruff from 0.16.10 to 0.17.3
+  ([#107](https://github.com/Bayer-Group/MotherML/pull/107),
+  [`af68bb6`](https://github.com/Bayer-Group/MotherML/commit/af68bb687707926769cc29ffc7252096ebb2b833))
+
+
+## v2.1.10 (2026-11-07)
+
+### Chores
+
+- **deps**: Bump rdkit from 2026.3.6 to 2026.9.1
+  ([#108](https://github.com/Bayer-Group/MotherML/pull/108),
+  [`c3499a8`](https://github.com/Bayer-Group/MotherML/commit/c3499a84cfca0de409e735a8282a6cf120bbeaf2))
+
+
+## v2.1.9 (2026-11-07)
+
+### Chores
+
+- **deps-dev**: Update uv-build requirement
+  ([#109](https://github.com/Bayer-Group/MotherML/pull/109),
+  [`65d2d98`](https://github.com/Bayer-Group/MotherML/commit/65d2d9803c984c5bb95880fc7692101738a10a3f))
+
+
+## v2.1.8 (2026-11-07)
+
+### Chores
+
+- **deps**: Bump actions/upload-artifact from 7.0.1 to 7.0.2
+  ([#110](https://github.com/Bayer-Group/MotherML/pull/110),
+  [`56585ee`](https://github.com/Bayer-Group/MotherML/commit/56585eeff9560d5a66c3a3f54d07c6242dec88d9))
+
+
+## v2.1.7 (2026-11-06)
+
+### Chores
+
+- **deps**: Bump actions/download-artifact from 8.0.1 to 8.0.2
+  ([#111](https://github.com/Bayer-Group/MotherML/pull/111),
+  [`ce9698e`](https://github.com/Bayer-Group/MotherML/commit/ce9698e2a42d93cc36614eba1fc02f7654e32d0c))
+
+
+## v2.1.6 (2026-11-06)
+
+### Chores
+
+- **deps**: Bump numpy from 2.2.6 to 2.4.6
+  ([#112](https://github.com/Bayer-Group/MotherML/pull/112),
+  [`9ef0fe1`](https://github.com/Bayer-Group/MotherML/commit/9ef0fe11482a3b9b579e1f43c942ebe0491e8b66))
+
+
+## v2.1.5 (2026-11-06)
+
+### Chores
+
+- **deps**: Bump gitpython from 3.2.0 to 3.2.1
+  ([#123](https://github.com/Bayer-Group/MotherML/pull/123),
+  [`665bcc5`](https://github.com/Bayer-Group/MotherML/commit/665bcc5e8d709dc4445de41f362f0b852f48b248))
+
+
+## v2.1.4 (2026-11-06)
+
+### Chores
+
+- **deps**: Bump filelock from 4.0.11 to 4.2.1
+  ([#117](https://github.com/Bayer-Group/MotherML/pull/117),
+  [`0c7459f`](https://github.com/Bayer-Group/MotherML/commit/0c7459fa5f566b3c3876af8437eed3964dbcaf20))
+
+
+## v2.1.3 (2026-11-06)
+
+### Chores
+
+- **deps**: Bump pillow from 12.3.0 to 13.0.0
+  ([#116](https://github.com/Bayer-Group/MotherML/pull/116),
+  [`ac2dede`](https://github.com/Bayer-Group/MotherML/commit/ac2dedef4ecd529eb5d01ff7226ce1843fdf5e14))
+
+
 ## v2.1.2 (2026-11-05)
 
 ### Chores
