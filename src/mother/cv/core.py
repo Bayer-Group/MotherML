@@ -1,18 +1,20 @@
 """Base class for grouping/clustering algorithms."""
 
 import logging
+from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Iterable, List, Literal, Optional
+from typing import Any, Iterable, List, Optional
 
 import numpy as np
 import numpy.typing as npt
 from rdkit import Chem, DataStructs
+from rdkit.Chem import rdFingerprintGenerator
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.exceptions import NotFittedError
 from sklearn.utils.validation import check_is_fitted
 
 from mother import chem
 from mother.cv import cv_methods
+from mother.cv.config import ScaffoldType
 from mother.feature_generation.fp_gen import FingerprintFactory
 
 module_logger: logging.Logger = logging.getLogger(__name__)
@@ -41,6 +43,7 @@ class _InstantiateFingerprintGenerator(BaseEstimator):
             fp_size (int, optional): The size of generated fingerprints. Defaults to 2048.
             include_chirality (bool, optional): Whether to include chirality. Defaults to True.
         """
+        super().__init__()
         self.radius = radius
         self.fp_size = fp_size
         self.include_chirality = include_chirality
@@ -73,10 +76,11 @@ class _InstantiateFingerprintGenerator(BaseEstimator):
             },
         ).get_fingerprint_generator()
 
+        self.is_fitted = isinstance(self.generator, rdFingerprintGenerator.FingerprintGenerator64)
         return self
 
 
-class DefaultGrouping(BaseEstimator, TransformerMixin):
+class DefaultGrouping(ABC, BaseEstimator, TransformerMixin):
     """A base class for grouping and clustering algorithms.
 
     This class provides default functionality for grouping data, implementing
@@ -92,22 +96,15 @@ class DefaultGrouping(BaseEstimator, TransformerMixin):
         self.name: str = "groups"
         self.is_fitted: bool = False
 
+    def __sklearn_is_fitted__(self) -> bool:
+        return self.is_fitted
+
+    @abstractmethod
     def fit(self, valid_compounds: Iterable[Any]) -> BaseEstimator:
-        """Fit the grouping estimator.
-
-        This method marks the estimator as fitted. Should be called before transform.
-
-        Args:
-            valid_compounds (Iterable[Any]): The training data.
-
-        Returns:
-            BaseEstimator: The fitted estimator (self).
-        """
-        self.is_fitted = True
-        return self
+        raise NotImplementedError("The fit method must be implemented by subclasses.")
 
     def transform(self, valid_compounds: Iterable[Any]) -> npt.NDArray[Any]:
-        check_is_fitted(self, "is_fitted")
+        check_is_fitted(self)
         try:
             X_np: npt.NDArray[np.float64] = np.asarray(valid_compounds, dtype=np.float64)
         except ValueError as e:
@@ -135,7 +132,7 @@ class TimeSeriesGrouping(DefaultGrouping):
     """
 
     def __init__(self, datetime_fmt: str) -> None:
-        self.name = "time-series-group"
+        super().__init__()
         self.datetime_fmt: str = datetime_fmt
 
     def fit(self, valid_compounds: Iterable[Any], y=None) -> BaseEstimator:
@@ -154,7 +151,7 @@ class TimeSeriesGrouping(DefaultGrouping):
     def transform(self, valid_compounds: Iterable[Any]) -> npt.NDArray[np.datetime64]:
         module_logger.info("Check if input is sorted and can be used for Time Series Split")
         module_logger.debug("Raise if input is not sorted")
-        check_is_fitted(self, "is_fitted")
+        check_is_fitted(self)
         X: List[datetime] = [
             datetime.strptime(element, self.datetime_fmt) if not isinstance(element, datetime) else element
             for element in valid_compounds
@@ -195,7 +192,7 @@ class TanimotoGroupingFromMols(
         self.similarity_threshold: float = similarity_threshold
 
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
-        check_is_fitted(self, "generator")
+        check_is_fitted(self)
         assert self.generator is not None
         fingerprints: tuple[DataStructs.ExplicitBitVect, ...] = self.generator.GetFingerprints(
             valid_compounds, kwargs.get("numThreads", 1)
@@ -220,15 +217,16 @@ class MurckoScaffoldGroupingFromMols(DefaultGrouping):
     this grouping well suited for scaffold-aware cross validation.
     """
 
-    def __init__(self, scaffold: Literal["Murcko", "GenericMurcko", "NoScaffold"] = "Murcko") -> None:
+    def __init__(self, scaffold: ScaffoldType = "Murcko") -> None:
         super().__init__()
-        self.scaffold = scaffold
-        self.name = "murcko-scaffold-group"
+        self.scaffold: ScaffoldType = scaffold
+
+    def fit(self, valid_compounds: Iterable[Any], **kwargs: Any) -> "MurckoScaffoldGroupingFromMols":
+        self.is_fitted = True
+        return self
 
     def transform(self, valid_compounds: Iterable[Any], **kwargs: Any) -> npt.NDArray[np.float64]:
-        # `check_is_fitted(self, "is_fitted")` would always pass here: the attribute exists from __init__.
-        if not self.is_fitted:
-            raise NotFittedError(f"This {type(self).__name__} instance is not fitted yet. Call 'fit' first.")
+        check_is_fitted(self)
 
         scaffolds = cv_methods.murcko_scaffold_reduction(valid_compounds, scaffold=self.scaffold)
 
@@ -257,7 +255,7 @@ class HdbscanGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping)
 
     def __init__(
         self,
-        scaffold: Literal["NoScaffold", "Murcko", "GenericMurcko"] = "NoScaffold",
+        scaffold: ScaffoldType = "NoScaffold",
         min_cluster_size: int = 5,
         outliers_as_singletons: bool = False,
         radius: int = 2,
@@ -267,7 +265,7 @@ class HdbscanGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping)
         """
         Parameters:
         ----------
-        scaffold: (Literal["NoScaffold", "Murcko", "GenericMurcko"])Literal ()
+        scaffold: ScaffoldType
             A string literal that specifies the type of scaffold to be used.
             Must be one of the following values:
             - "NoScaffold": Indicates no scaffold is used.
@@ -294,13 +292,12 @@ class HdbscanGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping)
         """
 
         super().__init__(radius, fp_size, include_chirality)
-        self.scaffold: Literal["NoScaffold", "Murcko", "GenericMurcko"] = scaffold
-        self.min_cluster_size: int = min_cluster_size
-        self.outliers_as_singletons: bool = outliers_as_singletons
-        self.name: str = "hdbscan-group"
+        self.scaffold: ScaffoldType = scaffold
+        self.min_cluster_size = min_cluster_size
 
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
-        check_is_fitted(self, "generator")
+        check_is_fitted(self)
+        assert self.generator is not None
 
         self.molecules: List[Chem.Mol] = cv_methods.murcko_scaffold_reduction(
             mol_series=valid_compounds, scaffold=self.scaffold
@@ -344,7 +341,7 @@ class KMedoidsGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping
 
     def __init__(
         self,
-        scaffold: Literal["NoScaffold", "GenericMurcko", "Murcko"] = "NoScaffold",
+        scaffold: ScaffoldType = "NoScaffold",
         clusters_number: int = 2,
         iteration_method: str = "random",
         max_iter: int = 100,
@@ -356,7 +353,7 @@ class KMedoidsGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping
         """
         Parameters
         ----------
-        scaffold: Literal["NoScaffold", "Murcko", "GenericMurcko"], default="NoScaffold"
+        scaffold: ScaffoldType, default="NoScaffold"
             Type of scaffold to use
         clusters_number: int, default=5
             Number of clusters to generate
@@ -376,15 +373,15 @@ class KMedoidsGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping
 
         super().__init__(radius, fp_size, include_chirality)
 
-        self.name = "kmedoids-group"
-        self.scaffold = scaffold
+        self.scaffold: ScaffoldType = scaffold
         self.clusters_number = clusters_number
         self.iteration_method = iteration_method
         self.max_iter = max_iter
         self.random_state = random_state
 
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
-        check_is_fitted(self, "generator")
+        check_is_fitted(self)
+        assert self.generator is not None
 
         self.molecules: List[Chem.Mol] = cv_methods.murcko_scaffold_reduction(
             mol_series=valid_compounds, scaffold=self.scaffold

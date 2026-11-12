@@ -24,8 +24,8 @@ def _iter_docs_markdown(root: pathlib.Path) -> list[pathlib.Path]:
 
 def _extract_python_blocks(markdown_text: str) -> list[str]:
     # Supports fences like ```python and ```python title="..."
-    pattern = r"```python(?:[^\n]*)\n(.*?)\n```"
-    return re.findall(pattern, markdown_text, flags=re.S)
+    pattern = r"^[ \t]*```python(?:[^\n]*)\n(.*?)^[ \t]*```[ \t]*$"
+    return re.findall(pattern, markdown_text, flags=re.M | re.S)
 
 
 def check_docs_python_fences(

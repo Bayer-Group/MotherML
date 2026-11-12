@@ -3,7 +3,7 @@ input:
   separator: ","
   structure_col: "smiles"
   target_columns: ["expt"]
-  group_col: "cat_col" # e.g.: "validation_date" for time series column
+  group_col: "groups" # e.g.: "validation_date" for time series column
 
 pipeline:
   memory: ~
@@ -34,8 +34,74 @@ feature_generation:
 
 cv:
   cv_type: "tanimoto_grouping"
+  n_splits: 5
   parameters:
     similarity_threshold: 0.4
+  # Available cv_type values and their parameters:
+  #
+  # tanimoto_grouping (default):
+  #   - similarity_threshold: float [0.0-1.0], default 0.3
+  #     Groups molecules by Tanimoto similarity threshold
+  #   Example:
+  #     cv_type: "tanimoto_grouping"
+  #     parameters:
+  #       similarity_threshold: 0.8
+  #
+  # murcko_scaffold:
+  #   - scaffold: "Murcko" | "GenericMurcko" | "NoScaffold", default "Murcko"
+  #     Groups molecules by Murcko scaffold (core substructure)
+  #   Example:
+  #     cv_type: "murcko_scaffold"
+  #     parameters:
+  #       scaffold: "Murcko"
+  #
+  # hdbscan:
+  #   - scaffold: "NoScaffold" | "Murcko" | "GenericMurcko", default "NoScaffold"
+  #   - min_cluster_size: int, default 5
+  #   - radius: int, default 2
+  #   - fp_size: int, default 2048
+  #   - include_chirality: bool, default true
+  #     Density-based clustering on molecular fingerprints
+  #   Example:
+  #     cv_type: "hdbscan"
+  #     parameters:
+  #       min_cluster_size: 10
+  #       radius: 2
+  #       fp_size: 2048
+  #
+  # kmedoids:
+  #   - scaffold: "NoScaffold" | "Murcko" | "GenericMurcko", default "NoScaffold"
+  #   - clusters_number: int, default 2 (target number of clusters)
+  #   - iteration_method: str, default "random" ("random" | "first" | "build")
+  #   - max_iter: int, default 100
+  #   - random_state: int | null, default null
+  #   - radius: int, default 2
+  #   - fp_size: int, default 2048
+  #   - include_chirality: bool, default true
+  #     K-medoids partitioning on molecular fingerprints
+  #   Example:
+  #     cv_type: "kmedoids"
+  #     parameters:
+  #       clusters_number: 10
+  #       random_state: 42
+  #
+  # time_series:
+  #   - datetime_fmt: str, default "%Y-%m-%d"
+  #   - max_train_size: int | null, default null
+  #   - test_size: int | null, default null
+  #   - gap: int, default 0
+  #     Time series split preserving temporal order (ensure data is sorted!)
+  #   Example:
+  #     cv_type: "time_series"
+  #     parameters:
+  #       datetime_fmt: "%Y-%m-%d"
+  #       max_train_size: 1000
+  #
+  # groups:
+  #   Uses pre-computed group column from input data (group_col in input settings)
+  #   Example:
+  #     cv_type: "groups"
+  #     parameters: {}
 
 tuning:
   scorer: "r2"

@@ -186,3 +186,154 @@ still apply.
 ~~~yaml hl_lines="8 15 18 31 36 45" title="mother/data/mother_config.yaml"
 --8<-- "src/mother/data/mother_config.yaml"
 ~~~
+
+### Cross-Validation Settings (cv)
+
+The `cv` section configures how molecules are grouped for cross-validation. Different grouping strategies are available, each suited to different scenarios:
+
+#### Available Grouping Strategies
+
+**1. TANIMOTO_GROUPING (default)**
+
+Groups molecules by Tanimoto similarity threshold. This is useful when you want chemically similar molecules to stay together during cross-validation.
+
+Parameters:
+- `similarity_threshold` (float, 0.0-1.0, default 0.3): Similarity threshold for grouping. Higher values = stricter grouping.
+
+Example:
+```yaml
+cv:
+  cv_type: "tanimoto_grouping"
+  parameters:
+    similarity_threshold: 0.8
+```
+
+**2. MURCKO_SCAFFOLD**
+
+Groups molecules by their Murcko scaffold (core chemically meaningful substructure). This ensures chemically related compounds stay together and is more interpretable than similarity-based grouping.
+
+Parameters:
+- `scaffold` (str, default "Murcko"): Type of scaffold reduction
+  - "Murcko": Standard Murcko scaffold
+  - "GenericMurcko": Generic (atom types removed) Murcko scaffold
+  - "NoScaffold": Use molecules as-is (useful for simple compounds)
+
+Example:
+```yaml
+cv:
+  cv_type: "murcko_scaffold"
+  parameters:
+    scaffold: "Murcko"
+```
+
+**3. HDBSCAN**
+
+Density-based clustering on molecular fingerprints. Useful when you have enough molecules and want automatic cluster detection based on density.
+
+Parameters:
+- `scaffold` (str, default "NoScaffold"): Scaffold reduction before clustering
+- `min_cluster_size` (int, default 5): Minimum cluster size. Smaller values → more clusters; larger values → fewer clusters
+- `radius` (int, default 2): Radius for Morgan fingerprint generation
+- `fp_size` (int, default 2048): Length of generated fingerprints
+- `include_chirality` (bool, default true): Include chirality in fingerprints
+
+Example:
+```yaml
+cv:
+  cv_type: "hdbscan"
+  parameters:
+    min_cluster_size: 10
+    radius: 2
+    fp_size: 2048
+    include_chirality: true
+```
+
+**4. KMEDOIDS**
+
+K-medoids partitioning on molecular fingerprints. Use when you need a specific number of groups with medoid-based (representative) clustering.
+
+Parameters:
+- `scaffold` (str, default "NoScaffold"): Scaffold reduction before clustering
+- `clusters_number` (int, default 2): Target number of clusters
+- `iteration_method` (str, default "random"): Initialization method: "random", "first", or "build"
+- `max_iter` (int, default 100): Maximum iterations
+- `random_state` (int | null, default null): Random seed for reproducibility
+- `radius` (int, default 2): Radius for Morgan fingerprint generation
+- `fp_size` (int, default 2048): Length of generated fingerprints
+- `include_chirality` (bool, default true): Include chirality in fingerprints
+
+Example:
+```yaml
+cv:
+  cv_type: "kmedoids"
+  parameters:
+    clusters_number: 10
+    iteration_method: "random"
+    random_state: 42
+    radius: 2
+```
+
+**5. TIME_SERIES**
+
+Time series split preserving temporal order. Use when your data is time-dependent and you need to prevent temporal leakage. **Important: Ensure your data is sorted by time!**
+
+Parameters:
+- `datetime_fmt` (str, default "%Y-%m-%d"): Format string for parsing datetime strings
+- `max_train_size` (int | null, default null): Maximum training set size per fold
+- `test_size` (int | null, default null): Test set size per fold
+- `gap` (int, default 0): Number of samples to exclude between train and test
+
+Example:
+```yaml
+cv:
+  cv_type: "time_series"
+  parameters:
+    datetime_fmt: "%Y-%m-%d"
+    max_train_size: 1000
+    gap: 10
+```
+
+**6. GROUPS**
+
+Uses pre-computed group column from input data (specified by `group_col` in the `input` section). Use when you already have meaningful group assignments.
+
+Example:
+```yaml
+input:
+  group_col: "my_group_column"  # Must exist in your data!
+cv:
+  cv_type: "groups"
+  parameters: {}
+```
+
+#### Choosing a Strategy
+
+- **Chemical similarity matters** → Use `TANIMOTO_GROUPING` or `MURCKO_SCAFFOLD`
+- **Want interpretable, chemistry-based groups** → Use `MURCKO_SCAFFOLD`
+- **Have many molecules, want automatic clustering** → Use `HDBSCAN`
+- **Need specific number of groups** → Use `KMEDOIDS`
+- **Time-dependent data** → Use `TIME_SERIES`
+- **Already have group assignments** → Use `GROUPS`
+
+#### Programmatic Configuration
+
+You can also configure CV settings programmatically:
+
+```python
+from mother.settings import MotherSettings
+from mother.cv import CVtype
+
+settings = MotherSettings.create()
+
+# Switch to Murcko scaffold-based grouping
+settings.cv.cv_type = CVtype.MURCKO_SCAFFOLD
+settings.cv.parameters = {"scaffold": "Murcko"}
+
+# Or use HDBSCAN with custom parameters
+settings.cv.cv_type = CVtype.HDBSCAN
+settings.cv.parameters = {
+    "min_cluster_size": 15,
+    "radius": 3,
+    "fp_size": 1024
+}
+```

@@ -57,30 +57,75 @@ def get_groups(
     settings: MotherSettings,
     mol_data: Iterable[Any],
 ) -> pd.DataFrame:
-    """
-    Generate groups for cross-validation based on the provided settings and molecular data.
+    """Generate groups for cross-validation based on the provided settings and molecular data.
+
+    This function routes to the appropriate grouping algorithm based on the cv_type
+    specified in settings.cv.cv_type. Each algorithm supports different molecular
+    representations and parameters.
 
     Parameters:
-        settings (MotherSettings): Configuration settings for the mother pipeline, including cross-validation settings.
+        settings (MotherSettings): Configuration settings for the mother pipeline,
+            including cross-validation settings (cv.cv_type and cv.parameters).
         mol_data (Iterable[Any]): Iterable containing molecular data to be grouped.
+            Expected types depend on cv_type:
+            - TANIMOTO_GROUPING: RDKit mol objects or SMILES strings
+            - MURCKO_SCAFFOLD: RDKit mol objects or SMILES strings
+            - HDBSCAN: RDKit mol objects or SMILES strings
+            - KMEDOIDS: RDKit mol objects or SMILES strings
+            - TIME_SERIES: datetime strings or datetime objects (sorted)
+            - GROUPS: numeric group labels (passed through)
 
     Returns:
-        Any | pd.DataFrame: The grouped data as a DataFrame or any other format depending on the grouping engine used.
+        pd.DataFrame: Group assignments as a DataFrame, where each row corresponds
+            to an input molecule/data point and the column contains group IDs.
 
     Raises:
-        ValueError: If CV settings are missing or if the wrong configuration is provided for Time Series usage.
+        ValueError: If CV settings are missing or if wrong configuration is provided.
 
-    Notes:
-        - If the cross-validation type is TANIMOTO_GROUPING, Tanimoto grouping is used.
-        - If the cross-validation type is TIME_SERIES, Time Series grouping is used, and the data set should be sorted.
-        - If a group column is provided, it will be used for grouping.
+    Examples:
+        >>> # Tanimoto similarity grouping (default)
+        >>> settings.cv.cv_type = CVtype.TANIMOTO_GROUPING
+        >>> settings.cv.parameters = {"similarity_threshold": 0.8}
+        >>> groups = get_groups(settings, mol_list)
+
+        >>> # Murcko scaffold grouping
+        >>> settings.cv.cv_type = CVtype.MURCKO_SCAFFOLD
+        >>> settings.cv.parameters = {"scaffold": "Murcko"}
+        >>> groups = get_groups(settings, mol_list)
+
+        >>> # HDBSCAN density-based clustering
+        >>> settings.cv.cv_type = CVtype.HDBSCAN
+        >>> settings.cv.parameters = {"min_cluster_size": 5, "radius": 2}
+        >>> groups = get_groups(settings, mol_list)
+
+        >>> # K-medoids partitioning
+        >>> settings.cv.cv_type = CVtype.KMEDOIDS
+        >>> settings.cv.parameters = {"clusters_number": 3, "random_state": 42}
+        >>> groups = get_groups(settings, mol_list)
+
+        >>> # Time series split (sorted by datetime)
+        >>> settings.cv.cv_type = CVtype.TIME_SERIES
+        >>> settings.cv.parameters = {"datetime_fmt": "%Y-%m-%d"}
+        >>> groups = get_groups(settings, date_list)
     """
-    groups_engine: BaseEstimator = cv_module.DefaultGrouping()
     if not settings.cv:
         raise ValueError("CV settings missing")
+
     cv_conf: cv_module.GenericCVModel = settings.cv.get_cv_settings()
+    groups_engine: BaseEstimator
+
     if settings.cv.cv_type == cv_module.CVtype.TANIMOTO_GROUPING:
         groups_engine = cv_module.TanimotoGroupingFromMols(**cv_conf.model_dump())
+
+    elif settings.cv.cv_type == cv_module.CVtype.MURCKO_SCAFFOLD:
+        groups_engine = cv_module.MurckoScaffoldGroupingFromMols(**cv_conf.model_dump())
+
+    elif settings.cv.cv_type == cv_module.CVtype.HDBSCAN:
+        groups_engine = cv_module.HdbscanGroupingFromMols(**cv_conf.model_dump())
+
+    elif settings.cv.cv_type == cv_module.CVtype.KMEDOIDS:
+        groups_engine = cv_module.KMedoidsGroupingFromMols(**cv_conf.model_dump())
+
     elif settings.cv.cv_type == cv_module.CVtype.TIME_SERIES:
         if not isinstance(cv_conf, cv_module.TimeSeriesParams):
             raise ValueError("Wrong configuration for Time Series usage")
@@ -88,8 +133,14 @@ def get_groups(
         module_logger.info(
             "Time Series split does not require groups to be generated. Please ensure that your data set is sorted."
         )
-    else:
+
+    elif settings.cv.cv_type == cv_module.CVtype.GROUPS:
         module_logger.info("Using provided group column")
+        groups_engine = cv_module.DefaultGrouping()
+
+    else:
+        raise ValueError(f"Unsupported CV type: {settings.cv.cv_type}")
+
     groups_engine = groups_engine.set_output(transform=settings.pipeline.transform)
     return groups_engine.fit_transform(mol_data)  # type: ignore
 
