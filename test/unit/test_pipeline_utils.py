@@ -65,6 +65,51 @@ def test_get_groups_timeseries_grouping(settings: MotherSettings) -> None:
     assert result[result.columns[0]].nunique() == mol_data[time_col].nunique()
 
 
+def test_get_groups_murcko_scaffold(settings: MotherSettings) -> None:
+    assert settings.cv is not None
+    molecule_col: str = "Molecule"
+    settings.cv.cv_type = "murcko_scaffold"
+    settings.cv.parameters = {"scaffold": "Murcko"}
+
+    mol_data = pd.DataFrame({"smiles": ["CCO", "CCN", "c1ccccc1"]})
+    mol_data[molecule_col] = mol_data["smiles"].apply(Chem.MolFromSmiles)
+
+    result = get_groups(settings, mol_data[molecule_col])
+
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == len(mol_data)
+
+
+def test_get_groups_hdbscan(settings: MotherSettings) -> None:
+    assert settings.cv is not None
+    molecule_col: str = "Molecule"
+    settings.cv.cv_type = "hdbscan"
+    settings.cv.parameters = {"min_cluster_size": 2, "radius": 2, "fp_size": 2048}
+
+    mol_data = pd.DataFrame({"smiles": ["CCO", "CCN", "c1ccccc1", "c1ccccc1C"]})
+    mol_data[molecule_col] = mol_data["smiles"].apply(Chem.MolFromSmiles)
+
+    result = get_groups(settings, mol_data[molecule_col])
+
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == len(mol_data)
+
+
+def test_get_groups_kmedoids(settings: MotherSettings) -> None:
+    assert settings.cv is not None
+    molecule_col: str = "Molecule"
+    settings.cv.cv_type = "kmedoids"
+    settings.cv.parameters = {"clusters_number": 2, "random_state": 42}
+
+    mol_data = pd.DataFrame({"smiles": ["CCO", "CCN", "c1ccccc1", "c1ccccc1C"]})
+    mol_data[molecule_col] = mol_data["smiles"].apply(Chem.MolFromSmiles)
+
+    result = get_groups(settings, mol_data[molecule_col])
+
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == len(mol_data)
+
+
 def test_get_feature_selection_pipeline_no_feature_selection(
     settings: MotherSettings,
 ) -> None:

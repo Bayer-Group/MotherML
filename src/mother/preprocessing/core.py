@@ -49,12 +49,13 @@ class StandardizerTransformer(ABC, BaseEstimator, TransformerMixin, OneToOneFeat
         Also sets the column prefix for use by the transform method with dataframe output.
         """
         smiles_lst: npt.NDArray = convert_input(X, self.smiles_col)
-        self.n_features_in_ = smiles_lst.shape[1] if np.ndim(smiles_lst) > 1 else 1
-        if not self.n_features_in_ == 1:
+        n_features = smiles_lst.shape[1] if np.ndim(smiles_lst) > 1 else 1
+        if n_features != 1:
             raise ValueError(
-                f"Expected input with 1 feature (SMILES), but got {self.n_features_in_} features. "
+                f"Expected input with 1 feature (SMILES), but got {n_features} features. "
                 f"Please specify the correct column with 'smiles_col' or check your input data."
             )
+        self.n_features_in_ = n_features
         return self
 
     def _transform(
@@ -113,12 +114,13 @@ class SmilesToMolTransformer(BaseEstimator, TransformerMixin, OneToOneFeatureMix
 
     def fit(self, X: Iterable, _: typing.Optional[typing.Union[pd.Series, np.ndarray]] = None):
         smiles_lst: npt.NDArray = convert_input(X, col=self.smiles_col)
-        self.n_features_in_ = smiles_lst.shape[1] if np.ndim(smiles_lst) > 1 else 1
-        if not self.n_features_in_ == 1:
+        n_features = smiles_lst.shape[1] if np.ndim(smiles_lst) > 1 else 1
+        if n_features != 1:
             raise ValueError(
-                f"Expected input with 1 feature (SMILES), but got {self.n_features_in_} features. "
+                f"Expected input with 1 feature (SMILES), but got {n_features} features. "
                 f"Please specify the correct column with 'smiles_col' or check your input data."
             )
+        self.n_features_in_ = n_features
         return self
 
     def transform(self, X: Iterable, y: typing.Optional[typing.Union[pd.Series, np.ndarray]] = None):

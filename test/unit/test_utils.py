@@ -638,6 +638,13 @@ class TestOrdinalLabelBinarizer:
         with pytest.raises(NotFittedError):
             binarizer.transform([1, 2, 3])
 
+    def test_failed_fit_does_not_mark_fitted(self):
+        binarizer = OrdinalLabelBinarizer()
+        with pytest.raises(ValueError):
+            binarizer.fit([1, 1])
+        with pytest.raises(NotFittedError):
+            binarizer.transform([1, 2])
+
     def test_fit_required_before_inverse_transform(self):
         """Test that inverse_transform requires fit to be called first."""
         # ...existing code...

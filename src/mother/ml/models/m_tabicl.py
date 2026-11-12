@@ -1292,10 +1292,8 @@ class TabICLEmbeddingTransformer(BaseEstimator, TransformerMixin):
             * ``False`` → ``(n_samples, 1)`` with a single column
               ``tabiclembedding`` whose values are 1-D arrays.
         """
-        if self.model is None:
+        if self.model is None or (not self.pre_fitted and self._embedding_dim is None):
             raise NotFittedError("The model must be fitted before calling transform. Call fit() first.")
-
-        check_is_fitted(self, "model")
 
         is_df: bool = isinstance(X, pd.DataFrame)
         index = X.index if is_df else None
@@ -1349,8 +1347,6 @@ class TabICLEmbeddingTransformer(BaseEstimator, TransformerMixin):
         """
         if self._embedding_dim is None:
             raise NotFittedError("Transformer has not been fitted yet.")
-        check_is_fitted(self, "model")
-
         if self.return_separate_columns:
             return np.array([f"{self.embedding_column_name}_{i}" for i in range(self._embedding_dim)])
         return np.array([self.embedding_column_name])

@@ -110,7 +110,7 @@ class UQ(BaseEstimator, OneToOneFeatureMixin, TransformerMixin):
         return self
 
     def transform(self, X: pd.DataFrame) -> np.ndarray:
-        check_is_fitted(self)
+        check_is_fitted(self, "geometric_mean_")
         X_arr = np.asarray(X, dtype=float)
         factors = self._raw_factors(X_arr) / self.geometric_mean_
         lib_size = X_arr.sum(axis=1)
@@ -127,7 +127,7 @@ class CUF(UQ):
     """
 
     def transform(self, X: pd.DataFrame) -> np.ndarray:
-        check_is_fitted(self)
+        check_is_fitted(self, "geometric_mean_")
         X_arr = np.asarray(X, dtype=float)
         factors = self._raw_factors(X_arr) / self.geometric_mean_
         return X_arr / factors[:, np.newaxis]
