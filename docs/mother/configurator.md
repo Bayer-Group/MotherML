@@ -337,3 +337,202 @@ settings.cv.parameters = {
     "fp_size": 1024
 }
 ```
+
+### Input Settings (`input`)
+
+The `input` section records the dataset path and the column names used by your
+application:
+
+| Setting | Purpose |
+|---|---|
+| `file` | Path to the input file. |
+| `separator` | Delimiter for a delimited text file; defaults to `","`. |
+| `structure_col` | Column containing molecular structures, typically as SMILES. |
+| `target_columns` | One or more columns containing the values to predict. |
+| `group_col` | Optional column containing supplied groups, such as a batch, scaffold, or date. |
+
+These settings describe your data; they do not load the file or automatically
+select columns for every transformer. Load the data in your application, prepare
+`X` and `y`, and pass them to the pipeline or cross-validation function. For
+group-based CV, provide the configured group values to the CV workflow.
+
+### Pipeline Settings (`pipeline`)
+
+The `pipeline` section controls shared scikit-learn composition options:
+
+| Setting | Purpose |
+|---|---|
+| `memory` | Optional scikit-learn pipeline cache location or `Memory` object. |
+| `verbose` | Show step timing/progress from pipelines that support it. |
+| `transform` | Output format for compatible components: `"pandas"` or `"default"`. |
+| `n_jobs` | Parallel jobs for supported composed transformers; `null` uses the scikit-learn default. |
+| `remainder` | How `ColumnTransformer` handles unselected columns: `"drop"` or `"passthrough"`. |
+| `verbose_feature_names_out` | Whether `ColumnTransformer` prefixes output feature names. |
+
+Prefer `"pandas"` when downstream steps use DataFrame column names. Set
+`remainder: "passthrough"` to retain columns not selected by a transformer; use
+`"drop"` when only explicitly transformed columns should continue.
+
+### Preprocessing Settings (`preprocessing`)
+
+`preprocessing.flags` controls which SMILES standardization operations are
+applied before conversion to RDKit molecules. The bundled defaults are
+`STANDARDIZE`, `NEUTRALIZE`, and `DESALT`.
+
+Supported flags are:
+
+- `STANDARDIZE`: basic cleanup, normalization, and reionization.
+- `NEUTRALIZE`: normalize formal charges where possible.
+- `DESALT`: remove salts and select a main fragment.
+- `CANONICAL_TAUTOMER`: normalize tautomers to a canonical form.
+- `FLATTEN_STEREOCHEMISTRY`: remove stereochemical annotations.
+
+For example, retain salts and stereochemistry while performing basic cleanup:
+
+```yaml
+preprocessing:
+  flags: ["STANDARDIZE", "NEUTRALIZE"]
+```
+
+Standardization changes the representation of the input molecules, so select
+flags according to the chemistry and intended use of your data. See
+[Molecule Standardisation](../standardization.md) for the operation order,
+predefined flag combinations, and direct `Standardizer` usage.
+
+### Feature Generation Settings (`feature_generation`)
+
+Enable the feature families you need. Multiple fingerprint families and
+descriptors can be combined in the generated feature set.
+
+```yaml
+feature_generation:
+  maccs: true
+  use_counts: true
+  fingerprints:
+    - MorganFP:
+        radius: 2
+        fpSize: 2048
+        includeChirality: false
+    - RDKitFP:
+        fpSize: 1024
+  chemical_descriptors:
+    descriptor_prefix: "rdkit_"
+    omit_prefixes: ["fr_", "FpDensity"]
+    descriptor_list: ["MolWt", "MolLogP"]
+```
+
+`fingerprints` accepts `MorganFP`, `AtomPairFP`, `RDKitFP`, and
+`TopologicalTorsionFP`; each entry contains the parameters for that fingerprint
+family. `maccs` enables the fixed MACCS keys. `use_counts` selects count vectors
+when true and binary presence/absence vectors when false. Set
+`chemical_descriptors` to `null` to disable descriptors; when enabled,
+`descriptor_list: null` uses the available RDKit descriptors after omitted
+prefixes are filtered out.
+
+Fingerprint size, radius, chirality, and count-vs-binary representation change
+what the model can learn and the size of the feature matrix. For more detail,
+including direct transformer usage, see [Feature Generation](../feature_generation.md).
+
+### Model and Feature Selection
+
+The `model` section configures the task, model backend, model parameters, and
+optional feature selection:
+
+| Setting | Purpose |
+|---|---|
+| `model_type` | Task: `regression`, `classification_binary`, `classification_multiclass`, or `ranking`. |
+| `target_type` | `single_target` or `multi_target`. |
+| `algorithm` | Model registry key, such as `catboost`, `randomforest`, or `lasso`. |
+| `parameters` | Backend-specific constructor parameters. |
+| `categorical_features` | Names of categorical columns that should be treated as such. |
+| `feature_selection_flags` | Feature-selection and cleaning operations to apply. |
+| `feature_selection_type` | Importance method for `DROP_UNIMPORTANT`: `catboost` or `permutation`. |
+| `feature_selection_threshold` | Importance threshold used by importance-based selection. |
+| `feature_selection_max_features` | Optional maximum number of important features to retain. |
+| `correlation_threshold` | Correlation cutoff when `DROP_CORRELATED` is enabled. |
+
+Available `feature_selection_flags` are:
+
+- `IMPUTE_CATEGORICAL`: impute missing values in the configured categorical columns.
+- `DROP_DUPLICATES`: remove duplicate features.
+- `DROP_CONSTANT`: remove constant features.
+- `DROP_CORRELATED`: remove correlated numeric features using `correlation_threshold`.
+- `DROP_UNIMPORTANT`: select features by model or permutation importance.
+
+For example, this configuration removes duplicate, constant, and highly
+correlated features, then applies CatBoost importance selection:
+
+```yaml
+model:
+  model_type: "regression"
+  target_type: "single_target"
+  algorithm: "catboost"
+  categorical_features: []
+  feature_selection_flags:
+    - "DROP_DUPLICATES"
+    - "DROP_CONSTANT"
+    - "DROP_CORRELATED"
+    - "DROP_UNIMPORTANT"
+  feature_selection_type: "catboost"
+  correlation_threshold: 0.9
+  feature_selection_threshold: 0
+  parameters:
+    iterations: 500
+    learning_rate: 0.03
+```
+
+Choose only the feature-selection flags needed for your workflow. If you do not
+want a feature-selection stage, omit that builder from your custom pipeline. The
+`parameters` dictionary is passed to the selected model backend, so use
+parameters supported by that backend. See
+[Models](./models.md) for the built-in algorithms and model-specific guidance.
+
+### Hyperparameter Tuning
+
+The `tuning` section holds Optuna settings, including the scoring metric,
+optimization direction, number of trials, parallel threads, startup trials, and
+random seed. The bundled example uses the `r2` scorer and a small trial count;
+increase `n_trials_optuna` when you want to explore a larger search.
+
+`MotherSettings` stores these values but does not start optimization by itself.
+Construct a `MotherTuner` and pass it to `mother_cv` to enable nested
+cross-validation: the outer `cv` estimates generalization, while `inner_cv` is
+used to select parameters.
+
+```python
+from mother.settings import MotherSettings
+from mother.optimization import MotherTuner
+
+settings = MotherSettings.create()
+tuner = MotherTuner(
+    scorer=settings.tuning.scorer,
+    tuning_direction=settings.tuning.direction,
+    n_trials_optuna=settings.tuning.n_trials_optuna,
+    n_threads_optuna=settings.tuning.n_threads_optuna,
+    n_startup_trials=settings.tuning.n_startup_trials,
+    seed=settings.tuning.seed,
+    early_stopping_optuna=settings.tuning.early_stopping_optuna,
+)
+```
+
+Then pass the tuner to `mother_cv` together with an outer and inner
+cross-validator. Without a tuner, `mother_cv` performs ordinary cross-validation.
+Early stopping for Optuna requires the optional `torch` extra.
+
+```python
+from mother.pipeline_utils import mother_cv
+
+# result = mother_cv(
+#     estimator=pipeline,
+#     X=X,
+#     y=y,
+#     cv=outer_cv,
+#     inner_cv=inner_cv,
+#     tuner=tuner,
+#     groups=groups,
+# )
+```
+
+For individual transformer and estimator classes, you can also set parameters
+directly instead of using `MotherSettings`. The
+[tutorials](../examples.md) include complete examples of both approaches.

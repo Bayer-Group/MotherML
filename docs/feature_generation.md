@@ -61,8 +61,8 @@ features = fp_counts.fit_transform(molecule_objects)
 morgan_binary = MorganFingerprints(radius=2, fpSize=2048, use_counts=False)
 ```
 
-    !!! note
-        `use_counts` is a standard scikit-learn parameter — it is preserved through `set_params()`, `get_params()`, and `sklearn.base.clone()`.
+!!! note
+    `use_counts` is a standard scikit-learn parameter — it is preserved through `set_params()`, `get_params()`, and `sklearn.base.clone()`.
 
 
 3. **Custom Features from Machine Learning Models**
