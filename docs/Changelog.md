@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.0.3 (2026-11-12)
+
+### Testing
+
+- **node**: Reduce uncertainty sample counts in slow NODE tests
+  ([#132](https://github.com/Bayer-Group/MotherML/pull/132),
+  [`24d0b0f`](https://github.com/Bayer-Group/MotherML/commit/24d0b0f51238210e2151615d890e3f8a0493b1b0))
+
+
+## v3.0.2 (2026-11-12)
+
+### Documentation
+
+- **readme**: Update outdated README with current models, extras and uncertainty (#133)
+  ([#134](https://github.com/Bayer-Group/MotherML/pull/134),
+  [`763cb16`](https://github.com/Bayer-Group/MotherML/commit/763cb16893ac8e1891d8a2c34ef5d4c4f84aa0c0))
+
+
+## v3.0.1 (2026-11-12)
+
+### Chores
+
+- **deps**: Bump aiohttp from 3.14.3 to 3.14.4
+  ([#127](https://github.com/Bayer-Group/MotherML/pull/127),
+  [`91a764b`](https://github.com/Bayer-Group/MotherML/commit/91a764bab558fb1df652aadf9ca9ef0aa392ea6d))
+
+
 ## v3.0.0 (2026-11-11)
 
 ### Bug Fixes
