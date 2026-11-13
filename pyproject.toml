@@ -371,7 +371,7 @@ serve-docs = { cmd = "zensical serve", help = "Serve project html documentation"
 sort-imports = { cmd = "isort . --sg=old --profile black", help = "apply import sort ordering" }
 style = ["sort-imports", "format"]
 test-unit = { shell = "pytest test -m 'not slow and not serial' -n auto && pytest test -m 'serial and not slow' -n 0" }
-test-slow = { shell = "pytest test -m 'slow and serial' -n 0 && pytest test -m 'slow and not serial' -n auto" }
+test-slow = { shell = "pytest test/unit/test_node_unit.py test/unit/test_node_uncertainty.py test/unit/test_node_target_scaling.py -m 'slow' -n 0 && pytest test -m 'slow' -n auto --ignore=test/unit/test_node_unit.py --ignore=test/unit/test_node_uncertainty.py --ignore=test/unit/test_node_target_scaling.py" }
 
 
 [tool.uv.build-backend]
