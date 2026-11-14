@@ -7,6 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.1.3 (2026-11-14)
+
+### Chores
+
+- **deps**: Bump tornado from 6.6 to 6.6.1
+  ([#145](https://github.com/Bayer-Group/MotherML/pull/145),
+  [`534c3e9`](https://github.com/Bayer-Group/MotherML/commit/534c3e91350c48580131072a3c2b788bd882a962))
+
+
+## v3.1.2 (2026-11-13)
+
+### Continuous Integration
+
+- **tests**: Restore parallel slow tests and fix xdist worker count (#137)
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+- **tests**: Run non-NODE slow tests in parallel again, keep NODE serial
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+- **tests**: Use logical CPUs for pytest-xdist workers
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+### Testing
+
+- **ranking**: Shrink feature-selection models in slow ranking tests
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+
+## v3.1.1 (2026-11-13)
+
+### Bug Fixes
+
+- **optimization**: Fail loudly on early stopping misconfiguration
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Guard terminator reporting on usable fold scores
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Raise when early stopping is requested without torch
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Support hold-out CV in Optuna tuning
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Support hold-out CV in Optuna tuning path
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **tabpfn**: Disable autocast for pre-fitted embeddings
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+### Documentation
+
+- **optimization**: Clarify Optuna callback disablement cases
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+### Testing
+
+- **tabpfn**: Remove internal autocast assertion
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+
+## v3.1.0 (2026-11-12)
+
+### Bug Fixes
+
+- **config**: Default native feature declarations to empty lists
+  ([#114](https://github.com/Bayer-Group/MotherML/pull/114),
+  [`7bec971`](https://github.com/Bayer-Group/MotherML/commit/7bec971458b12b908e5fe86cb1bfcac7589bb521))
+
+- **pipeline**: Preserve integer categorical features during selection
+  ([#114](https://github.com/Bayer-Group/MotherML/pull/114),
+  [`7bec971`](https://github.com/Bayer-Group/MotherML/commit/7bec971458b12b908e5fe86cb1bfcac7589bb521))
+
+### Features
+
+- **catboost**: Support text and embedding feature configuration
+  ([#114](https://github.com/Bayer-Group/MotherML/pull/114),
+  [`7bec971`](https://github.com/Bayer-Group/MotherML/commit/7bec971458b12b908e5fe86cb1bfcac7589bb521))
+
+
+## v3.0.3 (2026-11-12)
+
+### Testing
+
+- **node**: Reduce uncertainty sample counts in slow NODE tests
+  ([#132](https://github.com/Bayer-Group/MotherML/pull/132),
+  [`24d0b0f`](https://github.com/Bayer-Group/MotherML/commit/24d0b0f51238210e2151615d890e3f8a0493b1b0))
+
+
 ## v3.0.2 (2026-11-12)
 
 ### Documentation
