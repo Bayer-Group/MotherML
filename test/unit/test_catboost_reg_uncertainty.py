@@ -1,3 +1,4 @@
+import copy
 import pickle
 import tempfile
 import unittest
@@ -654,11 +655,37 @@ class TestCatboostModels(unittest.TestCase):
         np.testing.assert_array_almost_equal(
             results_before["knowledge_uncertainty"], results_after["knowledge_uncertainty"]
         )
+        self.assertEqual(unpickled_model.posterior_tree_ranges_, model.posterior_tree_ranges_)
+        np.testing.assert_allclose(
+            unpickled_model.predict_posterior_samples(self.X), model.predict_posterior_samples(self.X), atol=1e-12
+        )
 
-        # Test that unpickled model can be retrained
+        # Retraining the unpickled model replaces its tree ranges and leaves the original untouched
+        original_ranges = model.posterior_tree_ranges_
+        unpickled_model.set_params(samples=3)
         unpickled_model.fit(self.X, self.y_regression)
         new_predictions = unpickled_model.predict(self.X)
         self.assertIsInstance(new_predictions, np.ndarray)
+        self.assertEqual(len(unpickled_model.posterior_tree_ranges_), 3)
+        self.assertEqual(model.posterior_tree_ranges_, original_ranges)
+
+    def test_CatboostGaussianProcessRegressorMother_deepcopy_keeps_posterior_samples(self) -> None:
+        """Test that copies keep the posterior sample layout and stay independent of the original."""
+        model = CatboostGaussianProcessRegressorMother(samples=3, prior_iterations=900, verbose=False)
+        model.fit(self.X, self.y_regression)
+        original_ranges = model.posterior_tree_ranges_
+
+        for copied in (copy.deepcopy(model), copy.copy(model), model.copy()):
+            self.assertEqual(copied.posterior_tree_ranges_, original_ranges)
+            np.testing.assert_allclose(
+                copied.predict_posterior_samples(self.X), model.predict_posterior_samples(self.X), atol=1e-12
+            )
+
+        copied = copy.deepcopy(model)
+        copied.set_params(samples=2)
+        copied.fit(self.X, self.y_regression)
+        self.assertEqual(len(copied.posterior_tree_ranges_), 2)
+        self.assertEqual(model.posterior_tree_ranges_, original_ranges)
 
     def test_CatboostGaussianProcessRegressorMother_cloning(self) -> None:
         """Test model cloning functionality."""
@@ -670,6 +697,11 @@ class TestCatboostModels(unittest.TestCase):
         cloned_model = clone(model)
         self.assertEqual(cloned_model.get_params(), original_params)
 
+        # A clone is unfitted and carries no posterior sample layout
+        self.assertFalse(cloned_model.is_fitted())
+        with self.assertRaises(RuntimeError):
+            cloned_model.posterior_tree_ranges_
+
         # Test that cloned model can be modified independently
         cloned_model.set_params(samples=50)
         self.assertEqual(cloned_model.get_params()["samples"], 50)
@@ -680,6 +712,8 @@ class TestCatboostModels(unittest.TestCase):
         predictions = cloned_model.predict(self.X)
         self.assertIsInstance(predictions, np.ndarray)
         self.assertEqual(len(predictions), len(self.X))
+        self.assertEqual(len(cloned_model.posterior_tree_ranges_), 50)
+        self.assertEqual(len(model.posterior_tree_ranges_), 15)
 
     def test_CatboostGaussianProcessRegressorMother_state_persistence(self) -> None:
         """Test __getstate__ and __setstate__ methods."""
