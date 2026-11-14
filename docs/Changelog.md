@@ -7,6 +7,122 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.2.0 (2026-11-14)
+
+### Bug Fixes
+
+- **catboost**: Expose bootstrap tuning on ranker
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+- **catboost**: Expose classifier bootstrap tuning flag
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+- **catboost**: Scope bootstrap-level tuning to estimators that use it
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+- **tabpfn**: Disable autocast for pre-fitted embedding extraction
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+### Code Style
+
+- **catboost**: Reformat bootstrap tuning signatures
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+### Features
+
+- **catboost**: Introduce optional bootstrap level tuning
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+### Testing
+
+- **catboost**: Cover classifier bootstrap level tuning
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+- **catboost**: Verify bootstrap tuning search space distributions
+  ([#65](https://github.com/Bayer-Group/MotherML/pull/65),
+  [`55c5703`](https://github.com/Bayer-Group/MotherML/commit/55c57030a7904a9b7799e00061662fad12797b37))
+
+
+## v3.1.3 (2026-11-14)
+
+### Chores
+
+- **deps**: Bump tornado from 6.6 to 6.6.1
+  ([#145](https://github.com/Bayer-Group/MotherML/pull/145),
+  [`534c3e9`](https://github.com/Bayer-Group/MotherML/commit/534c3e91350c48580131072a3c2b788bd882a962))
+
+
+## v3.1.2 (2026-11-13)
+
+### Continuous Integration
+
+- **tests**: Restore parallel slow tests and fix xdist worker count (#137)
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+- **tests**: Run non-NODE slow tests in parallel again, keep NODE serial
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+- **tests**: Use logical CPUs for pytest-xdist workers
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+### Testing
+
+- **ranking**: Shrink feature-selection models in slow ranking tests
+  ([#144](https://github.com/Bayer-Group/MotherML/pull/144),
+  [`a30a2bb`](https://github.com/Bayer-Group/MotherML/commit/a30a2bbe59bab2962fcbcd97ca6b41b8a716351e))
+
+
+## v3.1.1 (2026-11-13)
+
+### Bug Fixes
+
+- **optimization**: Fail loudly on early stopping misconfiguration
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Guard terminator reporting on usable fold scores
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Raise when early stopping is requested without torch
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Support hold-out CV in Optuna tuning
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **optimization**: Support hold-out CV in Optuna tuning path
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+- **tabpfn**: Disable autocast for pre-fitted embeddings
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+### Documentation
+
+- **optimization**: Clarify Optuna callback disablement cases
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+### Testing
+
+- **tabpfn**: Remove internal autocast assertion
+  ([#58](https://github.com/Bayer-Group/MotherML/pull/58),
+  [`30a3fc0`](https://github.com/Bayer-Group/MotherML/commit/30a3fc09cc2efa6d22df43867c686db2abeef01b))
+
+
 ## v3.1.0 (2026-11-12)
 
 ### Bug Fixes
