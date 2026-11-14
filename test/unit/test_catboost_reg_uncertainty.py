@@ -553,6 +553,57 @@ class TestCatboostModels(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ntree_start and ntree_end"):
             model.predict_posterior_samples(self.X, ntree_end=10)
 
+    def test_CatboostGaussianProcessRegressorMother_exponent_prediction_matches_posterior_samples(self) -> None:
+        """Test that prediction_type='Exponent' transforms every sample, not the weighted tree sums."""
+        sampled = {}
+        sample_gaussian_process = catboost.core.sample_gaussian_process
+
+        def capture_samples(*args, **kwargs):
+            sampled["models"] = sample_gaussian_process(*args, **kwargs)
+            return sampled["models"]
+
+        model = CatboostGaussianProcessRegressorMother(samples=3, prior_iterations=20, verbose=False)
+        with patch("catboost.core.sample_gaussian_process", side_effect=capture_samples):
+            model.fit(self.X, self.y_regression)
+        expected = np.array([sample.predict(self.X, prediction_type="Exponent") for sample in sampled["models"]])
+
+        np.testing.assert_allclose(
+            model.predict_posterior_samples(self.X, prediction_type="Exponent"), expected, rtol=1e-9
+        )
+        np.testing.assert_allclose(model.predict(self.X, prediction_type="Exponent"), expected.mean(axis=0), rtol=1e-9)
+        np.testing.assert_allclose(
+            model.predict_uncertainty(self.X, prediction_type="Exponent")["knowledge_uncertainty"],
+            expected.std(axis=0),
+            rtol=1e-9,
+        )
+
+    def test_CatboostGaussianProcessRegressorMother_rejects_unsupported_prediction_type(self) -> None:
+        """Test that prediction types without a per-sample reconstruction raise a clear error."""
+        model = CatboostGaussianProcessRegressorMother(samples=2, prior_iterations=10, verbose=False)
+        model.fit(self.X, self.y_regression)
+
+        for method in (model.predict, model.predict_uncertainty, model.predict_posterior_samples):
+            with self.assertRaisesRegex(ValueError, "prediction_type 'Probability' is not supported"):
+                method(self.X, prediction_type="Probability")
+
+    def test_CatboostGaussianProcessRegressorMother_plain_catboost_model_has_no_uncertainty(self) -> None:
+        """Test that a plain CatBoost model loaded into the class predicts but has no posterior samples."""
+        plain = CatBoostRegressor(iterations=20, verbose=False).fit(self.X, self.y_regression)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "plain_catboost.cbm"
+            plain.save_model(str(path))
+            loaded = CatboostGaussianProcessRegressorMother().load_model(str(path))
+
+        np.testing.assert_allclose(loaded.predict(self.X), plain.predict(self.X))
+        with self.assertRaisesRegex(RuntimeError, "no posterior sample layout"):
+            loaded.predict_uncertainty(self.X)
+
+    def test_CatboostGaussianProcessRegressorMother_merge_requires_samples(self) -> None:
+        """Test that merging an empty list of posterior samples raises."""
+        with self.assertRaisesRegex(ValueError, "At least one posterior sample"):
+            CatboostGaussianProcessRegressorMother()._merge_posterior_samples([])
+
     def test_CatboostGaussianProcessRegressorMother_predict_before_fit_raises(self) -> None:
         """Test that predicting with an unfitted model raises a clear error."""
         model = CatboostGaussianProcessRegressorMother()

@@ -1171,7 +1171,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
                 Input data.
             **kwargs
                 Additional keyword arguments passed to CatBoostRegressor.predict().
-                Examples: prediction_type, ntree_start, ntree_end, thread_count, etc.
+                Examples: prediction_type ("RawFormulaVal" or "Exponent"), thread_count, etc.
 
         Returns:
             np.ndarray: Mean prediction over all posterior samples.
@@ -1180,6 +1180,9 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             module_logger.error("Prediction requested before model was fitted. Call 'fit' before 'predict'.")
             raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict'.")
 
+        if kwargs.get("prediction_type", "RawFormulaVal") != "RawFormulaVal":
+            # A non-linear transform of the mean is not the mean of the transformed samples
+            return self.predict_posterior_samples(X, **kwargs).mean(axis=0)
         return super().predict(X, **kwargs)
 
     def predict_posterior_samples(self, X: pd.DataFrame, **kwargs) -> np.ndarray:
@@ -1191,6 +1194,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
                 Input data.
             **kwargs
                 Additional keyword arguments passed to CatBoostRegressor.predict(), e.g. thread_count.
+                ``prediction_type`` may be "RawFormulaVal" (default) or "Exponent".
                 ``ntree_start`` and ``ntree_end`` are set per sample and cannot be passed.
 
         Returns:
@@ -1200,18 +1204,30 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict_posterior_samples'.")
         if {"ntree_start", "ntree_end"} & kwargs.keys():
             raise ValueError("ntree_start and ntree_end are set per posterior sample and cannot be passed.")
+        prediction_type = kwargs.pop("prediction_type", "RawFormulaVal")
+        if prediction_type not in ("RawFormulaVal", "Exponent"):
+            raise ValueError(
+                f"prediction_type {prediction_type!r} is not supported per posterior sample; "
+                "use 'RawFormulaVal' or 'Exponent'."
+            )
 
         layout = self._posterior_samples_layout()
         n_samples = len(layout["tree_ranges"])
         merged_bias = self.get_scale_and_bias()[1]
         predictions = []
         for (ntree_start, ntree_end), sample_bias in zip(layout["tree_ranges"], layout["biases"]):
-            weighted_trees = super().predict(X, ntree_start=ntree_start, ntree_end=ntree_end, **kwargs)
+            # The sample is rebuilt from raw tree values; a transform must be applied afterwards
+            weighted_trees = super().predict(
+                X, ntree_start=ntree_start, ntree_end=ntree_end, prediction_type="RawFormulaVal", **kwargs
+            )
             # CatBoost adds the merged model's bias only to tree ranges that start at the first tree
             if ntree_start == 0:
                 weighted_trees = weighted_trees - merged_bias
             predictions.append(n_samples * weighted_trees + sample_bias)
-        return np.array(predictions)
+        predictions_array = np.array(predictions)
+        if prediction_type == "Exponent":
+            return np.exp(predictions_array)
+        return predictions_array
 
     def predict_uncertainty(self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs) -> pd.DataFrame:
         """
