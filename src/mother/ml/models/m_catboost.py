@@ -881,13 +881,13 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             are not accepted here: GP posterior sampling requires a fixed
             ``boosting_type``/``grow_policy``/``loss_function`` and ignores bootstrap levels, so there is nothing for
             them to toggle. They are always ``False`` (see ``get_hyperparameter_space``
-            for the GP-specific hyperparameters that *are* tunable: ``prior_iterations``,
-            ``sigma``, ``delta``, ``eps``, ``random_score_type``).
+            for the GP-specific hyperparameters that *are* tunable: ``learning_rate``, ``prior_iterations``,
+            ``sigma``, ``delta``, ``random_score_type``).
         """
         # GP posterior sampling requires a fixed boosting_type/grow_policy/loss_function,
         # so these tuning flags are always forced off (see get_hyperparameter_space
-        # for the GP-specific hyperparameters that *are* tunable: prior_iterations,
-        # sigma, delta, eps, random_score_type). Reject them here (same as set_params)
+        # for the GP-specific hyperparameters that *are* tunable: learning_rate, prior_iterations,
+        # sigma, delta, random_score_type). Reject them here (same as set_params)
         # instead of silently forwarding them into **kwargs -> CatBoostRegressor, where an
         # unsupported name would only surface as a confusing failure during fit().
         unsupported_tune_params: set[str] = {
@@ -1017,8 +1017,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
 
         # tune_boosting_type/tune_tree_structure_type/tune_loss_function are not accepted
         # by this estimator at all (GP posterior sampling requires a fixed boosting_type/
-        # grow_policy/loss_function; other hyperparameters like prior_iterations,
-        # sigma, delta, eps, and random_score_type are still tunable via
+        # grow_policy/loss_function; other hyperparameters like learning_rate, prior_iterations,
+        # sigma, delta, and random_score_type are still tunable via
         # get_hyperparameter_space); reject attempts to set them instead of silently
         # forwarding them to CatBoost's set_params, where an unsupported name would only
         # surface as a confusing failure during fit().
@@ -1344,7 +1344,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         # sample_gaussian_process fixes the tree structure, boosting type, loss function and bootstrapping itself,
         # so the shared CatBoost space is not used here. Kept as set by the user:
         # - samples: the Monte Carlo budget, more samples only estimate the same posterior more precisely
-        # - max_depth: sets the GP kernel and grows the merged model by 2**max_depth leaves per tree
+        # - max_depth: currently not tuned; it sets the GP kernel and grows the merged model by 2**max_depth
+        #   leaves per tree
         # - random_strength: must stay > 0 and, with sigma, sets the shrink rate that CatBoost requires below 1
         # - eps: a technical precision parameter of the prior
         max_prior_iterations: int = min(500, self._total_iterations() - 1)
