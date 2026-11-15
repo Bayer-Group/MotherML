@@ -653,21 +653,6 @@ class TestCatboostModels(unittest.TestCase):
         self.assertEqual(loaded.posterior_tree_ranges_, model.posterior_tree_ranges_)
         pd.testing.assert_frame_equal(loaded.predict_uncertainty(self.X), model.predict_uncertainty(self.X))
 
-    def test_CatboostGaussianProcessRegressorMother_unpickles_legacy_list_of_samples(self) -> None:
-        """Test that states from versions storing a list of separate models are merged on unpickling."""
-        samples = [
-            CatBoostRegressor(iterations=20, random_seed=seed, verbose=False).fit(self.X, self.y_regression)
-            for seed in range(3)
-        ]
-        state = CatboostGaussianProcessRegressorMother(samples=3).__getstate__()
-        state["models_"] = samples
-
-        model = CatboostGaussianProcessRegressorMother()
-        model.__setstate__(state)
-
-        expected = np.array([sample.predict(self.X) for sample in samples])
-        np.testing.assert_allclose(model.predict_posterior_samples(self.X), expected, atol=1e-9)
-
     def test_CatboostGaussianProcessRegressorMother_predict_posterior_samples_rejects_tree_ranges(self) -> None:
         """Test that per-sample tree ranges cannot be overridden by the caller."""
         model = CatboostGaussianProcessRegressorMother(samples=2, prior_iterations=10, verbose=False)

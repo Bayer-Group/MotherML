@@ -789,6 +789,12 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
     merged model; the ranges are stored in the model metadata, so per-sample predictions and the knowledge
     uncertainty remain available after pickling or ``save_model``/``load_model``.
 
+    Setting the number of threads for fitting is currently not supported. ``sample_gaussian_process`` has no
+    ``thread_count`` argument and trains the posterior samples one after another, each with CatBoost's default
+    of all available cores. A ``thread_count`` passed to this estimator is accepted and stored, but it does not
+    limit the cores used by ``fit``. The prediction methods accept ``thread_count`` as in
+    ``CatBoostRegressor.predict``.
+
     Attributes
     ----------
     posterior_tree_ranges_ : list of tuple of int
@@ -1397,14 +1403,9 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         self.delta = state.pop("delta", 0)
         self.eps = state.pop("eps", 1e-4)
         self.gp_params = state.pop("gp_params", {})
-        legacy_posterior_samples: Optional[list[CatBoostRegressor]] = state.pop("models_", None)
 
         # Let parent handle the rest
         super().__setstate__(state)
-
-        # Pickles from versions that stored the posterior samples as a list of separate models
-        if legacy_posterior_samples and not self.is_fitted():
-            self._merge_posterior_samples(legacy_posterior_samples)
 
 
 class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _CatboostHyperParams):
