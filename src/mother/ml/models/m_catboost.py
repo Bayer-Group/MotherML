@@ -40,6 +40,7 @@ import numpy as np
 import pandas as pd
 from catboost import CatBoostClassifier, CatBoostRanker, CatBoostRegressor
 from optuna.trial import Trial
+from scipy import sparse
 from sklearn import get_config as skl_get_config
 from sklearn import set_config as skl_set_config
 from sklearn.base import BaseEstimator
@@ -818,6 +819,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
     """
 
     _POSTERIOR_SAMPLES_METADATA_KEY: str = "mother_gp_posterior_samples"
+    # CatBoost's default for iterations; it is not exposed in Python and get_params() omits unset parameters
+    _CATBOOST_DEFAULT_ITERATIONS: int = 1000
 
     def __init__(
         self,
@@ -842,7 +845,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             samples : int, default=10
                 Number of posterior samples (ensemble size).
             prior_iterations : int, default=100
-                Number of boosting iterations for prior.
+                Number of boosting iterations for prior. The remaining ``iterations - prior_iterations`` trees
+                (CatBoost's ``iterations``, default 1000) form the posterior part of every sample.
             learning_rate : float, default=0.1
                 Learning rate for boosting.
             max_depth : int, default=6
@@ -872,11 +876,11 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             ``boosting_type``/``grow_policy``/``loss_function`` and ignores bootstrap levels, so there is nothing for
             them to toggle. They are always ``False`` (see ``get_hyperparameter_space``
             for the GP-specific hyperparameters that *are* tunable: ``prior_iterations``,
-            ``samples``, ``sigma``, ``delta``, ``eps``, ``random_score_type``).
+            ``sigma``, ``delta``, ``eps``, ``random_score_type``).
         """
         # GP posterior sampling requires a fixed boosting_type/grow_policy/loss_function,
         # so these tuning flags are always forced off (see get_hyperparameter_space
-        # for the GP-specific hyperparameters that *are* tunable: prior_iterations, samples,
+        # for the GP-specific hyperparameters that *are* tunable: prior_iterations,
         # sigma, delta, eps, random_score_type). Reject them here (same as set_params)
         # instead of silently forwarding them into **kwargs -> CatBoostRegressor, where an
         # unsupported name would only surface as a confusing failure during fit().
@@ -933,9 +937,10 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         # Add any additional kwargs
         catboost_params.update(kwargs)
 
-        # Add default parameters that aren't already set
+        # Add default parameters that aren't already set; the GP-specific ones are attributes, not CatBoost params
+        gp_only_params: set[str] = {"samples", "prior_iterations", "sigma", "delta", "eps"}
         for key, val in self.default_parameters().items():
-            if key not in catboost_params:
+            if key not in catboost_params and key not in gp_only_params:
                 catboost_params[key] = val
 
         # Initialize CatBoostRegressor properly to ensure _init_params is set
@@ -1006,7 +1011,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
 
         # tune_boosting_type/tune_tree_structure_type/tune_loss_function are not accepted
         # by this estimator at all (GP posterior sampling requires a fixed boosting_type/
-        # grow_policy/loss_function; other hyperparameters like prior_iterations, samples,
+        # grow_policy/loss_function; other hyperparameters like prior_iterations,
         # sigma, delta, eps, and random_score_type are still tunable via
         # get_hyperparameter_space); reject attempts to set them instead of silently
         # forwarding them to CatBoost's set_params, where an unsupported name would only
@@ -1062,16 +1067,23 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         Returns:
             dict: Default parameters.
         """
-        # Use the same defaults as CatboostRegressorMother for consistency
-        base_defaults: dict[str, Any] = {
-            "learning_rate": 0.03,
-            "bootstrap_type": "MVS",
-            "random_strength": 1,
+        # Defaults of catboost.core.sample_gaussian_process for the parameters in get_hyperparameter_space; the
+        # other GP parameters are not listed so that the first tuning trial keeps the values set by the user
+        tunable_defaults: dict[str, Any] = {
+            "learning_rate": 0.1,
+            "prior_iterations": 100,
+            "sigma": 0.1,
+            "delta": 0,
+            "random_score_type": "Gumbel",
+        }
+        # Hardcoded by sample_gaussian_process for every model it trains, so they cannot be tuned
+        fixed_settings: dict[str, Any] = {
+            "bootstrap_type": "No",
             "grow_policy": "SymmetricTree",
             "boosting_type": "Plain",
-            "max_depth": 6,
             "loss_function": "RMSE",
         }
+        base_defaults: dict[str, Any] = {**tunable_defaults, **fixed_settings}
 
         return models_utils.add_prefix_to_dict_keys(base_defaults, prefix=prefix)
 
@@ -1081,9 +1093,10 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
 
         Args:
             X : pd.DataFrame
-                Training data.
+                Training data, also as numpy array or scipy sparse matrix as in CatBoostRegressor. Missing
+                values are handled by CatBoost.
             y : pd.Series
-                Target values.
+                Target values, which must not contain missing values.
 
         Returns:
             self
@@ -1094,8 +1107,24 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
                 "Multi-target regression is not supported."
             )
 
-        X, y = check_X_y(X, y, accept_sparse=False, ensure_2d=True, dtype=None)
-        posterior_iterations: int = 1000 - self.prior_iterations
+        # X is only validated: the converted array would drop the DataFrame column names that CatBoost
+        # uses to match prediction columns by name
+        _, y = check_X_y(X, y, accept_sparse=True, ensure_2d=True, dtype=None, ensure_all_finite="allow-nan")
+        if isinstance(X, sparse.spmatrix):
+            # sample_gaussian_process calls len(X), which scipy sparse matrices do not support
+            X = pd.DataFrame.sparse.from_spmatrix(X)
+        elif sparse.issparse(X):
+            raise TypeError(
+                f"{type(X).__name__} is not supported by CatBoost; pass a scipy sparse matrix such as csr_matrix."
+            )
+        params: dict[str, Any] = self.get_params()
+        total_iterations: int = self._total_iterations()
+        posterior_iterations: int = total_iterations - self.prior_iterations
+        if posterior_iterations < 1:
+            raise ValueError(
+                f"prior_iterations ({self.prior_iterations}) must be smaller than the number of iterations "
+                f"({total_iterations}), so that each posterior sample has at least one posterior tree."
+            )
 
         module_logger.warning(
             f"Parameter prior_iterations set to: {self.prior_iterations}, "
@@ -1116,9 +1145,24 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             random_score_type=self.gp_params["random_score_type"],
             eps=self.eps,
             verbose=self.gp_params["verbose"],
+            random_seed=params.get("random_seed", params.get("random_state")),
+            cat_features=params.get("cat_features"),
+            text_features=params.get("text_features"),
+            embedding_features=params.get("embedding_features"),
         )
         self._merge_posterior_samples(posterior_samples)
+        # feature_importances_ is a cached attribute, not part of the model; CatBoostRegressor.fit fills it
+        # with this same call as its last step, and load_model leaves it unset
+        self.get_feature_importance(type="PredictionValuesChange")
         return self
+
+    def _total_iterations(self) -> int:
+        """Return the number of trees per posterior sample, with the same aliases and default as CatBoost."""
+        params: dict[str, Any] = self.get_params()
+        return next(
+            (params[key] for key in ("iterations", "n_estimators", "num_boost_round", "num_trees") if params.get(key)),
+            self._CATBOOST_DEFAULT_ITERATIONS,
+        )
 
     def _merge_posterior_samples(self, posterior_samples: list[CatBoostRegressor]) -> None:
         """
@@ -1291,26 +1335,29 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         Returns:
             dict: Suggested hyperparameters for the current trial.
         """
-        # Get the base hyperparameter space from parent class
-        base_params: dict[str, Any] = super().get_hyperparameter_space(X, y, trial, prefix)
-
-        # Add GP-specific parameters
-        gp_params: dict[str, Any] = {
-            "prior_iterations": trial.suggest_int(prefix + "prior_iterations", 50, 500),
-            "samples": trial.suggest_int(prefix + "samples", 5, 50),
-            "sigma": trial.suggest_float(prefix + "sigma", 1e-3, 0.5, log=True),
-            "delta": trial.suggest_float(prefix + "delta", 0.0, 0.1),
-            "eps": trial.suggest_float(prefix + "eps", 1e-6, 1e-3, log=True),
-            "random_score_type": trial.suggest_categorical(
+        # sample_gaussian_process fixes the tree structure, boosting type, loss function and bootstrapping itself,
+        # so the shared CatBoost space is not used here. Kept as set by the user:
+        # - samples: the Monte Carlo budget, more samples only estimate the same posterior more precisely
+        # - max_depth: sets the GP kernel and grows the merged model by 2**max_depth leaves per tree
+        # - random_strength: must stay > 0 and, with sigma, sets the shrink rate that CatBoost requires below 1
+        # - eps: a technical precision parameter of the prior
+        max_prior_iterations: int = min(500, self._total_iterations() - 1)
+        suggested_params: dict[str, Any] = {
+            prefix + "learning_rate": trial.suggest_float(prefix + "learning_rate", 0.01, 0.3, log=True),
+            # Stay below the number of trees so that every sample keeps posterior trees
+            prefix + "prior_iterations": trial.suggest_int(
+                prefix + "prior_iterations", min(50, max_prior_iterations), max_prior_iterations
+            ),
+            # Much smaller values make CatBoost's shrink rate exceed 1, larger ones let the prior dominate
+            prefix + "sigma": trial.suggest_float(prefix + "sigma", 0.02, 0.5, log=True),
+            prefix + "delta": trial.suggest_float(prefix + "delta", 0.0, 0.1),
+            prefix + "random_score_type": trial.suggest_categorical(
                 prefix + "random_score_type", ["Gumbel", "NormalWithModelSizeDecrease"]
             ),
         }
 
-        # Merge with base parameters
-        base_params.update(gp_params)
-
-        module_logger.info(f"Suggested parameters in trial {trial.number}: {base_params}")
-        return base_params
+        module_logger.info(f"Suggested parameters in trial {trial.number}: {suggested_params}")
+        return suggested_params
 
     def __getstate__(self) -> dict:
         """Get state for pickling."""
