@@ -2,7 +2,6 @@ try:
     import ipywidgets as widgets
     import matplotlib.pyplot as plt
     import plotly.express as px
-    import umap
 except ImportError as import_error:
     from mother.errors import ExtrasDependencyImportError
 
@@ -20,6 +19,22 @@ from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import StandardScaler
 
 module_logger = logging.getLogger(__name__)
+
+
+def _import_umap():
+    """Import umap lazily.
+
+    ``umap-learn`` can pull TensorFlow/Keras into the process on some installs. Loading that
+    before Mother's torch-backed model registry (NODE / TabICL / TabPFN) can hang the interpreter,
+    so keep umap off the module import path until a plotting helper actually needs it.
+    """
+    try:
+        import umap
+    except ImportError as import_error:
+        from mother.errors import ExtrasDependencyImportError
+
+        raise ExtrasDependencyImportError("report", import_error) from import_error
+    return umap
 
 
 def update_plot(
@@ -55,7 +70,8 @@ def update_plot(
     scaler: StandardScaler = StandardScaler()
     scaled_features: np.ndarray = scaler.fit_transform(features)
 
-    reducer: umap.UMAP = umap.UMAP(n_neighbors=n_neighbors, min_dist=min_dist, n_components=2)
+    umap = _import_umap()
+    reducer = umap.UMAP(n_neighbors=n_neighbors, min_dist=min_dist, n_components=2)
     embedding = reducer.fit_transform(scaled_features)
 
     umap_df: pd.DataFrame = pd.DataFrame(
