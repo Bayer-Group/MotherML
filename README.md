@@ -5,7 +5,7 @@ Mother is a machine-learning framework for predicting properties of mainly chemi
 - 🔬 **SMILES** preprocessing and standardisation
 - 💾 Generation of **feature vectors** from molecules: RDKit descriptors, Morgan, MACCS and other RDKit fingerprints, and pretrained CheMeleon embeddings
 - 📈 Grouping and cross-validation based on chemical similarity, scaffolds or time
-- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN and TabICL, and NODE neural networks, plus feature selection
+- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN, TabICL and NVIDIA Kumo, and NODE neural networks, plus feature selection
 - 🎯 A common **uncertainty** interface (`predict_uncertainty`) across model backends
 - 🚴 Cross-validation and hyperparameter optimisation of complete pipelines with Optuna
 - 🌀 Handling of gene expression data from transcriptomics experiments, including different normalisation techniques
@@ -25,7 +25,7 @@ Mother keeps the parts of a molecular ML workflow connected without requiring yo
 - **Exchange compatible transformers and estimators.** Preprocessing, molecular feature generation, feature selection, cross-validation grouping, and models follow scikit-learn's estimator and transformer interfaces. Mother components work in `Pipeline`, `ColumnTransformer`, and `FeatureUnion`, and can be combined with your own scikit-learn components.
 - **Use consistent, analysis-ready outputs.** Components preserve pandas-friendly tabular data where appropriate. `predict_uncertainty(...)` exposes a common prediction and uncertainty schema across model backends, while `mother_cv(...)` returns fold-level predictions together with evaluation metadata for straightforward comparison and downstream analysis.
 - **Evaluate chemical models more realistically.** Chemistry-aware grouping, including Tanimoto-similarity and Murcko-scaffold groups, makes it practical to use group-aware splits that better test generalisation to dissimilar compounds.
-- **Choose models without rewriting the workflow.** The model registry discovers integrated model wrappers and presents a common interface for CatBoost, random forest, lasso, TabPFN, TabICL and NODE (when their extras are installed), and compatible custom models.
+- **Choose models without rewriting the workflow.** The model registry discovers integrated model wrappers and presents a common interface for CatBoost, random forest, lasso, TabPFN, TabICL, NVIDIA Kumo and NODE (when their extras are installed), and compatible custom models.
 - **Make workflows reproducible and configurable.** `MotherSettings` keeps input, preprocessing, feature generation, cross-validation, model, and tuning configuration in one validated object that can be loaded from or written to YAML.
 
 ## Install
@@ -53,6 +53,7 @@ To keep the package size small, some dependencies are added as optional extras. 
 | `torch` | PyTorch | torch | **Adds several GB to the environment!** |
 | `tabpfn` | TabPFN models | tabpfn, torch | Tabular foundation model; downloads a checkpoint on first use |
 | `tabicl` | TabICL models and SHAP explainability | tabicl[shap], torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
+| `kumo` | NVIDIA Kumo Tabular models | structured-data-models, torch | In-context tabular FM; downloads weights from Hugging Face on first use |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
 | `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
 
@@ -275,6 +276,7 @@ preprocessing step is added to the model, can be found in the
 | `lasso` | `LassoRegressorMother`, `LassoClassifierBinaryMother`, `LassoClassifierMulticlassMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
 | `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
 | `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
+| `kumo` | `KumoRegressorMother`, `KumoClassifierMother` | NVIDIA Kumo Tabular pretrained ICL model (`sdm.models.KumoTabular`); median + IQR uncertainty from 999 quantiles; Mother default size is `small` (NVIDIA library default is `large`) | `kumo` |
 | `node` | `NODERegressor`, `NODEClassifier` | Differentiable decision-tree ensembles (neural oblivious decision ensembles); full predictive distributions with normalising-flow heads; data and knowledge uncertainty via MC dropout (BALD or BALSA-EMD); multi-target, categorical features and learned embeddings | `node` |
 
 The model registry lists what is available in your environment and returns model classes by algorithm and task:
