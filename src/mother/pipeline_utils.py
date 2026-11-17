@@ -574,7 +574,7 @@ def get_model(settings: Union[MotherSettings, Dict]) -> ml.AbstractMotherPipelin
         estimator = model_class(target_type=model_settings["target_type"], **parameters)
     else:
         parameters = dict(model_settings["parameters"])
-        if model_settings["algorithm"] == "lasso" and model_settings["model_type"] == "regression":
+        if model_settings["algorithm"] == "lasso":
             parameters.setdefault("target_type", model_settings["target_type"])
         try:
             estimator = ml.get_model_class_by_algorithm_and_type(

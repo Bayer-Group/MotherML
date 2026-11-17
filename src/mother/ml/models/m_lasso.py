@@ -299,21 +299,51 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
 
     def set_params(self, **params):
         """
-        Set the parameters of the Lasso model.
+        Set the parameters of this estimator.
+
+        The parameters are those of ``LassoRegressorMother`` itself. Which class performs
+        the fit — ``Lasso``, ``MultiTaskLasso`` or ``ARDRegression`` — does not change the
+        parameter set, and the values given here are the ones the next ``fit`` passes to
+        that class.
 
         Parameters:
-        **params: Keyword arguments for the parameters to set.
+            **params: Parameter names and values. Names are the constructor arguments,
+                including ``target_type``, ``uncertainty`` and the ARD priors.
         """
         return super().set_params(**params)
 
     def get_params(self, deep=True) -> dict:
-        return super().get_params(deep=deep)
+        """
+        Return the parameters of this estimator.
+
+        The result always contains the constructor parameters, so a fitted model still
+        reports how it was configured. ``uncertainty`` and ``target_type`` say which
+        class the next ``fit`` uses. When ``uncertainty`` is ``True`` the ARD priors are
+        part of the same dictionary: ``alpha_1``, ``alpha_2``, ``lambda_1``, ``lambda_2``
+        and ``threshold_lambda``. Those are the values passed to ``ARDRegression``.
+
+        The fitted ``ard_`` object is not one of these parameters. ``clone`` copies only
+        this dictionary, so the clone is unfitted; fitting it again uses ``uncertainty``
+        and the ARD priors, or the Lasso parameters, exactly as the original did. Pickling
+        the estimator keeps ``ard_`` itself, so loading the model restores the fitted ARD
+        regression.
+        """
+        params = super().get_params(deep=deep)
+        for name in ("uncertainty", "alpha_1", "alpha_2", "lambda_1", "lambda_2", "threshold_lambda"):
+            params[name] = getattr(self, name)
+        return params
 
 
 class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
     """
     MOTHER class for a LASSO (L1-regularised logistic regression) classification of binary and
     multiclass targets, including hyperparameter optimization.
+
+    As in the other MOTHER models, the target type is not detected from the data but set explicitly
+    with ``target_type``; in a pipeline built from settings it is taken from
+    ``settings.model.target_type``. ``LogisticRegression`` fits one target column (binary or
+    multiclass), so only ``target_type="single_target"`` is supported. A multi-target setting or a
+    target with more than one column raises a ``ValueError``.
 
     With ``solver="auto"`` (default) the solver is chosen at fit time: ``liblinear`` for binary targets
     and ``saga`` for multiclass targets, the only scikit-learn solver that supports pure L1 for
@@ -328,6 +358,7 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
         **LogisticRegression._parameter_constraints,
         "solver": [StrOptions({"auto"} | LogisticRegression._parameter_constraints["solver"][0].options)],
         "model_type": [StrOptions({"classification_binary", "classification_multiclass"})],
+        "target_type": [StrOptions({"single_target"})],
     }
 
     def __init__(
@@ -346,6 +377,7 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
         warm_start: bool = False,
         n_jobs: Optional[int] = None,
         model_type: props.ModelType = "classification_binary",
+        target_type: props.TargetType = "single_target",
     ) -> None:
         """
         Initialize LassoClassifierMother.
@@ -356,6 +388,8 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
             model_type (str): ``"classification_binary"`` or ``"classification_multiclass"``. Kept for
                 consistency with ``CatboostClassifierMother``; the solver is chosen from the target,
                 not from ``model_type``.
+            target_type (str): Set explicitly, it is not detected from the data. Only
+                ``"single_target"`` is supported; multi-target classification is not.
             The remaining arguments are passed to ``sklearn.linear_model.LogisticRegression``.
         """
         # l1_ratio=1: pure L1 regularisation via the sklearn ≥1.8 API.
@@ -377,6 +411,12 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
             n_jobs=n_jobs,
         )
         self.model_type = model_type
+        if target_type != "single_target":
+            raise ValueError(
+                "target_type for LassoClassifierMother must be 'single_target'. "
+                "Multi-target classification is not supported."
+            )
+        self.target_type = target_type
 
     def fit(self, X, y, sample_weight=None):
         """
@@ -387,14 +427,24 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
             X: array-like
                 Feature matrix.
             y: array-like
-                Target vector.
+                A single target vector, or a 2-D target with one column.
             sample_weight: array-like, optional
                 Sample weights.
 
         Returns:
             self
         """
+        if self.target_type != "single_target":
+            raise ValueError(
+                "target_type for LassoClassifierMother must be 'single_target'. "
+                "Multi-target classification is not supported."
+            )
         self._validate_params()
+        if np.ndim(y) == 2 and np.shape(y)[1] > 1:
+            raise ValueError(
+                f"target_type='single_target' got a target with {np.shape(y)[1]} columns. "
+                "LassoClassifierMother does not support multi-target classification."
+            )
         solver = self.solver
         if solver == "auto":
             solver = "saga" if type_of_target(y, input_name="y") == "multiclass" else "liblinear"
@@ -446,12 +496,31 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
 
     def set_params(self, **params):
         """
-        Set the parameters of the Lasso model.
+        Set the parameters of this estimator.
+
+        The parameters are those of ``LassoClassifierMother`` itself. The logistic
+        regression fitted underneath does not change the parameter set. ``target_type``
+        stays ``"single_target"``; a multi-target value raises ``ValueError`` and leaves
+        the estimator unchanged.
 
         Parameters:
-        **params: Keyword arguments for the parameters to set.
+            **params: Parameter names and values. Names are the constructor arguments,
+                including ``model_type`` and ``target_type``.
         """
+        if "target_type" in params and params["target_type"] != "single_target":
+            raise ValueError(
+                "target_type for LassoClassifierMother must be 'single_target'. "
+                "Multi-target classification is not supported."
+            )
         return super().set_params(**params)
 
     def get_params(self, deep=True) -> dict:
+        """
+        Return the parameters of this estimator.
+
+        The result is the constructor parameters of ``LassoClassifierMother``, including
+        ``model_type`` and ``target_type``. It does not change after a binary or
+        multiclass fit, and the solver stored for that fit (``solver_``) is not part of
+        it: ``solver`` keeps the value passed by the user.
+        """
         return super().get_params(deep=deep)
