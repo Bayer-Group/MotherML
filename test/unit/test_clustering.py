@@ -164,6 +164,15 @@ class TestHdbscan:
         assert len(scaffolds) == len(test_cases)
 
 
+def test_hdbscan_transform_accepts_iterator(test_cases):
+    """murcko_scaffold_reduction consumes the input; group labels must still match molecule count."""
+    groups_engine = core.HdbscanGroupingFromMols(min_cluster_size=5)
+    groups_engine.fit(test_cases)
+    groups = groups_engine.transform(iter(test_cases))
+    assert groups.shape == (len(test_cases), 1)
+    assert not np.isnan(groups).any()
+
+
 def test_outliers_to_singletons_assigns_unique_ids():
     labels = np.array([[0.0], [1.0], [-1.0], [-1.0], [1.0], [-1.0]])
     result = cv_methods.outliers_to_singletons(labels)

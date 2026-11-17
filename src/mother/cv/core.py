@@ -205,7 +205,8 @@ class TanimotoGroupingFromMols(
             fingerprints, similarity_threshold=self.similarity_threshold
         )
 
-        y: npt.NDArray[np.float64] = np.full((len(list(valid_compounds)), 1), np.nan)
+        # Use fingerprints: GetFingerprints already consumed valid_compounds if it was an iterator.
+        y: npt.NDArray[np.float64] = np.full((len(fingerprints), 1), np.nan)
         for cluster, member in clusters.items():
             y[member, 0] = cluster
 
@@ -313,7 +314,8 @@ class HdbscanGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping)
             fingerprints, min_cluster_size=self.min_cluster_size
         )
 
-        y: npt.NDArray[np.float64] = np.full((len(list(valid_compounds)), 1), np.nan)
+        # Use self.molecules: murcko_scaffold_reduction already consumed valid_compounds.
+        y: npt.NDArray[np.float64] = np.full((len(self.molecules), 1), np.nan)
         for cluster, member in clusters.items():
             y[member, 0] = cluster
 
@@ -400,7 +402,8 @@ class KMedoidsGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping
             max_iter=self.max_iter,
         )
 
-        y: npt.NDArray[np.float64] = np.full((len(list(valid_compounds)), 1), np.nan)
+        # Use self.molecules: murcko_scaffold_reduction already consumed valid_compounds.
+        y: npt.NDArray[np.float64] = np.full((len(self.molecules), 1), np.nan)
         for cluster, members in clusters.items():
             y[members, 0] = cluster
 
