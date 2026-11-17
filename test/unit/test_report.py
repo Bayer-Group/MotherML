@@ -364,6 +364,7 @@ class TestPlotCVIndices:
         cluster_report.plot_cv_indices(GroupKFold(n_splits=5), X, y, group, 5, ax=ax, **kwargs)
 
         assert len(ax.lines) == expected_lines
+        assert sorted(line.get_xdata()[0] for line in ax.lines) == list(range(2, 2 * expected_lines + 1, 2))
         assert "200 groups" in ax.get_title()
         plt.close(fig)
 

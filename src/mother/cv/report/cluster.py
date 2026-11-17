@@ -325,7 +325,7 @@ def _contiguous_runs(labels: np.ndarray) -> list[tuple[float, float, typing.Any]
     """Collapse consecutive equal (non-NaN) labels into (start, width, value) intervals.
 
     Sample ``i`` occupies ``[i, i + 1)`` so edges sit between samples and align with
-    half-integer group boundary lines.
+    integer group boundary lines.
     """
     labels = np.asarray(labels)
     n = len(labels)
@@ -543,7 +543,7 @@ def plot_cv_indices(cv, X, y, group, n_splits, ax=None, lw=10, **kwargs):
     if len(np.unique(group_arr)) <= kwargs.get("max_group_boundaries", 60):
         for i in range(1, n_samples):
             if group_plot[i] != group_plot[i - 1]:
-                ax.axvline(i - 0.5, color="0.1", lw=0.9, zorder=3)
+                ax.axvline(i, color="0.1", lw=0.9, zorder=3)
 
     ax.grid(False)
     xlabel = "Sample index (sorted by group)" if sort_by_group else "Sample index"
