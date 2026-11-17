@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 from sklearn.datasets import load_breast_cancer, load_iris, load_wine, make_regression
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, NotFittedError
 from sklearn.linear_model import (
     ARDRegression,
     Lasso,
@@ -96,9 +96,11 @@ def test_target_type_is_single_target():
 
     X, y = _scaled(load_breast_cancer)
     model = LassoClassifierMother().fit(X, y)
-    model.target_type = "multi_target"
     with pytest.raises(ValueError, match="must be 'single_target'"):
-        model.fit(X, y)
+        model.target_type = "multi_target"
+    with pytest.raises(ValueError, match="must be 'single_target'"):
+        model.set_params(target_type="multi_target")
+    assert model.target_type == "single_target"
 
     y_multi = np.column_stack([y, y])
     with pytest.raises(ValueError, match="does not support multi-target"):
@@ -260,6 +262,10 @@ def test_get_and_set_params_follow_the_front_not_the_backend(multi_target_data, 
     assert ard.get_params()["alpha"] == 0.5
     ard.fit(Xs, ys)
     np.testing.assert_allclose(ard.coef_, Lasso(alpha=0.5).fit(Xs, ys).coef_)
+    assert not hasattr(ard, "ard_")
+    ard.set_params(uncertainty=True)
+    with pytest.raises(NotFittedError):
+        ard.predict_uncertainty(Xs)
     assert clone(ard).get_params() == ard.get_params()
 
     with pytest.raises(ValueError, match="Invalid parameter 'C'"):

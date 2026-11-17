@@ -178,6 +178,9 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
                 raise ValueError("positive=True is not supported with target_type='multi_target'.")
             if np.ndim(y) != 2:
                 raise ValueError("target_type='multi_target' requires a 2-D target with one column per target.")
+            # Drop a previous ARD fit so predict_uncertainty cannot reuse a stale ard_.
+            if hasattr(self, "ard_"):
+                del self.ard_
             return MultiTaskLasso.fit(self, X, y, sample_weight=sample_weight)
 
         if np.ndim(y) == 2 and np.shape(y)[1] > 1:
@@ -186,6 +189,9 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
                 "Set target_type='multi_target' to fit several targets."
             )
         if not self.uncertainty:
+            # Drop a previous ARD fit so predict_uncertainty cannot reuse a stale ard_.
+            if hasattr(self, "ard_"):
+                del self.ard_
             return super().fit(X, y, sample_weight=sample_weight, check_input=check_input)
 
         if self.positive:
@@ -329,7 +335,15 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
         regression.
         """
         params = super().get_params(deep=deep)
-        for name in ("uncertainty", "alpha_1", "alpha_2", "lambda_1", "lambda_2", "threshold_lambda"):
+        for name in (
+            "target_type",
+            "uncertainty",
+            "alpha_1",
+            "alpha_2",
+            "lambda_1",
+            "lambda_2",
+            "threshold_lambda",
+        ):
             params[name] = getattr(self, name)
         return params
 
@@ -411,12 +425,21 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
             n_jobs=n_jobs,
         )
         self.model_type = model_type
-        if target_type != "single_target":
+        self.target_type = target_type
+
+    @property
+    def target_type(self) -> props.TargetType:
+        """Only ``"single_target"`` is supported; assignment validates immediately."""
+        return self._target_type
+
+    @target_type.setter
+    def target_type(self, value: props.TargetType) -> None:
+        if value != "single_target":
             raise ValueError(
                 "target_type for LassoClassifierMother must be 'single_target'. "
                 "Multi-target classification is not supported."
             )
-        self.target_type = target_type
+        self._target_type = value
 
     def fit(self, X, y, sample_weight=None):
         """
@@ -434,6 +457,7 @@ class LassoClassifierMother(LogisticRegression, AbstractMotherPipeline):
         Returns:
             self
         """
+        # Re-check via the property so a bypassed ``_target_type`` still fails at fit time.
         if self.target_type != "single_target":
             raise ValueError(
                 "target_type for LassoClassifierMother must be 'single_target'. "
