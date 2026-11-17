@@ -35,11 +35,13 @@ def test_atom_jepa_defaults_are_walters_all_layers_mean() -> None:
     )
     assert transformer.layers == "all"
     assert transformer.layer_reduce == "mean"
+    assert transformer.name_or_path == "bio"
     factory = AtomJEPAFingerprintFactory(
         embedder=lambda smiles: np.zeros((len(smiles), 256), dtype=np.float32),
     )
     assert factory.layers == "all"
     assert factory.layer_reduce == "mean"
+    assert factory.name_or_path == "bio"
 
 
 def test_atom_jepa_mean_reduce_all_layers_keeps_channel_dim() -> None:

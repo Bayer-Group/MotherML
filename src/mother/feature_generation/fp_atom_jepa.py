@@ -3,6 +3,11 @@
 Uses the ``atom-jepa`` PyPI package (``AtomJEPA.from_pretrained`` / ``embed``).
 Install with ``uv sync --extra atom_jepa`` or ``pip install 'mother-ml[atom_jepa]'``.
 
+Default checkpoint is Atom-JEPA-Bio (``name_or_path="bio"``): the Uni-Mol molecules
+encoder continued with PCBA bioassay supervision (~1.5M molecules, 1,089 assays).
+Use ``name_or_path="molecules"`` for the original structure-only encoder, or
+``"crystals"`` for inorganic crystals.
+
 Default representation (Pat Walters / paper frozen baseline + tabular FM):
 
 - ``layers="all"``, ``layer_reduce="mean"``, ``degrees=0`` → 256-d embedding averaged over
@@ -160,7 +165,7 @@ class _AtomJEPAEmbedder:
 
 
 def _default_atom_jepa_embedder(
-    name_or_path: str = "molecules",
+    name_or_path: str = "bio",
     output_dim: Optional[int] = None,
     device: Optional[str] = None,
     *,
@@ -207,16 +212,18 @@ class AtomJEPAFingerprintTransformer(BaseEstimator, TransformerMixin):
     names prefixed by ``embedding_column_name``. Set it to ``False`` for one
     vector-valued DataFrame column named ``embedding_column_name``.
 
-    Defaults to the frozen all-layers mean-pooled representation used in Pat Walters'
-    Atom-JEPA + tabular-FM comparison (``layers="all"``, ``layer_reduce="mean"``, 256-d).
-    Use ``layer_reduce="flatten"`` to concatenate layer/degree axes into a longer vector.
+    Defaults to Atom-JEPA-Bio (``name_or_path="bio"``) with the frozen all-layers
+    mean-pooled representation used in Pat Walters' Atom-JEPA + tabular-FM comparison
+    (``layers="all"``, ``layer_reduce="mean"``, 256-d). Pass ``name_or_path="molecules"``
+    for the structure-only encoder. Use ``layer_reduce="flatten"`` to concatenate
+    layer/degree axes into a longer vector.
     """
 
     def __init__(
         self,
         output_dim: Optional[int] = None,
         batch_size: int = 32,
-        name_or_path: str = "molecules",
+        name_or_path: str = "bio",
         device: Optional[str] = None,
         layers: Union[str, int, Sequence[int]] = "all",
         degrees: Union[str, int, Sequence[int]] = 0,
@@ -359,7 +366,7 @@ class AtomJEPAFingerprintFactory:
         self,
         output_dim: Optional[int] = None,
         batch_size: int = 32,
-        name_or_path: str = "molecules",
+        name_or_path: str = "bio",
         device: Optional[str] = None,
         layers: Union[str, int, Sequence[int]] = "all",
         degrees: Union[str, int, Sequence[int]] = 0,
