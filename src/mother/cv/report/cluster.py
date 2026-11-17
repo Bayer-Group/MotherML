@@ -446,6 +446,9 @@ def plot_cv_indices(cv, X, y, group, n_splits, ax=None, lw=10, **kwargs):
         - title: str, plot title (default: CV class name)
         - sort_by_group: bool, sort the x-axis by group for group-based CV
           (default: True). Set False to keep original sample order.
+        - max_group_boundaries: int, draw vertical lines between groups only if there
+          are at most this many groups (default: 60). With more groups the lines cover
+          the plot; the outlined group row still separates the groups.
 
     Returns
     -------
@@ -537,9 +540,10 @@ def plot_cv_indices(cv, X, y, group, n_splits, ax=None, lw=10, **kwargs):
     )
 
     # Boundaries between consecutive groups on the (possibly sorted) x-axis
-    for i in range(1, n_samples):
-        if group_plot[i] != group_plot[i - 1]:
-            ax.axvline(i - 0.5, color="0.1", lw=0.9, zorder=3)
+    if len(np.unique(group_arr)) <= kwargs.get("max_group_boundaries", 60):
+        for i in range(1, n_samples):
+            if group_plot[i] != group_plot[i - 1]:
+                ax.axvline(i - 0.5, color="0.1", lw=0.9, zorder=3)
 
     ax.grid(False)
     xlabel = "Sample index (sorted by group)" if sort_by_group else "Sample index"
