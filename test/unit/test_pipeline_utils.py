@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 
 from mother import ml
 from mother.ml import estimators as mother_estimators
-from mother.ml.estimators import MotherBorutaPy
+from mother.ml.estimators import MotherBorutaPy, MotherGreedyBorutaPy
 from mother.pipeline_utils import (
     get_cv_folds,
     get_feature_generation_pipeline,
@@ -536,8 +536,16 @@ def use_boruta(request):
     return request.param
 
 
+@pytest.fixture(params=[True, False])
+def greedy_boruta(request):
+    """
+    Fixture that provides True and False values for choosing Greedy or standard Boruta.
+    """
+    return request.param
+
+
 def test_get_importance_selector_catboost(
-    settings: MotherSettings, features: pd.DataFrame, data: pd.DataFrame, use_boruta
+    settings: MotherSettings, features: pd.DataFrame, data: pd.DataFrame, use_boruta, greedy_boruta
 ) -> None:
     settings.model.algorithm = "catboost"
     settings.model.model_type = "regression"
@@ -546,13 +554,13 @@ def test_get_importance_selector_catboost(
     settings.model.feature_selection_max_features = 10
 
     if use_boruta:
-        selector_boruta: MotherBorutaPy = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta
+        selector_boruta = get_importance_selector(
+            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
-        assert isinstance(selector_boruta, MotherBorutaPy)
+        assert isinstance(selector_boruta, MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy)
     else:
         selector: skl_feature_sel.SelectFromModel = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta
+            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
         assert selector.threshold == 0.01
         assert selector.max_features == 10
@@ -561,7 +569,9 @@ def test_get_importance_selector_catboost(
         # selector.fit_transform(features, data[settings.target_columns])
 
 
-def test_get_importance_selector_permutation(settings: MotherSettings, features: pd.DataFrame, cv, use_boruta) -> None:
+def test_get_importance_selector_permutation(
+    settings: MotherSettings, features: pd.DataFrame, cv, use_boruta, greedy_boruta
+) -> None:
     settings.model.algorithm = "catboost"
     settings.model.model_type = "classification_binary"
     settings.model.feature_selection_type = "permutation"
@@ -569,18 +579,27 @@ def test_get_importance_selector_permutation(settings: MotherSettings, features:
     settings.model.feature_selection_max_features = 10
 
     if use_boruta:
-        selector_boruta: MotherBorutaPy = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta
+        selector_boruta = get_importance_selector(
+            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
-        assert isinstance(selector_boruta, MotherBorutaPy)
+        assert isinstance(selector_boruta, MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy)
     else:
         selector: skl_feature_sel.SelectFromModel = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=cv, use_boruta=use_boruta
+            model_settings=settings.model.model_dump(), cv=cv, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
         assert selector is not None
         assert isinstance(selector.estimator, mother_estimators.MotherPermutationImportance)
         assert selector.threshold == 0.01
         assert selector.max_features == 10
+
+
+def test_get_importance_selector_boruta_defaults_to_greedy(settings: MotherSettings) -> None:
+    settings.model.algorithm = "catboost"
+    settings.model.model_type = "regression"
+    settings.model.feature_selection_type = "catboost"
+
+    selector = get_importance_selector(model_settings=settings.model.model_dump(), cv=None, use_boruta=True)
+    assert isinstance(selector, MotherGreedyBorutaPy)
 
 
 def test_get_importance_selector_unsupported_algorithm(settings: MotherSettings, features: pd.DataFrame) -> None:
