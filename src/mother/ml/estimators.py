@@ -426,9 +426,9 @@ class MotherBorutaPy(SelectorMixin, BorutaPy):
     scikit-learn's output configuration for better pipeline integration.
 
     This is standard Boruta: features are confirmed or rejected by a statistical test over
-    up to ``max_iter`` iterations, which gives the strictest selection but is slow on many
-    features. ``MotherGreedyBorutaPy`` is a much faster variant that may keep a few more
-    irrelevant features.
+    up to ``max_iter`` iterations, which rejects noise features reliably but is slow on many
+    features. Use it when a statistically sound selection matters. ``MotherGreedyBorutaPy``
+    is a much faster variant that keeps all relevant features but also some noise features.
 
         Parameters
     ----------
@@ -591,9 +591,16 @@ class MotherGreedyBorutaPy(SelectorMixin, GreedyBorutaPy):
     20 features) instead of running up to ``max_iter`` iterations with a statistical test.
     Features without any hit are rejected, so there are no tentative features.
 
-    Compared to standard Boruta (``MotherBorutaPy``) it is much faster and finds at least
-    as many relevant features, but may keep a few more irrelevant ones. Prefer it for many
-    features or limited time, and ``MotherBorutaPy`` when the strictest selection matters.
+    Compared to standard Boruta (``MotherBorutaPy``) it is much faster and keeps all
+    relevant features reliably, but because a single hit is enough it also lets some noise
+    features through (a noise feature survives ``K`` iterations with probability of roughly
+    ``1 - (n / (n + 1)) ** K`` for ``n`` features, about a third for 20 features). That is
+    usually acceptable before a model that weights features itself. Use ``MotherBorutaPy``
+    when a statistically sound selection matters, for example when the selected features
+    themselves are interpreted.
+
+    Like standard Boruta it determines the number of selected features itself and has no
+    hyperparameters to tune, so its result does not change between Optuna trials.
 
     Like ``MotherBorutaPy``, it preserves column names for pandas input and supports
     ``set_output(transform="pandas")``.

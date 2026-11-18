@@ -251,22 +251,30 @@ def get_importance_selector(
     features are selected from them:
 
     - ``use_boruta=False`` (default): ``MotherSelectFromModel`` keeps features above
-      ``feature_selection_threshold`` and at most ``feature_selection_max_features``.
-      ``greedy_boruta`` is ignored.
+      ``feature_selection_threshold`` and at most ``feature_selection_max_features``. The
+      threshold is a hyperparameter, so it is re-tuned in every Optuna trial and the
+      selector has to be refitted each time. ``greedy_boruta`` is ignored.
     - ``use_boruta=True, greedy_boruta=True`` (default when Boruta is used):
       ``MotherGreedyBorutaPy``. Like standard Boruta it compares each feature with shuffled
       shadow copies, but confirms a feature as soon as it beats the best shadow once and runs
       a fixed number of iterations derived from ``alpha`` and the number of features (for
-      example 9 for 20 features). It is much faster and finds at least as many relevant
-      features, but may keep a few more irrelevant ones. Prefer it for many features or
-      limited time.
+      example 9 for 20 features) instead of up to 100. It keeps all relevant features
+      reliably but, because a single hit is enough, also lets some noise features through
+      (roughly a third of them for 20 features). This is usually a good default: the
+      downstream model still weights the remaining features itself, so a few extra noise
+      features cost little, while the selection is much faster.
     - ``use_boruta=True, greedy_boruta=False``: ``MotherBorutaPy`` (standard Boruta).
-      It confirms or rejects features with a statistical test over up to 100 iterations.
-      Slower, but gives the strictest selection. Prefer it for smaller feature sets or when
-      keeping as few irrelevant features as possible matters most.
+      It confirms or rejects each feature with a statistical test over up to 100 iterations
+      and rejects noise features reliably, but is considerably slower. Use it when a
+      statistically sound selection matters, for example when the selected features
+      themselves are interpreted or reported.
 
-    Both Boruta variants determine the number of selected features themselves, so
-    ``feature_selection_threshold`` and ``feature_selection_max_features`` are not used.
+    Both Boruta variants determine the number of selected features themselves and have no
+    hyperparameters to tune, so ``feature_selection_threshold`` and
+    ``feature_selection_max_features`` are not used and Optuna does not change the selection
+    step between trials. With ``settings.pipeline.memory`` set, the fitted selector can
+    therefore be cached and reused across trials.
+
     All three options support single- and multi-target data, including missing target
     values for multi-target regression.
 
@@ -376,9 +384,11 @@ def get_feature_selection_pipeline(
     keyword arguments ``use_boruta`` (default False) and ``greedy_boruta`` (default True,
     only used with ``use_boruta=True``):
 
-    - ``use_boruta=False``: select features by importance threshold.
-    - ``use_boruta=True``: Greedy Boruta, fast with a few more irrelevant features at most.
-    - ``use_boruta=True, greedy_boruta=False``: standard Boruta, slower but strictest.
+    - ``use_boruta=False``: select features by an importance threshold tuned by Optuna.
+    - ``use_boruta=True``: Greedy Boruta, fast and without tuning; keeps all relevant
+      features plus some noise features, which the downstream model can handle.
+    - ``use_boruta=True, greedy_boruta=False``: standard Boruta, slower but statistically
+      sound; use it when the selected features themselves matter.
 
     See ``get_importance_selector`` for when to prefer which.
     """
