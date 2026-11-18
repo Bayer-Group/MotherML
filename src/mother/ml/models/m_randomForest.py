@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from optuna.trial import Trial
 from quantile_forest import RandomForestQuantileRegressor
+from scipy.special import xlogy
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.utils.validation import check_is_fitted
 
@@ -160,6 +161,87 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
             pass
 
         return self
+
+    def predict_uncertainty(
+        self, X: Union[pd.DataFrame, np.ndarray], uncertainty_for_opt: bool = False, **kwargs: Any
+    ) -> pd.DataFrame:
+        """
+        Predict class labels and probabilities with an entropy decomposition over the trees.
+
+        ``predict_proba`` averages the class probabilities of the trees, where each tree predicts
+        the class mix of the training samples in its leaf. With ``p_t`` the probabilities of tree
+        ``t`` and ``p`` their mean, the uncertainties (in nats) are:
+
+        - ``total_uncertainty``: entropy of the forest probabilities, ``H(p)``.
+        - ``data_uncertainty``: mean entropy of the individual trees, ``mean_t H(p_t)``.
+        - ``knowledge_uncertainty``: ``H(p) - mean_t H(p_t)``, the mutual information between
+          prediction and tree, i.e. the disagreement between the bootstrapped trees.
+
+        With ``min_samples_leaf=1`` every leaf is pure, so each tree predicts 0 or 1 per class.
+        Data uncertainty is then 0 and knowledge uncertainty equals the total: the uncertainty is
+        entirely disagreement between trees. With larger leaves, trees predict mixed probabilities
+        and the decomposition separates what each tree is unsure about by itself (data) from the
+        disagreement between trees (knowledge).
+
+        Parameters:
+            X: Input features.
+            uncertainty_for_opt: If True, return only ``knowledge_uncertainty``, like the CatBoost
+                classifier. For several target columns, the maximum over targets is returned.
+            **kwargs: Ignored, for pipeline compatibility.
+
+        Returns:
+            pd.DataFrame: For a single target the columns ``pred``, ``proba_<class index>``,
+            ``mean_predictions`` (always empty for classifiers), ``knowledge_uncertainty``,
+            ``data_uncertainty`` and ``total_uncertainty``. For several target columns the same
+            columns per target with the prefix ``target_<idx>_``.
+        """
+        check_is_fitted(self)
+        index = X.index if isinstance(X, pd.DataFrame) else None
+
+        forest_proba = self.predict_proba(X)
+        forest_proba = forest_proba if isinstance(forest_proba, list) else [forest_proba]
+        X_validated = self._validate_X_predict(X)
+        data_uncertainty = [np.zeros(len(proba)) for proba in forest_proba]
+        for tree in self.estimators_:
+            tree_proba = tree.predict_proba(X_validated, check_input=False)
+            tree_proba = tree_proba if isinstance(tree_proba, list) else [tree_proba]
+            for target_idx, proba in enumerate(tree_proba):
+                data_uncertainty[target_idx] += _entropy(proba)
+        data_uncertainty = [values / len(self.estimators_) for values in data_uncertainty]
+        total_uncertainty = [_entropy(proba) for proba in forest_proba]
+        # The difference is a mutual information and only negative through rounding.
+        knowledge_uncertainty = [
+            np.clip(total - data, 0.0, None) for total, data in zip(total_uncertainty, data_uncertainty)
+        ]
+
+        if uncertainty_for_opt:
+            return pd.DataFrame({"knowledge_uncertainty": np.max(knowledge_uncertainty, axis=0)}, index=index)
+
+        predictions = np.asarray(self.predict(X)).reshape(len(forest_proba[0]), -1)
+        frames = []
+        for target_idx, proba in enumerate(forest_proba):
+            prefix = "" if len(forest_proba) == 1 else f"target_{target_idx}_"
+            frames.append(pd.DataFrame({f"{prefix}pred": predictions[:, target_idx]}, index=index))
+            frames.append(
+                pd.DataFrame(proba, index=index, columns=[f"{prefix}proba_{i}" for i in range(proba.shape[1])])
+            )
+            frames.append(
+                pd.DataFrame(
+                    {
+                        f"{prefix}mean_predictions": None,
+                        f"{prefix}knowledge_uncertainty": knowledge_uncertainty[target_idx],
+                        f"{prefix}data_uncertainty": data_uncertainty[target_idx],
+                        f"{prefix}total_uncertainty": total_uncertainty[target_idx],
+                    },
+                    index=index,
+                )
+            )
+        return pd.concat(frames, axis=1)
+
+
+def _entropy(proba: np.ndarray) -> np.ndarray:
+    """Row-wise entropy in nats, with 0 * log(0) = 0."""
+    return -xlogy(proba, proba).sum(axis=1)
 
 
 class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMotherBase):

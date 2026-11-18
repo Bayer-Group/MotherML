@@ -6,11 +6,15 @@ import pandas as pd
 import pytest
 from optuna.trial import FixedTrial
 from sklearn.base import clone
+from sklearn.datasets import make_classification
+from sklearn.model_selection import KFold
 
+from mother.ml.core import PipelineWithHyperparameterRooting
 from mother.ml.models.m_randomForest import (
     RandomForestClassifierMother,
     RandomForestRegressorMother,
 )
+from mother.pipeline_utils import mother_cv
 
 SEED = 42
 
@@ -523,3 +527,125 @@ def test_rf_regressor_uncertainty_for_opt_multitarget_warns(caplog):
     assert isinstance(result, pd.DataFrame)
     assert list(result.columns) == ["total_uncertainty"]
     assert len(result) == len(X_test)
+
+
+def _classification_data(n_classes: int):
+    X, y = make_classification(
+        n_samples=240, n_features=6, n_informative=4, n_redundant=0, n_classes=n_classes, flip_y=0.1, random_state=SEED
+    )
+    return pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])]), y
+
+
+def _entropy(proba: np.ndarray) -> np.ndarray:
+    return -np.sum(proba * np.log(np.where(proba > 0, proba, 1.0)), axis=1)
+
+
+@pytest.mark.parametrize("n_classes", [2, 3])
+@pytest.mark.parametrize("min_samples_leaf", [1, 5])
+def test_classifier_predict_uncertainty_entropy_decomposition(n_classes, min_samples_leaf, caplog):
+    X, y = _classification_data(n_classes)
+    clf = RandomForestClassifierMother(n_estimators=30, min_samples_leaf=min_samples_leaf, random_state=SEED)
+    clf.fit(X.iloc[:160], y[:160])
+    X_test = X.iloc[160:]
+
+    with caplog.at_level(logging.WARNING):
+        result = clf.predict_uncertainty(X_test)
+
+    assert "Uncertainty quantification is not implemented" not in caplog.text
+    proba_columns = [f"proba_{i}" for i in range(n_classes)]
+    assert list(result.columns) == [
+        "pred",
+        *proba_columns,
+        "mean_predictions",
+        "knowledge_uncertainty",
+        "data_uncertainty",
+        "total_uncertainty",
+    ]
+    assert result.index.equals(X_test.index)
+    np.testing.assert_array_equal(result["pred"].to_numpy(), clf.predict(X_test))
+    np.testing.assert_allclose(result[proba_columns].to_numpy(), clf.predict_proba(X_test))
+    assert result["mean_predictions"].isna().all()
+
+    tree_proba = np.stack([tree.predict_proba(X_test.to_numpy()) for tree in clf.estimators_])
+    np.testing.assert_allclose(result["total_uncertainty"], _entropy(clf.predict_proba(X_test)))
+    np.testing.assert_allclose(result["data_uncertainty"], np.mean([_entropy(p) for p in tree_proba], axis=0))
+    np.testing.assert_allclose(
+        result["knowledge_uncertainty"] + result["data_uncertainty"], result["total_uncertainty"], atol=1e-12
+    )
+    assert (result["knowledge_uncertainty"] >= 0).all()
+
+
+def test_classifier_predict_uncertainty_pure_leaves_is_all_knowledge():
+    """With min_samples_leaf=1 every tree predicts 0 or 1, so all uncertainty is tree disagreement."""
+    X, y = _classification_data(n_classes=2)
+    clf = RandomForestClassifierMother(n_estimators=30, min_samples_leaf=1, random_state=SEED).fit(X, y)
+
+    result = clf.predict_uncertainty(X)
+
+    np.testing.assert_allclose(result["data_uncertainty"], 0.0, atol=1e-12)
+    np.testing.assert_allclose(result["knowledge_uncertainty"], result["total_uncertainty"])
+    assert (result["total_uncertainty"] > 0).any()
+
+
+def test_classifier_predict_uncertainty_mixed_leaves_has_data_uncertainty():
+    X, y = _classification_data(n_classes=2)
+    clf = RandomForestClassifierMother(n_estimators=30, min_samples_leaf=10, random_state=SEED).fit(X, y)
+
+    result = clf.predict_uncertainty(X)
+
+    assert (result["data_uncertainty"] > 0).any()
+    assert (result["knowledge_uncertainty"] < result["total_uncertainty"]).any()
+
+
+def test_classifier_predict_uncertainty_for_opt_returns_knowledge():
+    X, y = _classification_data(n_classes=3)
+    clf = RandomForestClassifierMother(n_estimators=20, min_samples_leaf=3, random_state=SEED).fit(X, y)
+
+    result = clf.predict_uncertainty(X, uncertainty_for_opt=True)
+
+    assert list(result.columns) == ["knowledge_uncertainty"]
+    pd.testing.assert_series_equal(result["knowledge_uncertainty"], clf.predict_uncertainty(X)["knowledge_uncertainty"])
+
+
+def test_classifier_predict_uncertainty_multi_output():
+    X, y = _classification_data(n_classes=3)
+    y_multi = np.column_stack([y, (y == 1).astype(int)])
+    clf = RandomForestClassifierMother(n_estimators=20, min_samples_leaf=3, random_state=SEED).fit(X, y_multi)
+
+    result = clf.predict_uncertainty(X)
+    opt = clf.predict_uncertainty(X, uncertainty_for_opt=True)
+
+    fields = ["mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+    assert list(result.columns) == [
+        "target_0_pred",
+        *[f"target_0_proba_{i}" for i in range(3)],
+        *[f"target_0_{field}" for field in fields],
+        "target_1_pred",
+        *[f"target_1_proba_{i}" for i in range(2)],
+        *[f"target_1_{field}" for field in fields],
+    ]
+    np.testing.assert_array_equal(result[["target_0_pred", "target_1_pred"]].to_numpy(), clf.predict(X))
+    for target_idx, proba in enumerate(clf.predict_proba(X)):
+        np.testing.assert_allclose(result[f"target_{target_idx}_total_uncertainty"], _entropy(proba))
+    np.testing.assert_allclose(
+        opt["knowledge_uncertainty"],
+        result[["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]].max(axis=1),
+    )
+
+
+def test_classifier_predict_uncertainty_through_pipeline_and_mother_cv():
+    X, y = _classification_data(n_classes=2)
+    pipeline = PipelineWithHyperparameterRooting(
+        [("ml_model", RandomForestClassifierMother(n_estimators=20, min_samples_leaf=3, random_state=SEED))]
+    )
+
+    pipeline.fit(X, y)
+    result = pipeline.predict_uncertainty(X)
+    assert {"knowledge_uncertainty", "data_uncertainty", "total_uncertainty"} <= set(result.columns)
+    assert result["knowledge_uncertainty"].notna().all()
+
+    cv_table = mother_cv(
+        pipeline, X=X, y=pd.Series(y, index=X.index), cv=KFold(n_splits=2, shuffle=True, random_state=0)
+    )
+    assert cv_table.shape[0] == X.shape[0]
+    assert cv_table.filter(like="knowledge_uncertainty").notna().all().all()
