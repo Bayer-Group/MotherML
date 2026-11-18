@@ -749,11 +749,11 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             if self.target_type == "multi_target":
                 module_logger.warning(
                     "uncertainty_for_opt=True for multi-target regression: "
-                    "returning max of per-target knowledge_uncertainty as total_uncertainty."
+                    "returning max of per-target knowledge_uncertainty as knowledge_uncertainty."
                 )
                 ku_cols = [c for c in uncertainty_df.columns if c.endswith("_knowledge_uncertainty")]
                 return pd.DataFrame(
-                    {"total_uncertainty": uncertainty_df[ku_cols].astype(float).max(axis=1)},
+                    {"knowledge_uncertainty": uncertainty_df[ku_cols].astype(float).max(axis=1)},
                     index=X.index,
                 )
             elif self.quantiles is not None:

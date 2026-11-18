@@ -424,7 +424,7 @@ def test_predict_uncertainty_fallback_for_opt_without_total_returns_full_output(
 
 
 def test_catboost_regressor_uncertainty_for_opt_multitarget_warns(caplog):
-    """CatboostRegressorMother logs a warning and returns total_uncertainty for multi-target uncertainty_for_opt."""
+    """CatboostRegressorMother logs a warning and returns knowledge_uncertainty for multi-target uncertainty_for_opt."""
 
     rng = np.random.default_rng(42)
     X = pd.DataFrame(rng.random((60, 5)), columns=[f"f_{i}" for i in range(5)])
@@ -441,5 +441,5 @@ def test_catboost_regressor_uncertainty_for_opt_multitarget_warns(caplog):
         f"Expected a 'max of per-target' warning; got: {caplog.messages}"
     )
     assert isinstance(result, pd.DataFrame)
-    assert list(result.columns) == ["total_uncertainty"]
+    assert list(result.columns) == ["knowledge_uncertainty"]
     assert len(result) == len(X_test)

@@ -203,13 +203,13 @@ class TestCatboostModels(unittest.TestCase):
             for column in full_result.columns
             if column.startswith("target_") and column.endswith("_knowledge_uncertainty")
         ]
-        expected_total = full_result[ku_columns].astype(float).max(axis=1)
+        expected_knowledge = full_result[ku_columns].astype(float).max(axis=1)
 
-        self.assertEqual(list(result_for_opt.columns), ["total_uncertainty"])
+        self.assertEqual(list(result_for_opt.columns), ["knowledge_uncertainty"])
         self.assertEqual(len(result_for_opt), len(self.X))
         pd.testing.assert_series_equal(
-            result_for_opt["total_uncertainty"],
-            expected_total,
+            result_for_opt["knowledge_uncertainty"],
+            expected_knowledge,
             check_names=False,
         )
 
