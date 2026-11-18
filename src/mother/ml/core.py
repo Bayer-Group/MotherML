@@ -54,6 +54,19 @@ class AbstractMotherPipeline(ABC):
         Models with specialized uncertainty estimation (e.g., CatBoost, TabPFN, RandomForest)
         should override this method with their own implementations.
 
+        For single-target classifiers with ``predict_proba``, the entropy of the predicted
+        class probabilities (in nats) is reported as ``total_uncertainty``. A single model
+        yields one probability vector, so the entropy cannot be split into data and knowledge
+        uncertainty, which requires several ensemble members (trees, virtual ensembles,
+        dropout samples) to compare. Both components are therefore left empty instead of
+        reporting a knowledge uncertainty of 0, which would wrongly suggest the model is
+        certain wherever it lacks data. The entropy is still a practical active-learning
+        signal: uncertainty sampling by entropy is a well-established baseline that often
+        performs close to knowledge-based selection, for example with CatBoost. Its main
+        limitation is that it mostly targets samples near the decision boundary. Models whose
+        confidence grows away from the training data, such as logistic regression, can
+        assign low entropy to unexplored regions.
+
         Args:
             X (pd.DataFrame): Input features to predict target values
             uncertainty_for_opt (bool): If True and a total uncertainty is available (the
