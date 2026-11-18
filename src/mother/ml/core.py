@@ -46,7 +46,7 @@ class AbstractMotherPipeline(ABC):
             "get_params method is not implemented. Please implement this method in the derived class."
         )
 
-    def predict_uncertainty(self, X: pd.DataFrame, **kwargs):
+    def predict_uncertainty(self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs):
         """
         Coordinating method for uncertainty prediction. This is a simple fallback for models
         without a specialized predict_uncertainty implementation.
@@ -56,6 +56,10 @@ class AbstractMotherPipeline(ABC):
 
         Args:
             X (pd.DataFrame): Input features to predict target values
+            uncertainty_for_opt (bool): If True and a total uncertainty is available (the
+                entropy of ``predict_proba`` for single-target classifiers), return only the
+                ``total_uncertainty`` column. Otherwise the output is the same as with
+                ``uncertainty_for_opt=False`` (predictions with empty uncertainty columns).
             **kwargs: Additional keyword arguments
 
         """
@@ -135,6 +139,14 @@ class AbstractMotherPipeline(ABC):
 
         if isinstance(X, pd.DataFrame) and isinstance(pred_res, pd.DataFrame):
             pred_res.set_index(X.index, inplace=True)
+
+        if (
+            uncertainty_for_opt
+            and isinstance(pred_res, pd.DataFrame)
+            and "total_uncertainty" in pred_res.columns
+            and pred_res["total_uncertainty"].notna().all()
+        ):
+            return pred_res[["total_uncertainty"]]
 
         return pred_res
 

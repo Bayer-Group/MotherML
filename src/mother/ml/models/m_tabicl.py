@@ -756,7 +756,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
         quantiles: Optional[List[float]] = None,
         uncertainty_for_opt: bool = False,
         **kwargs,
-    ) -> Union[pd.DataFrame, pd.Series, tuple[pd.DataFrame, np.ndarray]]:
+    ) -> Union[pd.DataFrame, tuple[pd.DataFrame, np.ndarray]]:
         """
         Predict the target values and estimate uncertainty of given input.
         The uncertainty is measured by interquartile range for each sample.
@@ -768,9 +768,13 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
                 List of quantiles to calculate the uncertainty.
             return_quantiles : bool
                 If True, return quantile values (default is False).
+            uncertainty_for_opt : bool
+                If True, return only the ``total_uncertainty`` column (default is False).
 
         Returns:
             Union[pd.DataFrame, tuple[pd.DataFrame, np.array]]:
+                - If `uncertainty_for_opt=True`: A DataFrame with exactly one column,
+                  `'total_uncertainty'`.
                 - If `return_quantiles=False`: A DataFrame with columns:
                     - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
                     - 'knowledge_uncertainty': None,
@@ -820,7 +824,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
 
         # If return_quantiles is True, also return the quantiles values as a numpy array
         if uncertainty_for_opt:
-            return output.loc[:, "total_uncertainty"]
+            return output.loc[:, ["total_uncertainty"]]
         if return_quantiles:
             return output, pred_res
 

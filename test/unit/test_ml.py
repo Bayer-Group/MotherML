@@ -367,6 +367,57 @@ def test_predict_uncertainty_fallback_multitarget_preserves_index():
     assert result.index.tolist() == idx
 
 
+class _MinimalClassifier(ml.AbstractMotherPipeline):
+    """Minimal concrete classifier for testing the entropy fallback of AbstractMotherPipeline."""
+
+    _estimator_type = "classifier"
+
+    def fit(self, X, y=None):
+        return self
+
+    def predict_proba(self, X):
+        rng = np.random.default_rng(0)
+        return rng.dirichlet(np.ones(3), size=len(X))
+
+    def predict(self, X):
+        return self.predict_proba(X).argmax(axis=1)
+
+    def get_hyperparameter_space(self, X, y, trial, prefix=""):
+        return {}
+
+    def set_params(self, **params):
+        return self
+
+    def get_params(self, deep=True):
+        return {}
+
+
+def test_predict_uncertainty_fallback_classifier_for_opt_returns_total():
+    """The classifier fallback returns the entropy total_uncertainty column for uncertainty_for_opt."""
+    idx = [f"row_{i}" for i in range(20)]
+    X = pd.DataFrame(np.random.default_rng(1).random((20, 4)), index=idx)
+    model = _MinimalClassifier().fit(X)
+
+    full = model.predict_uncertainty(X)
+    result = model.predict_uncertainty(X, uncertainty_for_opt=True)
+
+    proba = model.predict_proba(X)
+    assert list(result.columns) == ["total_uncertainty"]
+    assert result.index.tolist() == idx
+    np.testing.assert_allclose(result["total_uncertainty"], -(proba * np.log(proba)).sum(axis=1))
+    pd.testing.assert_series_equal(result["total_uncertainty"], full["total_uncertainty"])
+
+
+def test_predict_uncertainty_fallback_for_opt_without_total_returns_full_output():
+    """Without a total uncertainty, uncertainty_for_opt leaves the fallback output unchanged."""
+    X = pd.DataFrame(np.random.default_rng(2).random((20, 4)))
+    y = pd.DataFrame(np.random.default_rng(3).random((20, 2)))
+    model = _MinimalMultiOutputRegressor()
+    model.fit(X, y)
+
+    pd.testing.assert_frame_equal(model.predict_uncertainty(X, uncertainty_for_opt=True), model.predict_uncertainty(X))
+
+
 # ---------------------------------------------------------------------------
 # Issue #444 — point 2: uncertainty_for_opt logs a warning for multi-task
 # ---------------------------------------------------------------------------
