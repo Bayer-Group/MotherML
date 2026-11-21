@@ -272,7 +272,7 @@ preprocessing step is added to the model, can be found in the
 | `catboost` | `CatboostRankerMother` | Learning-to-rank within groups (e.g. series or assays) with YetiRank, PairLogit and other ranking losses; returns ranks and uncertainty; useful when only the order matters or measurements are not comparable across groups | — |
 | `randomforest` | `RandomForestRegressorMother` | Robust baseline that needs little tuning; quantile regression forest, so it predicts arbitrary quantiles and prediction intervals without assuming a distribution | — |
 | `randomforest` | `RandomForestClassifierMother` | Robust, low-variance classification baseline with balanced class weights; hard to overfit on small datasets | — |
-| `lasso` | `LassoRegressorMother`, `LassoClassifierBinaryMother`, `LassoClassifierMulticlassMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
+| `lasso` | `LassoRegressorMother`, `LassoClassifierMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
 | `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
 | `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
 | `node` | `NODERegressor`, `NODEClassifier` | Differentiable decision-tree ensembles (neural oblivious decision ensembles); full predictive distributions with normalising-flow heads; data and knowledge uncertainty via MC dropout (BALD or BALSA-EMD); multi-target, categorical features and learned embeddings | `node` |
@@ -336,6 +336,31 @@ mother_takes_care.mother_cv(
     groups=groups,
     cv=cv,
 )
+```
+
+With `return_estimators=True`, mother_cv can provide all *k* fitted estimators from k-fold cross validation.
+
+```python
+import mother.pipeline_utils as mother_takes_care
+
+cv_results, estimator_dict = mother_takes_care.mother_cv(
+    estimator=model,
+    X=features,
+    y=targets,
+    groups=groups,
+    cv=cv,
+    return_estimators=True,
+)
+```
+
+If the base estimator model is a classifier, returned fitted estimators can be combined as a *CV Ensemble Classifier* in mother.
+The ensemble model can be used for predictions, i.e. with `predict_uncertainty()`:
+
+```python
+from mother.ml.ensembles.cvEnsemble import EnsembleAverageUncertaintyClassifier
+
+ensemble = EnsembleAverageUncertaintyClassifier(estimators=estimator_dict["estimators"])
+ensemble_prediction = ensemble.predict_uncertainty(X=features)
 ```
 
 ### 🚴 Hyperparameter Optimization

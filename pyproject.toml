@@ -1,6 +1,6 @@
 [project]
 name = "mother-ml"
-version = "3.3.3"
+version = "3.7.3"
 readme = "README.md"
 description = "A ML framework that takes care"
 requires-python = ">=3.11, <3.15"
@@ -27,7 +27,7 @@ dependencies = [
   "feature-engine>=1.8.0,<2",
   "numpy>=2.2,<2.5",
   "optuna>=4.2.0,<5",
-  "pandas>=2.2,<3.0",
+  "pandas>=2.2,<4.0",
   "pydantic-settings>=2.4.0,<3",
   # Capped for every install, not just the chemprop extra, so fingerprints and descriptors come from the same
   # rdkit release everywhere: chemprop imports cuik-molmaker, whose wheels link one exact rdkit release.
@@ -37,7 +37,8 @@ dependencies = [
   "scipy>=1.11.1,<2",
   "colorama>=0.4.6,<0.5",
   "boruta>=0.4.3,<0.5",
-  "quantile-forest>=1.4.2,<2"
+  "quantile-forest>=1.4.2,<2",
+  "greedyboruta>=1.0,<2",
 ]
 
 [project.urls]
@@ -56,7 +57,7 @@ report = [
   "matplotlib>3.7.0",
   "seaborn>=0.13.2,<0.14",
   "umap-learn>=0.5.12,<0.6",
-  "plotly>=6.0.1,<7",
+  "plotly>=6.0.1,<8",
   "ipywidgets>=8.1.5,<9",
   "igraph>=0.11.8,<0.12",
   "leidenalg>=0.10.2,<0.11",
@@ -75,7 +76,7 @@ clustering = [
 
 ### TabPFN
 tabpfn = [
-  "tabpfn==8.2.0",
+  "tabpfn==10.1.0",
   "torch>=2.3.0,<3",
 ]
 
