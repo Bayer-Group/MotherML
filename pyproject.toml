@@ -27,7 +27,7 @@ dependencies = [
   "feature-engine>=1.8.0,<2",
   "numpy>=2.2,<2.5",
   "optuna>=4.2.0,<5",
-  "pandas>=2.2,<3.0",
+  "pandas>=2.2,<4.0",
   "pydantic-settings>=2.4.0,<3",
   # Capped for every install, not just the chemprop extra, so fingerprints and descriptors come from the same
   # rdkit release everywhere: chemprop imports cuik-molmaker, whose wheels link one exact rdkit release.
