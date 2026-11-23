@@ -47,6 +47,86 @@ data with differentiable oblivious decision trees, optionally paired with a prob
 head (NodeFlow) for uncertainty-aware regression. `tabicl` wraps
 [TabICL](https://github.com/soda-inria/tabicl), an in-context tabular foundation model.
 
+## Configure models and feature selection
+
+The `model` section in [`MotherSettings`](./configurator.md) selects the task
+and algorithm and supplies parameters accepted by that model:
+
+```yaml
+model:
+  model_type: "regression"
+  target_type: "single_target"
+  algorithm: "catboost"
+  categorical_features: []
+  feature_selection_flags:
+    - "DROP_CONSTANT"
+  feature_selection_type: "catboost"
+  parameters:
+    iterations: 500
+    learning_rate: 0.03
+```
+
+`model_type` can be `regression`, `classification_binary`,
+`classification_multiclass`, or `ranking`; `target_type` can be `single_target`
+or `multi_target`. `algorithm` is a registered backend name. The `parameters`
+mapping is passed to the selected model wrapper, so its supported options depend
+on the algorithm.
+
+Feature selection is optional and is configured in the same section. Use
+`feature_selection_flags` to choose operations:
+
+- `IMPUTE_CATEGORICAL`: impute missing values in the configured
+  `categorical_features`.
+- `DROP_DUPLICATES`: remove duplicate columns.
+- `DROP_CONSTANT`: remove constant columns.
+- `DROP_CORRELATED`: remove correlated numeric columns. Set
+  `correlation_threshold` to choose the cutoff (default `0.9`).
+- `DROP_UNIMPORTANT`: retain features based on importance. Choose
+  `feature_selection_type` as `catboost` or `permutation`; optionally set
+  `feature_selection_threshold` and `feature_selection_max_features`.
+
+For example:
+
+```yaml
+model:
+  model_type: "regression"
+  target_type: "single_target"
+  algorithm: "catboost"
+  categorical_features: []
+  feature_selection_flags:
+    - "DROP_DUPLICATES"
+    - "DROP_CONSTANT"
+    - "DROP_CORRELATED"
+    - "DROP_UNIMPORTANT"
+  feature_selection_type: "catboost"
+  correlation_threshold: 0.9
+  feature_selection_threshold: 0
+  parameters:
+    iterations: 500
+```
+
+Use the [cross-validation guide](./cv.md) to choose evaluation splits and the
+[optimization guide](./optimization.md) to tune model parameters.
+
+### Install optional model backends
+
+The CatBoost, random-forest, and lasso wrappers use the package's base
+dependencies. TabPFN and TabICL require their respective optional extras; without
+the extra, Mother cannot load or use that backend.
+
+```shell
+# Install only the backend you need
+pip install 'mother-ml[tabpfn]'
+pip install 'mother-ml[tabicl]'
+
+# Or install both with uv
+uv add mother-ml --extra tabpfn --extra tabicl
+```
+
+TabPFN and TabICL extras also install PyTorch as required by those backends.
+After installing an extra into an existing environment, restart the Python
+process before importing or querying the model registry.
+
 ### Easy usage patterns
 
 The easiest way is to ask Mother for the model class by algorithm and task type, then instantiate it.

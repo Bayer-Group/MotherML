@@ -40,9 +40,9 @@ Extras are pip-installable optional dependencies that end users can install:
 | `report` | Visualization and reporting tools | `uv sync --extra report` |
 | `rna` | RNA sequence analysis | `uv sync --extra rna` |
 | `torch` | PyTorch neural network support | `uv sync --extra torch` |
-| `tabpfn` | TabPFN model support | `uv sync --extra tabpfn` |
-| `tabicl` | TabICL models and built-in SHAP explainability | `uv sync --extra tabicl` |
-| `clustering` | Chemical compound clustering | `uv sync --extra clustering` |
+| `tabpfn` | TabPFN model support (includes PyTorch) | `uv sync --extra tabpfn` |
+| `tabicl` | TabICL models and built-in SHAP explainability (includes PyTorch) | `uv sync --extra tabicl` |
+| `clustering` | K-medoids cross-validation grouping | `uv sync --extra clustering` |
 
 **Install multiple extras:**
 ```bash

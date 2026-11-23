@@ -123,7 +123,6 @@ preprocessor: sklearn_pipeline.Pipeline = sklearn_pipeline.Pipeline(
 ).set_output(transform="pandas")
 
 mol_data: pd.DataFrame = preprocessor.fit_transform(structure_data)
-
 ```
 
 Customise by changing the `flags` attribute. All available flags are described in the [standardisation docs](https://bayer-group.github.io/MotherML/standardization/).
@@ -149,7 +148,6 @@ feature_generator = sklearn_pipeline.FeatureUnion(
 ).set_output(transform="pandas")
 
 features: pd.DataFrame = feature_generator.fit_transform(mol_data["Molecule"])
-
 ```
 
 The `FeatureUnion` class is used to combine the feature generators. Each feature generator can be configured.
@@ -179,7 +177,6 @@ import mother.cv as cv_module
 groups_engine = cv_module.TanimotoGroupingFromMols(similarity_threshold=0.3)
 
 groups: pd.DataFrame = groups_engine.set_output(transform="pandas").fit_transform(mol_data["Molecule"])
-
 ```
 
 These groups can be used, e.g. in the `GroupKFold` class from the `sklearn.model_selection` module:
@@ -438,7 +435,6 @@ y_train = (rna_data_train["gene_0"] > 100).astype(int).rename("class")
 # Fit the pipeline to your RNA sequencing data
 transformed_train_data: pd.DataFrame = rna_model.fit_transform(rna_data_train, y_train)
 transformed_test_data: pd.DataFrame = rna_model.transform(rna_data_test)
-
 ```
 
 A complete walkthrough of the RNA functionality is found in the [example notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/03_rna_preprocessing.ipynb).
@@ -457,9 +453,39 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](https://github.com/Bayer-Group/MotherML/blob/main/CONTRIBUTING.md) for the
-pull-request workflow and the [development docs](https://bayer-group.github.io/MotherML/development/dev/) for setting up the
-environment, running the tests and the conventional-commit messages used for automatic releases.
+| Extra | Description | Key Packages | Notes |
+|-------|-------------|--------------|-------|
+| `report` | Visualization and reporting tools | plotly, kaleido | For generating plots and reports |
+| `rna` | RNA-seq preprocessing | anndata, scanpy | For the `mother.ml.rna` module |
+| `torch` | PyTorch support | torch | Required by TabPFN, TabICL, and Optuna early stopping |
+| `tabpfn` | TabPFN model support | tabpfn, torch | Enables TabPFN wrappers |
+| `tabicl` | TabICL models and SHAP explainability | tabicl, torch, matplotlib | Enables TabICL wrappers |
+| `clustering` | K-medoids cross-validation grouping | kmedoids | Required for `cv_type: "kmedoids"` |
+
+#### Installation Examples
+
+**Using pip:**
+
+```bash
+# Install with report generation support
+pip install 'mother-ml[report]'
+
+# Install with PyTorch support (adds ~3GB!)
+pip install 'mother-ml[torch]'
+
+# Install the optional backends and K-medoids grouping
+pip install 'mother-ml[tabpfn,tabicl,clustering]'
+```
+
+**Using uv:**
+
+```bash
+# Install optional model backends and K-medoids grouping
+uv add mother-ml --extra tabpfn --extra tabicl --extra clustering
+```
+
+> [!CAUTION]
+> There is also a different `mother` package on PyPI. Be sure to install `mother-ml`.
 
 ## Acknowledgements
 

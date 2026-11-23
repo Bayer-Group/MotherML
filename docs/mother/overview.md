@@ -11,10 +11,10 @@ scikit-learn estimators, or configure a complete molecular workflow with
 |---|---|---|
 | Preprocessing | Standardize SMILES and convert structures to RDKit molecules. | [Standardization](../standardization.md) |
 | Feature generation | Turn molecules into fingerprints and chemical descriptors. | [Feature generation](../feature_generation.md) |
-| Feature selection | Remove redundant or uninformative features before modeling. | [Configuration guide](./configurator.md#model-and-feature-selection) |
+| Feature selection | Remove redundant or uninformative features before modeling. | [Models and feature selection](./models.md#configure-models-and-feature-selection) |
 | Modeling | Train supported regressors, classifiers, and ranking models, or register a custom model. | [Models](./models.md) |
-| Cross-validation | Evaluate generalization using similarity-, scaffold-, cluster-, group-, or time-based splits. | [CV configuration](./configurator.md#cross-validation-settings-cv) |
-| Hyperparameter tuning | Search model parameters with Optuna, including nested CV workflows. | [Configuration guide](./configurator.md#hyperparameter-tuning) |
+| Cross-validation | Evaluate generalization using similarity-, scaffold-, cluster-, group-, or time-based splits. | [Cross-validation](./cv.md) |
+| Hyperparameter tuning | Search model parameters with Optuna, including nested CV workflows. | [Optimization](./optimization.md) |
 | RNA preprocessing | Normalize transcriptomics counts, select genes, and discretize expression values. | [RNA guide](./rna.md) |
 
 Mother components follow scikit-learn estimator conventions, so they can be used
@@ -33,9 +33,9 @@ For molecular property prediction, data commonly flows through these stages:
 5. Evaluate with a split strategy that reflects how the model will be used.
 6. Optionally tune parameters using an inner cross-validation loop.
 
-The [configuration guide](./configurator.md) explains the settings for each stage.
-It also describes which parts Mother assembles for you and which data-loading or
-experiment-specific choices remain in your application.
+The [configuration guide](./configurator.md) explains the shared settings object
+and which data-loading choices remain in your application. For component
+parameters, use the guide for that [workflow stage](#what-you-can-do).
 
 ## Configuration and composition
 
