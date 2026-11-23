@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from pandas.testing import assert_series_equal
 from sklearn.datasets import load_diabetes, load_wine
 from sklearn.model_selection import train_test_split
 
@@ -138,8 +139,7 @@ class TestRegression:
         self.model.fit(self.X_train, self.y_train)
         pred_with_uncertainty = self.model.predict_uncertainty(self.X_test)
         pred_with_uncertainty_opt = self.model.predict_uncertainty(self.X_test, uncertainty_for_opt=True)
-
-        assert pred_with_uncertainty["total_uncertainty"].equals(pred_with_uncertainty_opt)
+        assert_series_equal(pred_with_uncertainty["total_uncertainty"], pred_with_uncertainty_opt)
 
 
 @pytest.mark.slow

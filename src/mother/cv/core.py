@@ -293,7 +293,8 @@ class HdbscanGroupingFromMols(_InstantiateFingerprintGenerator, DefaultGrouping)
 
         super().__init__(radius, fp_size, include_chirality)
         self.scaffold: ScaffoldType = scaffold
-        self.min_cluster_size = min_cluster_size
+        self.min_cluster_size: int = min_cluster_size
+        self.outliers_as_singletons: bool = outliers_as_singletons
 
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
         check_is_fitted(self)
