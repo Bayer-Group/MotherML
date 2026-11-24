@@ -1,3 +1,5 @@
+import pickle
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -6,11 +8,13 @@ from rdkit import Chem
 from sklearn import exceptions
 from sklearn.compose import ColumnTransformer
 from sklearn.exceptions import NotFittedError
-from sklearn.pipeline import FeatureUnion
+from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.utils.validation import check_is_fitted
 
 from mother.feature_generation import config as fg_config
 from mother.feature_generation.core import (
     ChemicalDescriptors,
+    FingerprintsGeneric,
     MaccsFingerprints,
     MorganFingerprints,
 )
@@ -33,6 +37,37 @@ def transformer(request):
 
 
 class TestTransformers:
+    @pytest.mark.parametrize(
+        "generator",
+        [
+            pytest.param(MaccsFingerprints(), id="maccs"),
+            pytest.param(FingerprintsGeneric("MorganFP", {"fpSize": 64}), id="generic"),
+            pytest.param(MorganFingerprints(fpSize=64), id="morgan"),
+            pytest.param(ChemicalDescriptors(), id="descriptors-default"),
+            pytest.param(ChemicalDescriptors(descriptor_list=["MolWt"]), id="descriptors-selected"),
+        ],
+    )
+    def test_pipeline_fitted_state(self, generator, mols):
+        pipeline = Pipeline([("features", generator)])
+
+        with pytest.raises(NotFittedError):
+            check_is_fitted(pipeline)
+        with pytest.raises(NotFittedError):
+            check_is_fitted(generator)
+
+        pipeline.fit(mols)
+        check_is_fitted(generator)
+        check_is_fitted(pipeline)
+        assert pipeline.transform(mols).shape == (len(mols), generator.get_output_dimension())
+
+        restored_generator = pickle.loads(pickle.dumps(generator))
+        restored_pipeline = pickle.loads(pickle.dumps(pipeline))
+        check_is_fitted(restored_generator)
+        check_is_fitted(restored_pipeline.named_steps["features"])
+        check_is_fitted(restored_pipeline)
+        np.testing.assert_array_equal(restored_generator.transform(mols), generator.transform(mols))
+        np.testing.assert_array_equal(restored_pipeline.transform(mols), pipeline.transform(mols))
+
     def test_transformers(self, transformer, mols):
         transformer, config = transformer
 
