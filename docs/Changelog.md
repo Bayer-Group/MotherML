@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.5 (2026-11-22)
+
+### Chores
+
+- **deps-dev**: Bump pre-commit from 4.6.2 to 4.7.0
+  ([#140](https://github.com/Bayer-Group/MotherML/pull/140),
+  [`07f3f8b`](https://github.com/Bayer-Group/MotherML/commit/07f3f8bb5a4303f2a654e403f93d614202537fd1))
+
+
+## v3.7.4 (2026-11-22)
+
+### Chores
+
+- **deps-dev**: Bump pylint from 4.1.2 to 4.1.4
+  ([#160](https://github.com/Bayer-Group/MotherML/pull/160),
+  [`1f49bc9`](https://github.com/Bayer-Group/MotherML/commit/1f49bc9ce6ba3c401cda3c78f6c44f34e8144848))
+
+
+## v3.7.3 (2026-11-21)
+
+### Chores
+
+- **deps**: Bump tabpfn from 8.2.0 to 10.1.0
+  ([#159](https://github.com/Bayer-Group/MotherML/pull/159),
+  [`4ddacf0`](https://github.com/Bayer-Group/MotherML/commit/4ddacf0816ab8047c1fb38b3ea7f7b52d957c42f))
+
+
+## v3.7.2 (2026-11-20)
+
+### Bug Fixes
+
+- **cv**: Set class attribute self.name for TimeSeriesGrouping
+  ([#162](https://github.com/Bayer-Group/MotherML/pull/162),
+  [`2fd9b02`](https://github.com/Bayer-Group/MotherML/commit/2fd9b024fcd741bcd0ea100ed2ce480f8e2f71cd))
+
+
+## v3.7.1 (2026-11-20)
+
+### Chores
+
+- **deps**: Bump plotly from 6.9.0 to 7.1.0
+  ([#161](https://github.com/Bayer-Group/MotherML/pull/161),
+  [`bf712bd`](https://github.com/Bayer-Group/MotherML/commit/bf712bd7554839ff3b285066e095453759fe7fd2))
+
+
 ## v3.7.0 (2026-11-20)
 
 ### Documentation
