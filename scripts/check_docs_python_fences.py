@@ -3,6 +3,7 @@
 
 This script scans docs/**/*.md for fenced blocks with the `python` language,
 executes them sequentially per file, and fails if any block raises an exception.
+Blocks marked with `notest` in the opening fence are skipped.
 
 Execution happens in isolated namespaces per file so examples can build on previous
 blocks in the same document but not across documents.
@@ -22,9 +23,9 @@ def _iter_docs_markdown(root: pathlib.Path) -> list[pathlib.Path]:
     return sorted(root.rglob("*.md"))
 
 
-def _extract_python_blocks(markdown_text: str) -> list[str]:
+def _extract_python_blocks(markdown_text: str) -> list[tuple[str, str]]:
     # Supports fences like ```python and ```python title="..."
-    pattern = r"^[ \t]*```python(?:[^\n]*)\n(.*?)^[ \t]*```[ \t]*$"
+    pattern = r"^[ \t]*```python([^\n]*)\n(.*?)^[ \t]*```[ \t]*$"
     return re.findall(pattern, markdown_text, flags=re.M | re.S)
 
 
@@ -48,7 +49,13 @@ def check_docs_python_fences(
             rel = file_path.relative_to(docs_root.parent)
             print(f"\n=== {rel}: {len(blocks)} python block(s) ===")
 
-        for idx, block in enumerate(blocks, start=1):
+        for idx, (metadata, block) in enumerate(blocks, start=1):
+            tokens = re.findall(r"""(?:[^\s"']+|"[^"]*"|'[^']*')+""", metadata)
+            if "notest" in tokens:
+                skipped_blocks += 1
+                if verbose:
+                    print(f"  block {idx}: SKIP (notest)")
+                continue
             code = textwrap.dedent(block)
             try:
                 exec(code, namespace, namespace)

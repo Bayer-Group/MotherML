@@ -68,12 +68,15 @@ def get_groups(
             including cross-validation settings (cv.cv_type and cv.parameters).
         mol_data (Iterable[Any]): Iterable containing molecular data to be grouped.
             Expected types depend on cv_type:
-            - TANIMOTO_GROUPING: RDKit mol objects or SMILES strings
-            - MURCKO_SCAFFOLD: RDKit mol objects or SMILES strings
-            - HDBSCAN: RDKit mol objects or SMILES strings
-            - KMEDOIDS: RDKit mol objects or SMILES strings
+            - TANIMOTO_GROUPING: RDKit molecule objects
+            - MURCKO_SCAFFOLD: RDKit molecule objects
+            - HDBSCAN: RDKit molecule objects
+            - KMEDOIDS: RDKit molecule objects
             - TIME_SERIES: datetime strings or datetime objects (sorted)
             - GROUPS: numeric group labels (passed through)
+
+            Convert SMILES to RDKit molecules first using SmilesToMolTransformer
+            or rdkit.Chem.MolFromSmiles; get_groups does not perform this conversion.
 
     Returns:
         pd.DataFrame: Group assignments as a DataFrame, where each row corresponds
@@ -151,10 +154,12 @@ def get_cv_folds(
     """
     Generate a cross-validator based on the provided settings.
 
+    Time series uses TimeSeriesSplit; all other CV types use grouped folds.
+
     Parameters:
     settings (MotherSettings): Configuration settings for cross-validation.
     group_data (Optional[pd.DataFrame]): DataFrame containing group information for group-based cross-validation.
-                                         Required if cv_type is GROUPS or TANIMOTO_GROUPING.
+                                         Required for all types except TIME_SERIES.
     **kwargs (Any): Additional keyword arguments to pass to the cross-validator.
 
     Returns:
@@ -162,36 +167,31 @@ def get_cv_folds(
 
     Raises:
     ValueError: If cross-validation settings are missing, group data is required but not provided,
-                group data contains missing values, or an unsupported cross-validation type is specified.
+                or group data contains missing values.
     """
     if settings.cv is None:
         raise ValueError("Cross-validation settings are missing")
-    if settings.cv.cv_type in [
-        cv_module.CVtype.GROUPS,
-        cv_module.CVtype.TANIMOTO_GROUPING,
-    ]:
-        if group_data is None:
-            raise ValueError("Group data is required for group-based cross-validation")
-        if any(group_data.isna().any()):
-            raise ValueError("Group column contains missing values")
-        if settings.model.model_type == "regression":
-            module_logger.info(
-                "Creating GroupKFold cross-validator using %d splits",
-                settings.cv.n_splits,
-            )
-            return skl_model_sel.GroupKFold(**settings.cv.model_dump(exclude={"cv_type", "parameters"}), **kwargs)
-        module_logger.info(
-            "Creating StratifiedGroupKFold cross-validator using %d splits",
-            settings.cv.n_splits,
-        )
-        return skl_model_sel.StratifiedGroupKFold(**settings.cv.model_dump(exclude={"cv_type", "parameters"}), **kwargs)
     if settings.cv.cv_type == cv_module.CVtype.TIME_SERIES:
         module_logger.info(
             "Creating TimeSeriesSplit cross-validator using %d splits",
             settings.cv.n_splits,
         )
         return skl_model_sel.TimeSeriesSplit(n_splits=settings.cv.n_splits, **kwargs)
-    raise ValueError(f"Unsupported cross-validation type: {settings.cv.cv_type}")
+    if group_data is None:
+        raise ValueError("Group data is required for group-based cross-validation")
+    if any(group_data.isna().any()):
+        raise ValueError("Group column contains missing values")
+    if settings.model.model_type == "regression":
+        module_logger.info(
+            "Creating GroupKFold cross-validator using %d splits",
+            settings.cv.n_splits,
+        )
+        return skl_model_sel.GroupKFold(**settings.cv.model_dump(exclude={"cv_type", "parameters"}), **kwargs)
+    module_logger.info(
+        "Creating StratifiedGroupKFold cross-validator using %d splits",
+        settings.cv.n_splits,
+    )
+    return skl_model_sel.StratifiedGroupKFold(**settings.cv.model_dump(exclude={"cv_type", "parameters"}), **kwargs)
 
 
 def get_preprocessing_steps(settings: MotherSettings, **kwargs) -> List[Tuple]:

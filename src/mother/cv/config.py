@@ -157,7 +157,7 @@ class CVSettings(BaseModel):
     )
     n_splits: int = Field(default=5, description="Number of splits for cross-validation")
     parameters: Dict[str, Any] = Field(
-        default_factory=lambda: {"similarity_threshold": 0.3},
+        default_factory=dict,
         description="Type-specific parameters for the selected cv_type",
     )
 

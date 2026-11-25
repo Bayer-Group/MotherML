@@ -816,6 +816,53 @@ def test_get_cv_folds_tanimoto_grouping(settings: MotherSettings) -> None:
     assert cv.n_splits == 2
 
 
+@pytest.mark.parametrize("cv_type", ["murcko_scaffold", "hdbscan", "kmedoids"])
+@pytest.mark.parametrize("model_type", ["regression", "classification_binary"])
+def test_get_cv_folds_molecular_grouping(settings: MotherSettings, cv_type: str, model_type: str) -> None:
+    from sklearn.model_selection import StratifiedGroupKFold
+
+    settings.cv.cv_type = cv_type
+    settings.cv.n_splits = 3
+    settings.model.model_type = model_type
+    group_data = pd.DataFrame({"group": [1, 1, 2, 2, 3, 3]})
+    y = [0, 1, 0, 1, 0, 1]
+
+    cv = get_cv_folds(settings, group_data)
+
+    expected_type = GroupKFold if model_type == "regression" else StratifiedGroupKFold
+    assert isinstance(cv, expected_type)
+    splits = list(cv.split(group_data, y, groups=group_data["group"]))
+    assert len(splits) == 3
+    for train, test in splits:
+        assert set(group_data["group"].iloc[train]).isdisjoint(group_data["group"].iloc[test])
+
+
+@pytest.mark.parametrize("cv_type", ["murcko_scaffold", "hdbscan", "kmedoids"])
+def test_get_cv_folds_molecular_grouping_requires_valid_groups(settings: MotherSettings, cv_type: str) -> None:
+    settings.cv.cv_type = cv_type
+
+    with pytest.raises(ValueError, match="Group data is required"):
+        get_cv_folds(settings)
+    with pytest.raises(ValueError, match="Group column contains missing values"):
+        get_cv_folds(settings, pd.DataFrame({"group": [1, None]}))
+
+
+@pytest.mark.parametrize("model_type", ["regression", "classification_binary"])
+def test_get_cv_folds_future_grouping(settings: MotherSettings, model_type: str) -> None:
+    from sklearn.model_selection import StratifiedGroupKFold
+
+    settings.cv = settings.cv.model_copy(update={"cv_type": "future_grouping"})
+    settings.model.model_type = model_type
+    group_data = pd.DataFrame({"group": [1, 1, 2, 2, 3, 3]})
+
+    with pytest.raises(ValueError, match="Group data is required"):
+        get_cv_folds(settings)
+    with pytest.raises(ValueError, match="Group column contains missing values"):
+        get_cv_folds(settings, pd.DataFrame({"group": [1, None]}))
+    expected_type = GroupKFold if model_type == "regression" else StratifiedGroupKFold
+    assert isinstance(get_cv_folds(settings, group_data), expected_type)
+
+
 def test_get_cv_folds_time_series(settings: MotherSettings) -> None:
     """Test get_cv_folds with TIME_SERIES cv_type"""
     from sklearn.model_selection import TimeSeriesSplit

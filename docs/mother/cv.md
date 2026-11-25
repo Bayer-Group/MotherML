@@ -17,10 +17,11 @@ well as a time-series option for ordered data.
 | `groups` | Uses group labels supplied in your data. | Groups such as batches or projects are already known. |
 | `time_series` | Preserves time order using a time-series split. | The order of observations matters. |
 
-For molecular strategies, `get_groups` generates group labels from RDKit
-molecules or SMILES. For `groups`, provide your own group labels. For
-`time_series`, provide sorted date values matching `datetime_fmt`; unsorted dates
-raise an error.
+For molecular strategies, `get_groups` requires RDKit molecule objects; it
+does not convert SMILES strings. Convert SMILES first using
+`SmilesToMolTransformer` or `rdkit.Chem.MolFromSmiles`. For `groups`, provide
+your own group labels. For `time_series`, provide sorted date values matching
+`datetime_fmt`; unsorted dates raise an error.
 
 ## Configure grouping
 
@@ -121,24 +122,24 @@ cv:
 ## Generate groups and evaluate
 
 Use `mother.pipeline_utils.get_groups` to generate groups for molecular inputs.
-For time-series inputs, use `TimeSeriesSplit` and keep observations in
-chronological order. Choose the matching scikit-learn cross-validator and pass
-its splits to `mother_cv`. `mother_cv` returns fold-level predictions and
-uncertainty information supported by the estimator.
+Use `get_cv_folds` to create the matching scikit-learn cross-validator: pass
+group data for every grouping strategy except time series. For time-series
+inputs, keep observations in chronological order. `mother_cv` returns
+fold-level predictions and uncertainty information supported by the estimator.
 
-Use `GroupKFold` for regression or when only group isolation is required. For
-classification, `StratifiedGroupKFold` can also preserve class proportions
-across grouped folds.
+`get_cv_folds` uses `GroupKFold` for regression and `StratifiedGroupKFold` for
+classification. For time series it uses `TimeSeriesSplit`; pass split options
+such as `gap` as keyword arguments to `get_cv_folds`.
+New CV types are treated as group-based unless explicitly handled otherwise.
 
 ```python
 from mother import pipeline_utils
 from mother.pipeline_utils import mother_cv
-from sklearn.model_selection import GroupKFold
 
 # Configure settings, `molecules` (or sorted dates), `pipeline`, `X`, and `y`
 # for your application before running this workflow.
 # groups = pipeline_utils.get_groups(settings, molecules)
-# splitter = GroupKFold(n_splits=settings.cv.n_splits)
+# splitter = pipeline_utils.get_cv_folds(settings, groups)
 # results = mother_cv(estimator=pipeline, X=X, y=y, cv=splitter, groups=groups)
 ```
 

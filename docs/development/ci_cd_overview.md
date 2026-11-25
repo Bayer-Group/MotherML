@@ -31,7 +31,7 @@ Full setup lives in [General Development](dev.md).
 | `test-slow` | `slow`-marked tests | Yes |
 | `coverage` | Unit tests + XML coverage / xunit report | Yes |
 | `docs` | Build the docs site (zensical) | Yes |
-| `docs-python-fences` | Execute python fenced blocks in `docs/*.md` | Yes (pre-commit) |
+| `docs-python-fences` | Execute Python fenced blocks in `docs/*.md`, except those marked `python notest` | Yes (pre-commit) |
 | `dist-test` | Build the wheel and test it in a clean, no-extras env | Yes |
 
 !!! note

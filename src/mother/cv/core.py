@@ -1,7 +1,7 @@
 """Base class for grouping/clustering algorithms."""
 
 import logging
-from abc import ABC, abstractmethod
+from abc import ABC
 from datetime import datetime
 from typing import Any, Iterable, List, Optional
 
@@ -99,9 +99,9 @@ class DefaultGrouping(ABC, BaseEstimator, TransformerMixin):
     def __sklearn_is_fitted__(self) -> bool:
         return self.is_fitted
 
-    @abstractmethod
-    def fit(self, valid_compounds: Iterable[Any]) -> BaseEstimator:
-        raise NotImplementedError("The fit method must be implemented by subclasses.")
+    def fit(self, valid_compounds: Iterable[Any], **kwargs: Any) -> "BaseEstimator":
+        self.is_fitted = True
+        return self
 
     def transform(self, valid_compounds: Iterable[Any]) -> npt.NDArray[Any]:
         check_is_fitted(self)
@@ -145,7 +145,7 @@ class TimeSeriesGrouping(DefaultGrouping):
                     datetime.strptime(element, self.datetime_fmt)
                 except ValueError:
                     raise ValueError(f"Element '{element}' does not match the datetime format '{self.datetime_fmt}'")
-        self.is_fitted: bool = True
+        self.is_fitted = True
         return self
 
     def transform(self, valid_compounds: Iterable[Any]) -> npt.NDArray[np.datetime64]:
@@ -220,10 +220,6 @@ class MurckoScaffoldGroupingFromMols(DefaultGrouping):
     def __init__(self, scaffold: ScaffoldType = "Murcko") -> None:
         super().__init__()
         self.scaffold: ScaffoldType = scaffold
-
-    def fit(self, valid_compounds: Iterable[Any], **kwargs: Any) -> "MurckoScaffoldGroupingFromMols":
-        self.is_fitted = True
-        return self
 
     def transform(self, valid_compounds: Iterable[Any], **kwargs: Any) -> npt.NDArray[np.float64]:
         check_is_fitted(self)

@@ -350,15 +350,35 @@ cv_results, estimator_dict = mother_takes_care.mother_cv(
 )
 ```
 
-If the base estimator model is a classifier, returned fitted estimators can be combined as a *CV Ensemble Classifier* in mother.
-The ensemble model can be used for predictions, i.e. with `predict_uncertainty()`:
+For classification, fit a classifier on class labels and combine its cross-validation
+estimators as a *CV Ensemble Classifier*. Each training fold must contain all
+classes. The ensemble can then provide predictions with `predict_uncertainty()`:
 
 ```python
+from sklearn.model_selection import StratifiedKFold
 from mother.ml.ensembles.cvEnsemble import EnsembleAverageUncertaintyClassifier
 
-ensemble = EnsembleAverageUncertaintyClassifier(estimators=estimator_dict["estimators"])
+class_targets = pd.Series([0, 1, 0, 1, 0, 1], name="class")
+classifier = ml.CatboostClassifierMother(
+    target_type="single_target",
+    model_type="classification_binary",
+    logging_level="Silent",
+    iterations=100,
+    random_seed=42,
+)
+_, classifier_estimators = mother_takes_care.mother_cv(
+    estimator=classifier,
+    X=features,
+    y=class_targets,
+    cv=StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
+    return_estimators=True,
+)
+ensemble = EnsembleAverageUncertaintyClassifier(estimators=classifier_estimators["estimators"])
 ensemble_prediction = ensemble.predict_uncertainty(X=features)
 ```
+
+For an unbiased evaluation, apply the ensemble to held-out data rather than the
+training features shown here.
 
 ### 🚴 Hyperparameter Optimization
 
