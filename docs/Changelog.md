@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.6 (2026-11-27)
+
+### Chores
+
+- **deps**: Bump quantile-forest from 1.4.2 to 1.5.0
+  ([#168](https://github.com/Bayer-Group/MotherML/pull/168),
+  [`e48a885`](https://github.com/Bayer-Group/MotherML/commit/e48a88575dee1e130c5318fb7bf1336a248ab967))
+
+
+## v3.7.5 (2026-11-22)
+
+### Chores
+
+- **deps-dev**: Bump pre-commit from 4.6.2 to 4.7.0
+  ([#140](https://github.com/Bayer-Group/MotherML/pull/140),
+  [`07f3f8b`](https://github.com/Bayer-Group/MotherML/commit/07f3f8bb5a4303f2a654e403f93d614202537fd1))
+
+
+## v3.7.4 (2026-11-22)
+
+### Chores
+
+- **deps-dev**: Bump pylint from 4.1.2 to 4.1.4
+  ([#160](https://github.com/Bayer-Group/MotherML/pull/160),
+  [`1f49bc9`](https://github.com/Bayer-Group/MotherML/commit/1f49bc9ce6ba3c401cda3c78f6c44f34e8144848))
+
+
 ## v3.7.3 (2026-11-21)
 
 ### Chores
