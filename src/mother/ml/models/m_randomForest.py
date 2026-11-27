@@ -191,9 +191,9 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
 
         Returns:
             pd.DataFrame: For a single target the columns ``pred``, ``proba_<class index>``,
-            ``mean_predictions`` (always empty for classifiers), ``knowledge_uncertainty``,
-            ``data_uncertainty`` and ``total_uncertainty``. For several target columns the same
-            columns per target with the prefix ``target_<idx>_``.
+            ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``.
+            (``mean_predictions`` is omitted for classifiers.)
+            For several target columns the same columns per target with the prefix ``target_<idx>_``.
         """
         check_is_fitted(self)
         index = X.index if isinstance(X, pd.DataFrame) else None
@@ -217,18 +217,43 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
         if uncertainty_for_opt:
             return pd.DataFrame({"knowledge_uncertainty": np.max(knowledge_uncertainty, axis=0)}, index=index)
 
-        predictions = np.asarray(self.predict(X)).reshape(len(forest_proba[0]), -1)
+        # Derive predictions from cached probabilities using argmax instead of calling predict() again.
+        # This avoids a third full forest traversal (after predict_proba and tree entropies).
+        # For multi-output: self.classes_ is a list of class arrays
+        # For single-output: self.classes_ is a 1D array
+        is_multioutput = isinstance(self.classes_, list)
+
+        predictions_list = []
+        for target_idx, proba in enumerate(forest_proba):
+            # Get the classes for this target
+            classes = self.classes_[target_idx] if is_multioutput else self.classes_
+            pred = classes[np.argmax(proba, axis=1)]
+            predictions_list.append(pred)
+
         frames = []
         for target_idx, proba in enumerate(forest_proba):
             prefix = "" if len(forest_proba) == 1 else f"target_{target_idx}_"
-            frames.append(pd.DataFrame({f"{prefix}pred": predictions[:, target_idx]}, index=index))
-            frames.append(
-                pd.DataFrame(proba, index=index, columns=[f"{prefix}proba_{i}" for i in range(proba.shape[1])])
+
+            # Add prediction column
+            frames.append(pd.DataFrame({f"{prefix}pred": predictions_list[target_idx]}, index=index))
+
+            # Add probability columns, aligned to the complete class set.
+            # For multi-output folds that lack a class (e.g. classes [1, 2] not [0, 1, 2]),
+            # fill missing classes with zero before assigning column names.
+            classes = self.classes_[target_idx] if is_multioutput else self.classes_
+            proba_aligned = np.zeros((len(proba), len(classes)))
+            # proba.shape[1] is the number of classes in this fold (may be < len(classes))
+            proba_aligned[:, : proba.shape[1]] = proba
+
+            proba_df = pd.DataFrame(
+                proba_aligned, index=index, columns=[f"{prefix}proba_{i}" for i in range(len(classes))]
             )
+            frames.append(proba_df)
+
+            # Add uncertainty columns
             frames.append(
                 pd.DataFrame(
                     {
-                        f"{prefix}mean_predictions": None,
                         f"{prefix}knowledge_uncertainty": knowledge_uncertainty[target_idx],
                         f"{prefix}data_uncertainty": data_uncertainty[target_idx],
                         f"{prefix}total_uncertainty": total_uncertainty[target_idx],

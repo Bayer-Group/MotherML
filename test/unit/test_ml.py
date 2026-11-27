@@ -188,9 +188,9 @@ def test_predict_uncertainty_classification(all_classification_algorithms):
     all_classification_algorithms.fit(X_train, y_train)
     pred = all_classification_algorithms.predict_uncertainty(X_test)
 
+    # For classifiers, mean_predictions is NOT included (removed in this release)
     assert all(
         [
-            "mean_predictions" in pred.columns,
             "knowledge_uncertainty" in pred.columns,
             "data_uncertainty" in pred.columns,
             "total_uncertainty" in pred.columns,

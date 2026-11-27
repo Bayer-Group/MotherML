@@ -11,7 +11,10 @@ from sklearn import pipeline as skl_pipe
 module_logger = logging.getLogger(__name__)
 
 # Fields produced by predict_uncertainty for every target. Order mirrors the single-target schema.
+# For regression: all fields
+# For classification: mean_predictions is omitted (it's for ensemble regression means only)
 _UNCERTAINTY_SCHEMA = ("pred", "mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
+_UNCERTAINTY_SCHEMA_CLASSIFIER = ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 
 
 class AbstractMotherPipeline(ABC):
@@ -130,8 +133,10 @@ class AbstractMotherPipeline(ABC):
             )
             model_predictions_proba = self.predict_proba(X)  # type: ignore[attr-defined]
             if hasattr(model_predictions_proba, "shape") and len(model_predictions_proba.shape) == 2:
-                # For classifiers, mean_predictions is intentionally unset in the uncertainty output.
-                pred_res["mean_predictions"] = None
+                # For classifiers, mean_predictions is NOT included in the output.
+                # Remove it if it was added by the fallback above.
+                if "mean_predictions" in pred_res.columns:
+                    pred_res = pred_res.drop(columns=["mean_predictions"])
 
                 n_classes = model_predictions_proba.shape[1]
                 prediction_columns_proba = [f"proba_{i}" for i in range(n_classes)]
@@ -153,13 +158,27 @@ class AbstractMotherPipeline(ABC):
         if isinstance(X, pd.DataFrame) and isinstance(pred_res, pd.DataFrame):
             pred_res.set_index(X.index, inplace=True)
 
-        if (
-            uncertainty_for_opt
-            and isinstance(pred_res, pd.DataFrame)
-            and "total_uncertainty" in pred_res.columns
-            and pred_res["total_uncertainty"].notna().all()
-        ):
-            return pred_res[["total_uncertainty"]]
+        if uncertainty_for_opt:
+            if isinstance(pred_res, pd.DataFrame):
+                # For optimization, return only uncertainty. Prioritize knowledge_uncertainty.
+                uncertainty_cols = []
+                for col in ["knowledge_uncertainty", "total_uncertainty"]:
+                    if col in pred_res.columns and pred_res[col].notna().any():
+                        uncertainty_cols.append(col)
+
+                if not uncertainty_cols:
+                    # If no uncertainty available, return the full output unchanged
+                    # (this allows the caller to decide what to do)
+                    return pred_res
+
+                # Prefer knowledge_uncertainty (epistemic, used for active learning)
+                preferred_col = (
+                    "knowledge_uncertainty" if "knowledge_uncertainty" in uncertainty_cols else "total_uncertainty"
+                )
+                return pd.DataFrame({preferred_col: pred_res[preferred_col]})
+            else:
+                # Non-DataFrame output not supported for uncertainty_for_opt
+                return pred_res
 
         return pred_res
 

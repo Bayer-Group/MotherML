@@ -3794,10 +3794,8 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results_dict: Dict[str, Any] = {}
             for i in range(n_labels):
                 results_dict[f"target_{i}_pred"] = _prepare_for_dataframe(pred[:, i])
-            # Preserve backward compatibility: mean_predictions is unset for classifiers (NaN columns).
+            # NOTE: mean_predictions is NOT included for classifiers (not in uncertainty output).
             # Probabilities are reported separately as proba_target_{i} for compatibility with mother_cv.
-            for i in range(n_labels):
-                results_dict[f"target_{i}_mean_predictions"] = np.full(len(pred), np.nan)
             for i in range(n_labels):
                 results_dict[f"proba_target_{i}"] = _prepare_for_dataframe(deterministic_probs[:, i])
 
@@ -3826,7 +3824,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results_dict = {
                 "pred": _prepare_for_dataframe(pred),
                 **{f"proba_{i}": proba[f"proba_{i}"] for i in range(proba.shape[1])},
-                "mean_predictions": None,  # Unset for classifiers, as in CatBoost
+                # NOTE: mean_predictions is NOT included for classifiers (not in uncertainty output).
                 "knowledge_uncertainty": knowledge_uncertainty,
                 "data_uncertainty": data_uncertainty,
                 "total_uncertainty": total_uncertainty,

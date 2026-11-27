@@ -55,10 +55,10 @@ def test_classifier_mother_predict_uncertainty_includes_probabilities(clf_sample
     assert isinstance(preds_with_uncertainty, pd.DataFrame)
     assert preds_with_uncertainty.shape[0] == X.shape[0]
     assert "pred" in preds_with_uncertainty.columns
-    assert "mean_predictions" in preds_with_uncertainty.columns
+    # mean_predictions is NOT included for classifiers
+    assert "mean_predictions" not in preds_with_uncertainty.columns
     assert "proba_0" in preds_with_uncertainty.columns
     assert "proba_1" in preds_with_uncertainty.columns
-    assert preds_with_uncertainty["mean_predictions"].isna().all()
     assert np.allclose(preds_with_uncertainty["proba_0"] + preds_with_uncertainty["proba_1"], 1.0)
     np.testing.assert_array_equal(preds_with_uncertainty["pred"].to_numpy(), preds)
 
@@ -553,10 +553,10 @@ def test_classifier_predict_uncertainty_entropy_decomposition(n_classes, min_sam
 
     assert "Uncertainty quantification is not implemented" not in caplog.text
     proba_columns = [f"proba_{i}" for i in range(n_classes)]
+    # mean_predictions is NOT included for classifiers
     assert list(result.columns) == [
         "pred",
         *proba_columns,
-        "mean_predictions",
         "knowledge_uncertainty",
         "data_uncertainty",
         "total_uncertainty",
@@ -564,7 +564,6 @@ def test_classifier_predict_uncertainty_entropy_decomposition(n_classes, min_sam
     assert result.index.equals(X_test.index)
     np.testing.assert_array_equal(result["pred"].to_numpy(), clf.predict(X_test))
     np.testing.assert_allclose(result[proba_columns].to_numpy(), clf.predict_proba(X_test))
-    assert result["mean_predictions"].isna().all()
 
     tree_proba = np.stack([tree.predict_proba(X_test.to_numpy()) for tree in clf.estimators_])
     np.testing.assert_allclose(result["total_uncertainty"], _entropy(clf.predict_proba(X_test)))
@@ -615,7 +614,8 @@ def test_classifier_predict_uncertainty_multi_output():
     result = clf.predict_uncertainty(X)
     opt = clf.predict_uncertainty(X, uncertainty_for_opt=True)
 
-    fields = ["mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+    # mean_predictions is NOT included for classifiers
+    fields = ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
     assert list(result.columns) == [
         "target_0_pred",
         *[f"target_0_proba_{i}" for i in range(3)],
