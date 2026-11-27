@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.6 (2026-11-27)
+
+### Chores
+
+- **deps**: Bump quantile-forest from 1.4.2 to 1.5.0
+  ([#168](https://github.com/Bayer-Group/MotherML/pull/168),
+  [`e48a885`](https://github.com/Bayer-Group/MotherML/commit/e48a88575dee1e130c5318fb7bf1336a248ab967))
+
+
 ## v3.7.5 (2026-11-22)
 
 ### Chores
