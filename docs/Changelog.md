@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.8 (2026-11-28)
+
+### Chores
+
+- **deps**: Bump pydantic-settings from 2.15.0 to 2.16.3
+  ([#165](https://github.com/Bayer-Group/MotherML/pull/165),
+  [`0b1efa5`](https://github.com/Bayer-Group/MotherML/commit/0b1efa5f8cd7feaec79b3d963cf412e493d916c8))
+
+
+## v3.7.7 (2026-11-27)
+
+### Chores
+
+- **deps-dev**: Bump git-changelog from 2.10.0 to 2.12.0
+  ([#167](https://github.com/Bayer-Group/MotherML/pull/167),
+  [`dd023a6`](https://github.com/Bayer-Group/MotherML/commit/dd023a6465a54b1afc3396a19b5d1b727bcc8477))
+
+
 ## v3.7.6 (2026-11-27)
 
 ### Chores
