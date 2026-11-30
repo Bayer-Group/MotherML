@@ -270,19 +270,15 @@ class OrdinalLabelBinarizer(BaseEstimator, TransformerMixin):
         if y_array.ndim > 1:
             y_array = y_array.ravel()
 
-        self.ordinal_classes_: np.ndarray = np.array(sorted(set(y_array)))
+        classes: np.ndarray = np.array(sorted(set(y_array)))
 
         # the lowest ordinal class is considered background so best remove
-        self.all_classes_: np.ndarray = self.ordinal_classes_.copy()
-        if self.ordinal_classes_.shape[0] > 1:
-            self.ordinal_classes_ = self.ordinal_classes_[1:]
+        if classes.shape[0] > 1:
+            self.all_classes_: np.ndarray = classes.copy()
+            self.ordinal_classes_: np.ndarray = classes[1:]
         else:
             # For single class, we can't do ordinal encoding
             raise ValueError("Ordinal encoding requires at least 2 classes, but only 1 class found in the input data")
-
-        # Ensure we have a valid ordinal_classes_ attribute for check_is_fitted
-        if self.ordinal_classes_.shape[0] == 0:
-            raise ValueError("No classes found in the input data")
 
         return self
 

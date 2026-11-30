@@ -1,5 +1,6 @@
 import pickle
 from datetime import datetime
+from typing import Any, Iterable
 
 import numpy as np
 import pytest
@@ -7,6 +8,7 @@ import sklearn.base as skl_base
 import sklearn.exceptions
 from rdkit import Chem
 from sklearn.model_selection import GroupKFold
+from sklearn.utils.validation import check_is_fitted
 
 import mother.cv as cv_module
 from mother.cv import core, cv_methods
@@ -136,8 +138,8 @@ class TestKMedoids:
         groups = groups_engine.set_output(transform="pandas").fit_transform(test_cases)
 
         assert groups is not None, "Groups attribute is not initialized"
-        assert "kmedoids-group" in groups.columns, "Failed to generate clustering data"
-        assert groups["kmedoids-group"].nunique() >= 1, "Unexpected number of clusters"
+        assert "groups" in groups.columns, "Failed to generate clustering data"
+        assert groups["groups"].nunique() >= 1, "Unexpected number of clusters"
         assert not groups.empty, "Clustering result is empty"
 
         scaffolds = groups_engine.get_murcko_scaffolds_out()
@@ -151,13 +153,13 @@ class TestHdbscan:
     def test_clustering_on_mols(self, test_cases, scaffold_option):
         groups_engine = core.HdbscanGroupingFromMols(scaffold=scaffold_option)
         groups = groups_engine.set_output(transform="pandas").fit_transform(test_cases)
-        if groups["hdbscan-group"].nunique() <= 1:
+        if groups["groups"].nunique() <= 1:
             pytest.skip(f"HDBSCAN failed to find multiple clusters for scaffold option: {scaffold_option}")
 
         assert groups is not None, "Groups attribute is not initialized"
-        assert "hdbscan-group" in groups.columns, "Failed to generate clustering data"
-        assert groups["hdbscan-group"].isnull().sum() == 0, "Failed to assign compounds to the clusters"
-        assert groups["hdbscan-group"].nunique() >= 1, "Unexpected number of clusters"
+        assert "groups" in groups.columns, "Failed to generate clustering data"
+        assert groups["groups"].isnull().sum() == 0, "Failed to assign compounds to the clusters"
+        assert groups["groups"].nunique() >= 1, "Unexpected number of clusters"
         assert not groups.empty, "Clustering result is empty"
         scaffolds = groups_engine.get_murcko_scaffolds_out()
         assert scaffolds is not None, "Scaffolds attribute is not initialized"
@@ -216,7 +218,16 @@ class TestDefaultGrouping:
     @pytest.fixture
     def grouping(self):
         """Create a DefaultGrouping instance for testing"""
-        return core.DefaultGrouping()
+
+        class MockGrouping(core.DefaultGrouping):
+            def __init__(self):
+                super().__init__()
+
+            def fit(self, valid_compounds: Iterable[Any], **kwargs: Any) -> "MockGrouping":
+                self.is_fitted = True
+                return self
+
+        return MockGrouping()
 
     @pytest.fixture
     def valid_input(self):
@@ -256,6 +267,10 @@ class TestDefaultGrouping:
         transformed = grouping.transform(valid_input)
         assert np.array_equal(transformed, valid_input)  # Check if the transformation is as expected
 
+    def test_transform_before_fit(self, grouping: cv_module.DefaultGrouping, valid_input):
+        with pytest.raises(sklearn.exceptions.NotFittedError):
+            grouping.transform(valid_input)
+
     def test_transform_with_non_numeric_input(self, grouping: cv_module.DefaultGrouping):
         """Test transform raises ValueError with non-numeric input"""
         grouping.fit(np.array([[1.0], [2.0], [3.0]]))  # Fit the model first
@@ -272,17 +287,43 @@ class TestDefaultGrouping:
 
 
 class TestTanimoto:
+    def test_initialization_and_clone(self):
+        grouping = core.TanimotoGroupingFromMols(radius=3, fp_size=1024, include_chirality=False)
+
+        for estimator in (grouping, skl_base.clone(grouping)):
+            assert estimator.name == "groups"
+            assert estimator.get_feature_names_out() == ["groups"]
+            assert estimator.is_fitted is False
+            assert estimator.radius == 3
+            assert estimator.fp_size == 1024
+            assert estimator.include_chirality is False
+
     def test_tanimoto_on_mols(self, test_cases, grouping_params: cv_module.TanimotoSimilarityParams) -> None:
         tanimoto_engine = core.TanimotoGroupingFromMols(similarity_threshold=grouping_params.similarity_threshold)
         groups = tanimoto_engine.set_output(transform="pandas").fit_transform(test_cases)
 
-        if groups["tanimoto-group"].nunique() <= 1:
+        assert tanimoto_engine.is_fitted is True
+        if groups["groups"].nunique() <= 1:
             pytest.skip("Tanimoto failed to find clusters")
 
         assert groups is not None, "Groups attribute is not initialized"
-        assert "tanimoto-group" in groups.columns, "Failed to generate clustering data"
-        assert groups["tanimoto-group"].isnull().sum() == 0, "Failed to assign compounds to the clusters"
+        assert "groups" in groups.columns, "Failed to generate clustering data"
+        assert groups["groups"].isnull().sum() == 0, "Failed to assign compounds to the clusters"
         assert not groups.empty, "Clustering result is empty"
+
+
+@pytest.mark.parametrize(
+    "grouping_class",
+    [core.TanimotoGroupingFromMols, core.HdbscanGroupingFromMols, core.KMedoidsGroupingFromMols],
+)
+def test_fingerprint_grouping_requires_fit(grouping_class, test_cases):
+    grouping = grouping_class()
+    with pytest.raises(sklearn.exceptions.NotFittedError):
+        grouping.transform(test_cases)
+    with pytest.raises(sklearn.exceptions.NotFittedError):
+        check_is_fitted(grouping)
+    grouping.fit(test_cases)
+    check_is_fitted(grouping)
 
 
 class TestTimeSeriesGrouping:
@@ -294,6 +335,12 @@ class TestTimeSeriesGrouping:
     def test_initialization(self, grouping: cv_module.TimeSeriesGrouping):
         """Test the initialization of TimeSeriesGrouping"""
         assert grouping.datetime_fmt == "%Y-%m-%d"
+        assert grouping.get_feature_names_out() == ["groups"]
+        assert grouping.is_fitted is False
+
+    def test_transform_before_fit(self, grouping: cv_module.TimeSeriesGrouping):
+        with pytest.raises(sklearn.exceptions.NotFittedError):
+            grouping.transform(["2022-01-01"])
 
     def test_fit_valid_datetime(self, grouping: cv_module.TimeSeriesGrouping):
         """Test fitting with valid datetime objects"""

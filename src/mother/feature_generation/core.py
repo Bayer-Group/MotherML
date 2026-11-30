@@ -207,6 +207,7 @@ class ChemicalDescriptors(BaseEstimator, TransformerMixin, _TransformOnlyValidMo
                 for descriptor, _ in Descriptors.descList
                 if not any(descriptor.startswith(prefix) for prefix in self.omit_prefixes)
             ]
+        self.is_fitted_ = True
         return self
 
     def get_output_dimension(self) -> int:

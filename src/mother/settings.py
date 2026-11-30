@@ -75,6 +75,53 @@ class PipelineConfig(BaseSettings):
 
 
 class MotherSettings(BaseSettings):
+    """Central configuration for the mother ML pipeline.
+
+    This class aggregates all configuration settings for preprocessing, feature generation,
+    cross-validation, model training, and hyperparameter tuning in one place.
+    Settings can be loaded from YAML files, environment variables, or created programmatically.
+
+    Attributes:
+        input: Input data settings (file path, separators, column names).
+        pipeline: Scikit-learn pipeline configuration (output format, parallelization, caching).
+        preprocessing: SMILES standardization and chemical preprocessing options.
+        feature_generation: Molecular fingerprint and descriptor generation settings.
+        cv: Cross-validation grouping strategy. Supports multiple strategies:
+            - TANIMOTO_GROUPING (default): Chemical similarity-based grouping
+            - MURCKO_SCAFFOLD: Murcko scaffold-based grouping
+            - HDBSCAN: Density-based clustering on fingerprints
+            - KMEDOIDS: K-medoids partitioning on fingerprints
+            - TIME_SERIES: Temporal preservation for time-dependent data
+            - GROUPS: Use pre-computed group column from input data
+        model: Model selection, feature selection, and model hyperparameters.
+        tuning: Hyperparameter optimization settings using Optuna.
+
+    Examples:
+        Load default settings from bundled YAML:
+            >>> settings = MotherSettings.create()
+
+        Use specific CV strategy (Murcko scaffold-based):
+            >>> settings = MotherSettings.create()
+            >>> settings.cv.cv_type = "murcko_scaffold"
+            >>> settings.cv.parameters = {"scaffold": "Murcko"}
+
+        Use density-based clustering (HDBSCAN):
+            >>> settings.cv.cv_type = "hdbscan"
+            >>> settings.cv.parameters = {"min_cluster_size": 5, "radius": 2}
+
+        Use K-medoids partitioning:
+            >>> settings.cv.cv_type = "kmedoids"
+            >>> settings.cv.parameters = {"clusters_number": 10, "random_state": 42}
+
+        Save and load custom settings:
+            >>> settings.dump_to_yaml("my_config.yaml")
+            >>> settings = MotherSettings.load_from_yaml("my_config.yaml")
+
+    See Also:
+        mother.cv.config.CVtype: Available cross-validation strategies
+        mother.cv.config.CVSettings: CV configuration details
+    """
+
     input: InputConfig = Field(description="General input settings to read data")
     pipeline: PipelineConfig = Field(description="SciKit learn Pipeline settings")
 

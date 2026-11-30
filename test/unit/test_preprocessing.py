@@ -55,6 +55,14 @@ _CONTAINER_CREATORS = [
 ]
 
 
+@pytest.mark.parametrize("transformer", [StandardizerTransformer(flags=GLOBAL_FLAG), SmilesToMolTransformer()])
+def test_failed_fit_does_not_mark_transformer_fitted(transformer):
+    with pytest.raises(ValueError, match="Expected input with 1 feature"):
+        transformer.fit(np.array([["CCO", "CCN"]]))
+    with pytest.raises(NotFittedError):
+        transformer.transform(["CCO"])
+
+
 @pytest.fixture
 def smiles_list() -> list[str]:
     return _SMILES_LIST.copy()

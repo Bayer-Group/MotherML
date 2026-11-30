@@ -34,6 +34,46 @@ X_small = rng.random((12, 4))
 y_small = rng.integers(0, 2, 12)
 
 
+def test_embedding_transformer_prefitted_model_without_transformer_fit(monkeypatch):
+    model = TabICLRegressorMother(n_estimators=1)
+    transformer = TabICLEmbeddingTransformer(model=model, use_kfold=False)
+    monkeypatch.setattr(transformer, "_extract_representations", lambda model, X: np.ones((len(X), 2)))
+
+    result = transformer.transform(X_small)
+
+    assert result.shape == (len(X_small), 2)
+    with pytest.raises(NotFittedError):
+        transformer.get_feature_names_out()
+
+
+def test_embedding_transformer_does_not_accept_incomplete_fit():
+    transformer = TabICLEmbeddingTransformer(model_type="regression", use_kfold=False)
+    transformer.model = TabICLRegressorMother(n_estimators=1)
+    with pytest.raises(NotFittedError):
+        transformer.transform(X_small)
+
+
+def test_embedding_transformer_rejects_unfitted_prefitted_model():
+    model = TabICLRegressorMother(n_estimators=1)
+    transformer = TabICLEmbeddingTransformer(model=model, use_kfold=False)
+    with pytest.raises(NotFittedError):
+        transformer.transform(X_small)
+
+
+def test_embedding_transformer_transform_after_fit(monkeypatch):
+    class Model:
+        def fit(self, X, y):
+            return self
+
+    transformer = TabICLEmbeddingTransformer(model_type="regression", use_kfold=False)
+    monkeypatch.setattr(transformer, "_make_estimator", lambda: Model())
+    monkeypatch.setattr(transformer, "_extract_representations", lambda model, X: np.ones((len(X), 2)))
+    transformer.fit(X_small, y_small)
+
+    assert transformer.transform(X_small).shape == (len(X_small), 2)
+    assert transformer.get_feature_names_out().tolist() == ["tabiclembedding_0", "tabiclembedding_1"]
+
+
 # This fixture will run tests that use it with each of the different data container formats defined in
 # get_data_containers.
 @pytest.fixture(params=[container for container in get_data_containers(X_small, y_small)], ids=lambda x: x[2])

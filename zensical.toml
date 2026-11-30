@@ -8,9 +8,18 @@ repo_name = "MotherML"
 nav = [
   { "Home" = "index.md" },
   { "Development" = [ { "General Development" = "development/dev.md" }, { "CI/CD & Release Overview" = "development/ci_cd_overview.md" }, { "PR Approval Process" = "development/pr_approval_guidelines.md" } ] },
-  { "Usage" = [ { "Overview" = "mother/overview.md" }, { "Configurator" = "mother/configurator.md" }, { "Specifics" = [ { "Models" = "mother/models.md" } ] } ] },
+  { "Usage" = [
+    { "Overview" = "mother/overview.md" },
+    { "Configuration" = "mother/configurator.md" },
+    { "Preprocessing" = "standardization.md" },
+    { "Feature generation" = "feature_generation.md" },
+    { "Cross-validation" = "mother/cv.md" },
+    { "Machine learning and models" = "mother/models.md" },
+    { "Optimization" = "mother/optimization.md" },
+    { "RNA preprocessing" = "mother/rna.md" },
+  ] },
   { "Tutorials" = "examples.md" },
-  { "Basic Cheminformatics" = [ { "Introduction" = "chemistry.md" }, { "Molecule Standardisation" = "standardization.md" }, { "Feature Generation" = "feature_generation.md" } ] },
+  { "Basic Cheminformatics" = [ { "Introduction" = "chemistry.md" } ] },
   { "Changelog" = "Changelog.md" },
 ]
 

@@ -322,6 +322,16 @@ class TestUQ:
         with pytest.raises(NotFittedError):
             UQ().transform(rnanorm_toy_data)
 
+    @pytest.mark.parametrize("normalizer", [UQ, CUF])
+    def test_failed_fit_does_not_mark_fitted(self, normalizer, rnanorm_toy_data: pd.DataFrame) -> None:
+        from sklearn.exceptions import NotFittedError
+
+        transformer = normalizer()
+        with pytest.raises(ValueError):
+            transformer.fit(pd.DataFrame(np.zeros((2, 2))))
+        with pytest.raises(NotFittedError):
+            transformer.transform(rnanorm_toy_data)
+
     def test_allzero_gene_ignored(self) -> None:
         """A column of all zeros must not affect the normalization result."""
         X_base = pd.DataFrame({"A": [100.0, 200.0], "B": [300.0, 400.0]})
