@@ -85,6 +85,23 @@ def test_fixed_flow_head_starts_from_its_own_flow_and_adds_the_other_flow_types(
     assert [params["flow_type"] for params in sampled] == [start["flow_type"] for start in starts]
 
 
+def test_flow_settings_outside_the_default_ranges_lie_in_the_search_space(X):
+    # The default trial and the flow-type starts use the estimator's settings, so the ranges include them
+    model = NODERegressor(tune_head=False, head_type="flow", flow_type="NSF", flow_transforms=1, flow_bins=20)
+    y = pd.Series(X["a"])
+    study = optuna.create_study()
+    study.enqueue_trial(model.default_parameters())
+    trial = study.ask()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # Optuna warns about enqueued values outside the space
+        model.get_hyperparameter_space(X, y, trial)
+
+    assert (trial.params["flow_transforms"], trial.params["flow_bins"]) == (1, 20)
+    assert (trial.distributions["flow_transforms"].low, trial.distributions["flow_bins"].high) == (1, 20)
+    _assert_starts_lie_in_search_space(model, X, y)
+
+
 def test_tune_head_regressor_does_not_enqueue_flow_settings():
     # Flow is not among the tuned heads, so its settings do not belong to the default parameters
     defaults = NODERegressor(tune_head=True).default_parameters()

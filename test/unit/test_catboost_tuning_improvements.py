@@ -170,6 +170,16 @@ class TestLossFunctionTuningValidation:
         assert model.get_params()["loss_function"] == kwargs["loss_function"]
         assert model.additional_default_parameters() == []
 
+    def test_multiclass_loss_is_kept_when_loss_tuning_is_a_no_op(self, X):
+        model = CatboostClassifierMother(
+            model_type="classification_multiclass", loss_function="MultiClassOneVsAll", tune_loss_function=True
+        )
+
+        params = model.get_hyperparameter_space(X, pd.Series(np.arange(len(X)) % 3), optuna.create_study().ask())
+
+        assert "loss_function" not in params
+        assert clone(model).set_params(**params).get_params()["loss_function"] == "MultiClassOneVsAll"
+
     def test_quantile_regression_rejects_loss_tuning(self):
         with pytest.raises(ConfigurationError, match="with settings"):
             CatboostRegressorMother(quantiles=[0.1, 0.9], tune_loss_function=True)
@@ -301,6 +311,64 @@ class TestLossTuning:
 
         clone(candidate).fit(X, y_binary)
 
+    @pytest.mark.parametrize(
+        "model, y_name, sampled_prefix",
+        [
+            (CatboostClassifierMother(loss_function="Focal:", tune_loss_function=True), "y_binary", "Focal:focal_"),
+            (CatboostRegressorMother(loss_function="Tweedie:", tune_loss_function=True), "y_positive", "Tweedie:"),
+        ],
+    )
+    def test_loss_with_empty_settings_is_kept(self, X, model, y_name, sampled_prefix, request):
+        trial = optuna.create_study().ask()
+
+        params = model.get_hyperparameter_space(X, request.getfixturevalue(y_name), trial)
+
+        # Only the settings are tuned; "Focal:" does not become a choice between Logloss and Focal
+        assert "loss_function" not in trial.distributions
+        assert params["loss_function"].startswith(sampled_prefix)
+
+
+class TestTunedEstimatorIsReusable:
+    """A tuned estimator keeps the loss that tuning started from in loss_function_before_tuning."""
+
+    @pytest.mark.parametrize(
+        "model, y_name, sampled",
+        [
+            (CatboostClassifierMother(tune_loss_function=True), "y_binary", {"loss_function": "Focal"}),
+            (CatboostClassifierMother(loss_function="Focal", tune_loss_function=True), "y_binary", {}),
+            (CatboostRegressorMother(tune_loss_function=True), "y_positive", {"loss_function": "MAE"}),
+            (CatboostRegressorMother(tune_loss_function=True), "y_positive", {"loss_function": "Tweedie"}),
+        ],
+    )
+    def test_tuned_estimator_can_be_rebuilt_and_tuned_again(self, X, model, y_name, sampled, request):
+        y = request.getfixturevalue(y_name)
+        trial = _enqueued_trial({**_BASE_TRIAL_PARAMS, **sampled})
+        tuned = clone(model).set_params(**model.get_hyperparameter_space(X, y, trial))
+        assert tuned.get_params()["loss_function"] != model.get_params()["loss_function"]
+
+        rebuilt = type(tuned)(**tuned.get_params())
+
+        assert rebuilt.get_params()["loss_function"] == tuned.get_params()["loss_function"]
+        assert rebuilt.get_params()["loss_function_before_tuning"] == model.get_params()["loss_function"]
+        # Tuning again starts from the original request, with the same search space and starts
+        again = optuna.create_study().ask()
+        rebuilt.get_hyperparameter_space(X, y, again)
+        assert ("loss_function" in again.distributions) == ("loss_function" in trial.distributions)
+        assert rebuilt.additional_default_parameters() == model.additional_default_parameters()
+
+    def test_mother_tuner_result_can_be_tuned_again(self, X, y_binary):
+        model = CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0, thread_count=1)
+
+        tuned = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10).optimize(
+            model, X=X, y=y_binary, cross_validation=KFold(n_splits=2)
+        )
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10)
+        tuner.optimize(tuned, X=X, y=y_binary, cross_validation=KFold(n_splits=2))
+
+        assert tuned.get_params()["loss_function_before_tuning"] == "Logloss"
+        # The second run evaluates the Focal start again
+        assert tuner.study.trials[1].params["loss_function"] == "Focal"
+
 
 class TestSettingsKeptWhenNotTuned:
     """Settings of the estimator are kept when their tune_* flag is off."""
@@ -361,10 +429,45 @@ class TestAdditionalDefaultParameters:
         starts = CatboostRegressorMother(tune_loss_function=True).additional_default_parameters()
         assert starts == [{**defaults, "loss_function": "MAE"}, {**defaults, "loss_function": "LogCosh"}]
 
+        # A fixed Tweedie loss starts from variance_power=1.5 in the default trial, so it needs no start
         fixed = CatboostRegressorMother(loss_function="Tweedie", tune_loss_function=True)
-        assert fixed.additional_default_parameters() == [
-            {**defaults, "loss_function": "Tweedie", "Tweedie:variance_power": 1.5}
-        ]
+        assert fixed.default_parameters() == {**defaults, "Tweedie:variance_power": 1.5}
+        assert fixed.additional_default_parameters() == []
+
+    def test_classifier_fixed_focal_settings_are_in_the_defaults(self):
+        defaults = CatboostClassifierMother().default_parameters()
+        fixed = CatboostClassifierMother(loss_function="Focal", tune_loss_function=True, tune_bootstrap_level=True)
+
+        assert fixed.default_parameters() == {**defaults, "alpha": 0.5, "gamma": 2.0}
+        # Every start keeps the Focal settings of the default trial
+        starts = fixed.additional_default_parameters()
+        assert [start["bootstrap_type"] for start in starts] == ["Bayesian", "Bernoulli"]
+        assert all((start["alpha"], start["gamma"]) == (0.5, 2.0) for start in starts)
+
+    @pytest.mark.parametrize("kwargs, max_leaves", [({}, 31), ({"max_leaves": 20}, 20)])
+    def test_fixed_lossguide_max_leaves_is_in_the_defaults(self, kwargs, max_leaves):
+        model = CatboostClassifierMother(grow_policy="Lossguide", tune_loss_function=True, **kwargs)
+
+        assert model.default_parameters()["max_leaves"] == max_leaves
+        assert [start["max_leaves"] for start in model.additional_default_parameters()] == [max_leaves]
+        # With tune_tree_structure_type the policy is sampled, and the Lossguide start sets max_leaves
+        tuned_policy = CatboostClassifierMother(grow_policy="Lossguide", tune_tree_structure_type=True)
+        assert "max_leaves" not in tuned_policy.default_parameters()
+
+    @pytest.mark.parametrize(
+        "model, y_name",
+        [
+            (CatboostClassifierMother(loss_function="Focal", tune_loss_function=True), "y_binary"),
+            (CatboostRegressorMother(loss_function="Tweedie", tune_loss_function=True), "y_positive"),
+            (CatboostClassifierMother(grow_policy="Lossguide", tune_loss_function=True), "y_binary"),
+        ],
+    )
+    def test_default_trial_and_starts_sample_nothing_at_random_for_fixed_branches(self, X, model, y_name, request):
+        y = request.getfixturevalue(y_name)
+        for parameters in [model.default_parameters(), *model.additional_default_parameters()]:
+            trial = _enqueued_trial(parameters)
+            model.get_hyperparameter_space(X, y, trial)
+            assert trial.params.items() <= parameters.items(), (parameters, trial.params)
 
     @pytest.mark.parametrize(
         "model",

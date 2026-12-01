@@ -3314,6 +3314,10 @@ class NODERegressor(_BaseNODEEstimator):
         Called by :meth:`suggested_params_head` when the selected (or fixed)
         head type is ``"flow"``.  Tunes the normalizing-flow architecture,
         number of transforms, and type-specific parameters.
+
+        Each range is extended to the estimator's own setting if it lies
+        outside (e.g. ``flow_transforms=1``), because the default trial and
+        the flow-type starts use the estimator's settings.
         """
         suggested_params[prefix + "flow_type"] = trial.suggest_categorical(
             prefix + "flow_type",
@@ -3322,25 +3326,29 @@ class NODERegressor(_BaseNODEEstimator):
 
         selected_flow_type = suggested_params[prefix + "flow_type"]
 
+        def suggest_int_including_own(name: str, low: int, high: int) -> int:
+            own = getattr(self, name)
+            return trial.suggest_int(prefix + name, min(low, own), max(high, own))
+
         # Coupling / autoregressive flow transforms (every type except GMM)
         if selected_flow_type in ("NICE", "NAF", "UNAF", "NSF", "BPF"):
-            suggested_params[prefix + "flow_transforms"] = trial.suggest_int(prefix + "flow_transforms", 2, 5)
+            suggested_params[prefix + "flow_transforms"] = suggest_int_including_own("flow_transforms", 2, 5)
 
         # Hidden signal dimension (NAF / UNAF)
         if selected_flow_type in ("NAF", "UNAF"):
-            suggested_params[prefix + "flow_signal"] = trial.suggest_int(prefix + "flow_signal", 8, 32)
+            suggested_params[prefix + "flow_signal"] = suggest_int_including_own("flow_signal", 8, 32)
 
         # Mixture components (GMM)
         if selected_flow_type == "GMM":
-            suggested_params[prefix + "flow_components"] = trial.suggest_int(prefix + "flow_components", 4, 16)
+            suggested_params[prefix + "flow_components"] = suggest_int_including_own("flow_components", 4, 16)
 
         # Spline bins (NSF)
         if selected_flow_type == "NSF":
-            suggested_params[prefix + "flow_bins"] = trial.suggest_int(prefix + "flow_bins", 4, 16)
+            suggested_params[prefix + "flow_bins"] = suggest_int_including_own("flow_bins", 4, 16)
 
         # Polynomial degree (BPF)
         if selected_flow_type == "BPF":
-            suggested_params[prefix + "flow_degree"] = trial.suggest_int(prefix + "flow_degree", 8, 32)
+            suggested_params[prefix + "flow_degree"] = suggest_int_including_own("flow_degree", 8, 32)
 
         return suggested_params
 
