@@ -26,7 +26,7 @@ dependencies = [
   "catboost>=1.2.9,<=1.2.10",
   "feature-engine>=1.8.0,<2",
   "numpy>=2.2,<2.5",
-  "optuna>=4.2.0,<5",
+  "optuna>=5.0.0,<6",
   "pandas>=2.2,<3.0",
   "pydantic-settings>=2.4.0,<3",
   # Capped for every install, not just the chemprop extra, so fingerprints and descriptors come from the same
