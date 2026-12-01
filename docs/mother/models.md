@@ -235,6 +235,27 @@ output contains no predictions.
         print(ml.describe_model("RandomForestClassifierMother"))
         ```
 
+## Breaking Changes in v3.8.0+
+
+### Classifier schema: `mean_predictions` column removed
+Classifier `predict_uncertainty()` outputs no longer include `mean_predictions`, as it has no semantic meaning for discrete class predictions. Regressors retain it for ensemble mean estimates.
+
+**Migration:** Use `df.drop(columns=["mean_predictions"], errors="ignore")` before this version and after.
+
+### TabICL `uncertainty_for_opt` return type: Series → DataFrame
+`predict_uncertainty(uncertainty_for_opt=True)` returns a one-column DataFrame instead of Series.
+
+**Migration:** Use `df.iloc[:, 0].to_numpy()` or `df.squeeze()` to get array.
+
+### CatBoost multi-target optimization: Returns `knowledge_uncertainty` not `total_uncertainty`
+For multi-target regressors, the varying component is returned for optimization.
+
+### NODE acquisition: BALD default (respects `knowledge_method` parameter)
+Flow heads with dropout now respect your `knowledge_method` choice instead of forcing BALSA-EMD.
+
+### ⚠️ Important: Don't use `mother_cv(uncertainty_for_opt=True)`
+Classification uncertainty workflows should call `model.predict_uncertainty(X, uncertainty_for_opt=True)` directly, not through `mother_cv()`, which is designed for fold concatenation of predictions.
+
 ## Using Lasso with Hyperparameter Tuning
 
 ### Providing your own Model
