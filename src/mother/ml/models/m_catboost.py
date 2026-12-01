@@ -1671,6 +1671,11 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         TotalUncertainty; multi-label models use the binary entropy of every label (see
         ``utils.get_virtual_prediction``).
 
+        **Schema Note**: Classifiers intentionally do NOT include ``mean_predictions`` column.
+        Since classifiers produce discrete class predictions, an "ensemble mean" is semantically meaningless.
+        Class probabilities are reported via ``proba_<i>`` columns instead, which represent the prediction
+        distribution. Regressors include ``mean_predictions``, but classifiers diverge for semantic clarity.
+
         Args:
             X : pd.DataFrame
                 Input data.
@@ -1688,12 +1693,15 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             ``data_uncertainty`` and ``total_uncertainty``. For multi-label classification
             (``target_type="multi_target"``) the same columns per label with the prefix ``target_<idx>_``, where
             ``proba_0`` and ``proba_1`` are the probabilities of the label being 0 and 1.
+            (Note: ``mean_predictions`` is intentionally absent; see schema note above.)
         """
         uncertainty_df = utils.get_virtual_prediction(
             X, model=self, virtual_ensembles_count=n_ensembles, thread_count=n_threads
         )
 
-        if str(self.target_type) == "multi_target":
+        # Use multi-label check to detect multi-output (target_type="multi_target" OR MultiLogloss loss)
+        # This ensures consistent schema selection whether multi-label is set via target_type or loss_function
+        if utils._is_multi_label(self):
             return self._multi_label_uncertainty(X, uncertainty_df, uncertainty_for_opt)
 
         # Keep standard model predictions separate from virtual-ensemble mean_predictions.

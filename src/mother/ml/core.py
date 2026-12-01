@@ -11,8 +11,15 @@ from sklearn import pipeline as skl_pipe
 module_logger = logging.getLogger(__name__)
 
 # Fields produced by predict_uncertainty for every target. Order mirrors the single-target schema.
-# Classifiers have no mean_predictions (an ensemble mean of a regression target); their class probabilities
-# are reported in proba_* columns instead.
+# SCHEMA CONTRACT:
+# - Regressors: (pred, mean_predictions, knowledge_uncertainty, data_uncertainty, total_uncertainty)
+# - Classifiers: (pred, proba_0...proba_N, knowledge_uncertainty, data_uncertainty, total_uncertainty)
+#
+# Design choice: Classifiers explicitly do NOT include mean_predictions because:
+# 1. "mean_predictions" implies an ensemble average of a continuous target, which is meaningless for discrete classes
+# 2. Classifiers report class probabilities via proba_* columns instead, which serve as the prediction distribution
+# 3. This divergence is intentional and documented to avoid confusion about classifier output semantics
+# 4. Code that processes classifier outputs should check for predict_proba method to distinguish behavior
 _UNCERTAINTY_SCHEMA = ("pred", "mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 _UNCERTAINTY_SCHEMA_CLASSIFIER = ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 
