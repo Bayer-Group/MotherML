@@ -552,6 +552,7 @@ class _CatboostHyperParams(AbstractMotherPipeline):
 
         This is ``loss_function_before_tuning`` once tuning has replaced ``loss_function`` with a sampled loss,
         otherwise ``loss_function``. "Focal:" is returned as "Focal", so the samplers keep the requested loss.
+        If loss is None, normalizes to the default loss for the model and target type.
 
         Raises:
             ConfigurationError: If the loss is not compatible with loss tuning (for example after ``set_params``,
@@ -560,6 +561,9 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         params: dict = cast(Any, self).get_params(deep=False)
         loss_function: Optional[str] = params.get("loss_function_before_tuning") or params.get("loss_function")
         _validate_loss_function_tuning(loss_function, True, params["model_type"], params["target_type"])
+        # Normalize None to default loss for the model type
+        if loss_function is None:
+            loss_function = utils.default_loss_function(params["model_type"], params["target_type"])
         return None if loss_function is None else loss_function.partition(":")[0]
 
 
