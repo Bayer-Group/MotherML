@@ -134,12 +134,17 @@ def get_default_parameters(
 def get_additional_default_parameters(
     params: typing.Optional[typing.List[typing.Dict]],
     default_parameters: typing.Optional[typing.Dict],
+    hyperparameter_space_function: typing.Optional[typing.Callable],
     estimator: typing.Union[Pipeline, ml.PipelineWithHyperparameterRooting, ml.AbstractMotherPipeline],
 ) -> typing.List[typing.Dict]:
     if params is not None:
         return params
-    # Configurations derived from the estimator extend its own defaults, so they don't fit user-given defaults
-    if default_parameters is None and hasattr(estimator, "additional_default_parameters"):
+    # Configurations derived from the estimator extend its own defaults and lie in its own search space, so they
+    # don't fit user-given defaults or a custom search space
+    own_space = hyperparameter_space_function is None or hyperparameter_space_function == getattr(
+        estimator, "get_hyperparameter_space", None
+    )
+    if default_parameters is None and own_space and hasattr(estimator, "additional_default_parameters"):
         return estimator.additional_default_parameters()  # type: ignore
     return []
 

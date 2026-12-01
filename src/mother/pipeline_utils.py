@@ -872,10 +872,10 @@ def mother_cv(
                 X=X.iloc[train_idx],
                 y=y.iloc[train_idx],
                 cross_validation=inner_cv,
-                hyperparameter_space_function=mother_utils.get_hyperparameter_space_function(
-                    func=hyperparameter_space_function, estimator=estimator
-                ),
-                default_parameters=mother_utils.get_default_parameters(params=default_parameters, estimator=estimator),
+                # Forwarded unresolved: optimize resolves both and only adds the estimator's extra starting
+                # configurations when the caller passed neither defaults nor a custom search space
+                hyperparameter_space_function=hyperparameter_space_function,
+                default_parameters=default_parameters,
                 groups=cv_groups.to_numpy() if cv_groups is not None else None,
             )
         else:

@@ -171,6 +171,8 @@ def _validate_loss_function_tuning(
     - it is the default loss of the model (Optuna then chooses the loss and its settings), or
     - it is a loss without settings whose settings can be tuned (``_LOSSES_WITH_TUNABLE_SETTINGS``).
 
+    Configurations without loss tuning (multiclass, multi-target) are not checked, because the flag has no effect.
+
     Args
     ----
     loss_function : str or None
@@ -187,7 +189,12 @@ def _validate_loss_function_tuning(
     ConfigurationError
         If the loss comes with settings, or if its settings cannot be tuned, while tune_loss_function=True.
     """
-    if loss_function is None or not tune_loss_function:
+    # Only these configurations tune the loss; for the others (multiclass, multi-target) the flag has no effect
+    if (
+        loss_function is None
+        or not tune_loss_function
+        or (model_type, target_type) not in _LOSSES_WITH_TUNABLE_SETTINGS
+    ):
         return
 
     # Check the raw settings string: list-valued settings such as "MultiQuantile:alpha=0.1,0.5" are not numbers
@@ -500,7 +507,9 @@ class _CatboostHyperParams(AbstractMotherPipeline):
             overrides.append({"grow_policy": "Depthwise"})
             # 31 is CatBoost's default max_leaves for Lossguide
             overrides.append({"grow_policy": "Lossguide", "max_leaves": 31})
-        if self.tune_boosting_type:
+        # boosting_type is only sampled for symmetric trees; otherwise an Ordered start repeats the default trial
+        grow_policy = cast(Any, self).get_params(deep=False).get("grow_policy") or "SymmetricTree"
+        if self.tune_boosting_type and (self.tune_tree_structure_type or grow_policy == "SymmetricTree"):
             overrides.append({"grow_policy": "SymmetricTree", "boosting_type": "Ordered"})
         if self.tune_bootstrap_level:
             overrides.append({"bootstrap_type": "Bayesian", "bagging_temperature": 1.0})
@@ -1101,6 +1110,9 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
     _POSTERIOR_SAMPLES_METADATA_KEY: str = "mother_gp_posterior_samples"
     # CatBoost's default for iterations; it is not exposed in Python and get_params() omits unset parameters
     _CATBOOST_DEFAULT_ITERATIONS: int = 1000
+    # Upper bound of the tuned max_depth: 1,024 leaves per tree, about 80 MB of leaf values for 10 posterior samples
+    # of 1,000 trees (depth 16 would need about 5 GB)
+    _MAX_TUNED_DEPTH: int = 10
 
     def __init__(
         self,
@@ -1623,8 +1635,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         # - eps: a technical precision parameter of the prior
         max_prior_iterations: int = min(500, self._total_iterations() - 1)
         # max_depth sets the GP kernel, so it is tuned in the same data-size dependent range as the other
-        # CatBoost models; the merged model grows by 2**max_depth leaves per tree and posterior sample
-        min_depth, max_depth = utils.calc_range_tree_depth(X)
+        # CatBoost models, but capped: the merged model stores 2**max_depth leaves per tree and posterior sample
+        min_depth, max_depth = utils.calc_range_tree_depth(X, max_depth=self._MAX_TUNED_DEPTH)
         suggested_params: dict[str, Any] = {
             prefix + "learning_rate": trial.suggest_float(prefix + "learning_rate", 0.01, 0.3, log=True),
             prefix + "max_depth": trial.suggest_int(prefix + "max_depth", min_depth, max_depth),

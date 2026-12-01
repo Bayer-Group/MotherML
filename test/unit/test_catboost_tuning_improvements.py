@@ -24,6 +24,8 @@ from optuna.trial import FixedTrial
 from sklearn.base import clone
 from sklearn.model_selection import KFold
 
+from mother import pipeline_utils
+from mother import utils as mother_utils
 from mother.errors import ConfigurationError
 from mother.ml import utils as ml_utils
 from mother.ml.core import PipelineWithHyperparameterRooting
@@ -150,6 +152,23 @@ class TestLossFunctionTuningValidation:
             _validate_loss_function_tuning(
                 loss, tune_loss_function=True, model_type=model_type, target_type=target_type
             )
+
+    @pytest.mark.parametrize(
+        "model_class, kwargs",
+        [
+            (CatboostRegressorMother, {"target_type": "multi_target", "loss_function": "MultiRMSE"}),
+            (
+                CatboostClassifierMother,
+                {"model_type": "classification_multiclass", "loss_function": "MultiClassOneVsAll"},
+            ),
+            (CatboostClassifierMother, {"target_type": "multi_target", "loss_function": "MultiCrossEntropy"}),
+        ],
+    )
+    def test_configurations_without_loss_tuning_accept_any_loss(self, model_class, kwargs):
+        # The flag has no effect here, so it must not reject a valid fixed loss
+        model = model_class(tune_loss_function=True, **kwargs)
+        assert model.get_params()["loss_function"] == kwargs["loss_function"]
+        assert model.additional_default_parameters() == []
 
     def test_quantile_regression_rejects_loss_tuning(self):
         with pytest.raises(ConfigurationError, match="with settings"):
@@ -395,6 +414,48 @@ class TestAdditionalDefaultParameters:
             assert all(start[name] == value for name, value in trial.params.items()), (start, trial.params)
             study.tell(trial, 0.0)
 
+    @pytest.mark.parametrize(
+        "kwargs, has_ordered_start",
+        [
+            ({}, True),
+            ({"grow_policy": "Depthwise"}, False),
+            ({"grow_policy": "Depthwise", "tune_tree_structure_type": True}, True),
+        ],
+    )
+    def test_ordered_start_only_when_symmetric_trees_are_reachable(self, kwargs, has_ordered_start):
+        starts = CatboostRegressorMother(tune_boosting_type=True, **kwargs).additional_default_parameters()
+        assert any(start["boosting_type"] == "Ordered" for start in starts) is has_ordered_start
+
+    def test_transformed_target_wrapper_delegates_starts(self):
+        regressor = CatboostRegressorMother(tune_tree_structure_type=True)
+        wrapper = ml_utils.MotherTransformedTargetRegressor(regressor=regressor, func=np.log1p, inverse_func=np.expm1)
+
+        assert wrapper.additional_default_parameters(prefix="reg__") == regressor.additional_default_parameters(
+            prefix="reg__regressor__"
+        )
+        assert len(wrapper.additional_default_parameters()) == 2
+
+    def test_starts_are_only_derived_for_the_estimators_own_search_space(self):
+        model = CatboostClassifierMother(tune_loss_function=True)
+
+        def custom_space(X, y, trial, prefix=""):
+            return {"loss_function": trial.suggest_categorical("loss_function", ["Logloss"])}
+
+        def derive(**kwargs):
+            return mother_utils.get_additional_default_parameters(
+                **{"params": None, "default_parameters": None, "hyperparameter_space_function": None, **kwargs},
+                estimator=model,
+            )
+
+        assert derive() == model.additional_default_parameters()
+        assert derive(hyperparameter_space_function=model.get_hyperparameter_space) == derive()
+        assert derive(hyperparameter_space_function=custom_space) == []
+        assert derive(default_parameters=model.default_parameters()) == []
+        # Explicit starts are always used
+        assert derive(hyperparameter_space_function=custom_space, params=[{"loss_function": "Logloss"}]) == [
+            {"loss_function": "Logloss"}
+        ]
+
     def test_pipeline_completes_step_starts_with_all_defaults(self):
         pipeline = PipelineWithHyperparameterRooting(
             [("first", CatboostRegressorMother()), ("model", CatboostClassifierMother(tune_loss_function=True))]
@@ -442,6 +503,32 @@ class TestMotherTunerEnqueuesStarts:
         assert tuner.study.trials[1].params.get("alpha") != 0.5
 
 
+class TestNestedCrossValidationStarts:
+    """mother_cv forwards its unresolved arguments, so nested tuning keeps the estimator's starts."""
+
+    def test_nested_tuning_enqueues_the_starts(self, X, y_binary):
+        # mother_cv predicts with 10 virtual ensembles, which needs more than a handful of trees
+        model = CatboostClassifierMother(tune_loss_function=True, iterations=50, verbose=0, thread_count=1)
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10)
+
+        pipeline_utils.mother_cv(
+            estimator=model,
+            cv=KFold(n_splits=2),
+            inner_cv=KFold(n_splits=2),
+            X=X,
+            y=y_binary,
+            tuner=tuner,
+        )
+
+        trials = tuner.study.trials
+        assert trials[0].params["loss_function"] == "Logloss"
+        assert (trials[1].params["loss_function"], trials[1].params["alpha"], trials[1].params["gamma"]) == (
+            "Focal",
+            0.5,
+            2.0,
+        )
+
+
 class TestGaussianProcessDepth:
     """GP CatBoost tunes max_depth in the data-size dependent range of the other CatBoost models."""
 
@@ -452,6 +539,14 @@ class TestGaussianProcessDepth:
         min_depth, max_depth = ml_utils.calc_range_tree_depth(X)
         assert (trial.distributions["max_depth"].low, trial.distributions["max_depth"].high) == (min_depth, max_depth)
         assert min_depth <= params["max_depth"] <= max_depth
+
+    def test_max_depth_is_capped_for_large_data(self):
+        # Without the cap, 50,000 rows would allow depth 16: 65,536 leaves per tree and posterior sample
+        X_large = pd.DataFrame(np.zeros((50_000, 2)))
+        trial = optuna.create_study().ask()
+        CatboostGaussianProcessRegressorMother().get_hyperparameter_space(X_large, pd.Series(np.zeros(50_000)), trial)
+        assert ml_utils.calc_range_tree_depth(X_large)[1] == 16
+        assert trial.distributions["max_depth"].high == 10
 
     def test_max_depth_default_is_the_sampler_default(self):
         assert CatboostGaussianProcessRegressorMother().default_parameters()["max_depth"] == 6

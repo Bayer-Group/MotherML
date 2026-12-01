@@ -253,8 +253,9 @@ class MotherTuner:
         additional_default_parameters: a list of dicts with further starting configurations that are evaluated
             after default_parameters, in the given order. If None, they are derived from the estimator
             (``additional_default_parameters()``, e.g. one start per optional CatBoost tree structure or loss),
-            but only when default_parameters is None as well. Like default_parameters, they count towards
-            n_trials_optuna and towards the sampler's n_startup_trials.
+            but only when default_parameters is None and the estimator's own search space is tuned
+            (hyperparameter_space_function is None or the estimator's get_hyperparameter_space). Like
+            default_parameters, they count towards n_trials_optuna and towards the sampler's n_startup_trials.
         groups: groups used to generate grouped cross validation splits
         ranking_groups: groups, passed as "group_id" to the estimator, used for ranking models
         fit_kwargs: additional keyword arguments passed to the fit method of the estimator
@@ -333,10 +334,11 @@ class MotherTuner:
 
         module_logger.info("Running hyperparameter optimization with %d trials", self.n_trials_optuna)
 
-        # Resolved before default_parameters, because user-given defaults switch off the estimator-derived ones
+        # Resolved first: user-given defaults or a custom search space switch off the estimator-derived starts
         additional_default_parameters = mother_utils.get_additional_default_parameters(
             params=additional_default_parameters,
             default_parameters=default_parameters,
+            hyperparameter_space_function=hyperparameter_space_function,
             estimator=estimator,
         )
         default_parameters = mother_utils.get_default_parameters(
