@@ -1665,6 +1665,12 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         """
         Predicts class labels and estimates uncertainty for classification.
 
+        The uncertainties come from CatBoost's virtual ensembles (``posterior_sampling``) and are entropies in
+        nats: data uncertainty is the mean entropy of the virtual ensembles, total uncertainty the entropy of their
+        mean prediction, and knowledge uncertainty the difference. Binary and multiclass models use CatBoost's
+        TotalUncertainty; multi-label models use the binary entropy of every label (see
+        ``utils.get_virtual_prediction``).
+
         Args:
             X : pd.DataFrame
                 Input data.
@@ -1673,23 +1679,23 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             n_threads : int, optional
                 Number of threads.
             uncertainty_for_opt : bool, optional
-                If True, return only uncertainty for optimization.
+                If True, return only ``knowledge_uncertainty`` for optimization; for several labels its maximum
+                over the labels.
 
         Returns:
-            pd.DataFrame: Predictions with uncertainty and probabilities,
-            including the standard model prediction in column "pred".
+            pd.DataFrame: For binary and multiclass classification the columns ``pred`` (the standard model
+            prediction), ``proba_<i>`` (positional in ``classes_``), ``knowledge_uncertainty``,
+            ``data_uncertainty`` and ``total_uncertainty``. For multi-label classification
+            (``target_type="multi_target"``) the same columns per label with the prefix ``target_<idx>_``, where
+            ``proba_0`` and ``proba_1`` are the probabilities of the label being 0 and 1.
         """
-        if str(self.target_type) == "multi_target" or str(self.model_type) == "classification_multiclass":
-            module_logger.warning(
-                "Uncertainty prediction for MULTICLASS or MULTI-TARGET is not yet supported. "
-                "Please check CatBoost docs for compatibility."
-            )
-
         uncertainty_df = utils.get_virtual_prediction(
             X, model=self, virtual_ensembles_count=n_ensembles, thread_count=n_threads
         )
 
-        # Supports only single
+        if str(self.target_type) == "multi_target":
+            return self._multi_label_uncertainty(X, uncertainty_df, uncertainty_for_opt)
+
         # Keep standard model predictions separate from virtual-ensemble mean_predictions.
         model_predictions = np.asarray(self.predict(X)).flatten()
         pred_df = pd.DataFrame({"pred": model_predictions}, index=X.index)
@@ -1731,6 +1737,43 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             )
 
         return uncertainty_df
+
+    def _multi_label_uncertainty(
+        self, X: pd.DataFrame, uncertainty_df: pd.DataFrame, uncertainty_for_opt: bool
+    ) -> pd.DataFrame:
+        """
+        Per label ``pred``, ``proba_0``, ``proba_1`` and the uncertainties of ``uncertainty_df``, with the prefix
+        ``target_<idx>_``, as for the multi-output Random Forest classifier.
+        """
+        if uncertainty_for_opt:
+            # The most uncertain label, as for multi-target regression and the other multi-label classifiers
+            knowledge_columns = [
+                column for column in uncertainty_df.columns if column.endswith("_knowledge_uncertainty")
+            ]
+            return pd.DataFrame({"knowledge_uncertainty": uncertainty_df[knowledge_columns].max(axis=1)}, index=X.index)
+
+        predictions = np.asarray(self.predict(X)).reshape(len(X.index), -1)
+        # Probability of every label being 1
+        probabilities = np.asarray(self.predict_proba(X)).reshape(len(X.index), -1)
+        frames = []
+        for idx in range(probabilities.shape[1]):
+            prefix = f"target_{idx}_"
+            frames.append(
+                pd.DataFrame(
+                    {
+                        f"{prefix}pred": predictions[:, idx],
+                        f"{prefix}proba_0": 1.0 - probabilities[:, idx],
+                        f"{prefix}proba_1": probabilities[:, idx],
+                    },
+                    index=X.index,
+                )
+            )
+            frames.append(
+                uncertainty_df[
+                    [f"{prefix}{name}" for name in ("knowledge_uncertainty", "data_uncertainty", "total_uncertainty")]
+                ]
+            )
+        return pd.concat(frames, axis=1)
 
 
 def _is_meaningful_loss_param(value: Optional[int]) -> bool:

@@ -192,6 +192,14 @@ Classifiers report no `mean_predictions`; their class probabilities are in the `
 `classes_`. For several targets every column gets the prefix `target_<idx>_`. Uncertainty columns a model does not
 estimate are left empty.
 
+For classifiers the uncertainties are entropies in nats: `data_uncertainty` is the mean entropy of the ensemble members
+(trees, virtual ensembles or dropout passes), `total_uncertainty` the entropy of their mean prediction, and
+`knowledge_uncertainty` the difference. `CatboostClassifierMother` supports binary, multiclass and multi-label
+(`target_type="multi_target"`) classification. Multi-label models report `target_<idx>_pred`, `target_<idx>_proba_0`,
+`target_<idx>_proba_1` and the three uncertainties per label, calculated with the binary entropy of each label;
+CatBoost's own `TotalUncertainty` would apply a softmax across the labels
+([catboost#2926](https://github.com/catboost/catboost/discussions/2926)).
+
 With `uncertainty_for_opt=True`, models return a single uncertainty for active learning and Bayesian optimization,
 in most cases as a DataFrame with one column: `knowledge_uncertainty` where the model can separate it, otherwise
 `total_uncertainty`. Exceptions: the TabPFN regressor returns `total_uncertainty` as a Series, the Lasso regressor
