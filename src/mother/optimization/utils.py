@@ -77,11 +77,11 @@ def _clamp_max_leaves(
         return
 
     try:
-        from mother import utils as mother_utils
+        from mother.ml import utils as mother_ml_utils
 
         # For Lossguide, compute bounds from tree depth
-        min_depth, max_depth = mother_utils.calc_range_tree_depth(X)
-        min_leaves, max_leaves = mother_utils.depth_to_leaves_for_lossguide(min_depth, max_depth)
+        min_depth, max_depth = mother_ml_utils.calc_range_tree_depth(X)
+        min_leaves, max_leaves = mother_ml_utils.depth_to_leaves_for_lossguide(min_depth, max_depth)
 
         old_value = config[key]
         config[key] = max(min_leaves, min(max_leaves, old_value))
@@ -104,9 +104,12 @@ def _clamp_max_depth(
 ) -> None:
     """Clamp max_depth to GP bounds if present in config."""
     try:
-        from mother import utils as mother_utils
+        from mother.ml import utils as mother_ml_utils
+        from mother.ml.models.m_catboost import CatboostGaussianProcessRegressorMother
 
-        min_depth, max_depth = mother_utils.calc_range_tree_depth(X)
+        min_depth, max_depth = mother_ml_utils.calc_range_tree_depth(
+            X, max_depth=CatboostGaussianProcessRegressorMother._MAX_TUNED_DEPTH
+        )
 
         old_value = config[key]
         config[key] = max(min_depth, min(max_depth, old_value))
@@ -120,7 +123,8 @@ def _clamp_max_depth(
 def _is_gp_depth_context(config: dict, depth_key: str) -> bool:
     """Check if this max_depth is in a GP context (look for GP-specific params)."""
     gp_indicators = {"samples", "prior_iterations", "sigma", "delta", "eps", "random_score_type"}
-    return any(ind in config for ind in gp_indicators)
+    prefix = depth_key.removesuffix("max_depth")
+    return any(prefix + ind in config for ind in gp_indicators)
 
 
 def y_toArray(y: typing.Union[pd.DataFrame, pd.Series]) -> np.ndarray:
