@@ -297,6 +297,7 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
 
         Returns:
             Union[pd.DataFrame, tuple[pd.DataFrame, np.array]]:
+                - If `uncertainty_for_opt=True`: A single-column DataFrame with 'total_uncertainty'.
                 - If `return_quantiles=False`: A DataFrame with columns:
                     - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
                     - 'knowledge_uncertainty': None,

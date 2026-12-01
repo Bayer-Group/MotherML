@@ -139,7 +139,11 @@ class TestRegression:
         pred_with_uncertainty = self.model.predict_uncertainty(self.X_test)
         pred_with_uncertainty_opt = self.model.predict_uncertainty(self.X_test, uncertainty_for_opt=True)
 
-        assert pred_with_uncertainty["total_uncertainty"].equals(pred_with_uncertainty_opt)
+        # uncertainty_for_opt should return a single-column DataFrame
+        assert isinstance(pred_with_uncertainty_opt, pd.DataFrame)
+        assert list(pred_with_uncertainty_opt.columns) == ["total_uncertainty"]
+        # Values should match the full output
+        assert pred_with_uncertainty["total_uncertainty"].equals(pred_with_uncertainty_opt["total_uncertainty"])
 
 
 @pytest.mark.slow

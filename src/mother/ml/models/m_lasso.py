@@ -239,7 +239,7 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
             ``data_uncertainty`` and ``total_uncertainty``.
         """
         if not self.uncertainty:
-            return super().predict_uncertainty(X, **kwargs)
+            return super().predict_uncertainty(X, uncertainty_for_opt=uncertainty_for_opt, **kwargs)
         check_is_fitted(self, "ard_")
         pred, total = self.ard_.predict(X, return_std=True)
         data = np.full_like(total, np.sqrt(1.0 / self.ard_.alpha_))
