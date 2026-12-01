@@ -341,6 +341,10 @@ class MotherTuner:
             hyperparameter_space_function=hyperparameter_space_function,
             estimator=estimator,
         )
+        # Clamp starting configs to data-dependent bounds to prevent out-of-range Optuna warnings
+        additional_default_parameters = utils.clamp_starting_configs_to_bounds(
+            additional_default_parameters, estimator, X, y
+        )
         default_parameters = mother_utils.get_default_parameters(
             params=default_parameters,
             estimator=estimator,
