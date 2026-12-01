@@ -1,5 +1,6 @@
 import logging
 import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -14,7 +15,7 @@ from mother.ml.models.m_randomForest import (
     RandomForestClassifierMother,
     RandomForestRegressorMother,
 )
-from mother.pipeline_utils import mother_cv
+from mother.pipeline_utils import _align_proba_columns_to_classes, mother_cv
 
 SEED = 42
 
@@ -708,6 +709,26 @@ def test_mother_cv_aligns_proba_columns_per_target():
     np.testing.assert_allclose(first_half["pred_target_0_proba_1"].astype(float), 0.0)
     assert {"pred_target_0_proba_2", "pred_target_1_proba_0", "pred_target_1_proba_1"} <= set(cv_table.columns)
     assert "pred_target_1_proba_2" not in cv_table.columns
+
+
+def test_align_proba_columns_follows_the_class_order_of_the_fold_model():
+    # All classes are present, but classes_ follows encounter order instead of the sorted target classes
+    estimator = SimpleNamespace(classes_=np.array([9, 7, 5]))
+    predictions = pd.DataFrame(
+        {
+            "pred": [9, 7],
+            "proba_0": [0.6, 0.1],
+            "proba_1": [0.3, 0.7],
+            "proba_2": [0.1, 0.2],
+            "total_uncertainty": [0.5, 0.4],
+        }
+    )
+
+    aligned = _align_proba_columns_to_classes(predictions, estimator, pd.Series([5, 7, 9, 9]))
+
+    # proba_<j> refers to the j-th of the sorted target classes 5, 7, 9
+    assert list(aligned.columns) == ["pred", "proba_0", "proba_1", "proba_2", "total_uncertainty"]
+    np.testing.assert_allclose(aligned[["proba_0", "proba_1", "proba_2"]], [[0.1, 0.3, 0.6], [0.2, 0.7, 0.1]])
 
 
 @pytest.mark.parametrize("pipeline", [False, True])

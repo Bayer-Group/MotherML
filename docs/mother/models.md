@@ -192,8 +192,11 @@ Classifiers report no `mean_predictions`; their class probabilities are in the `
 `classes_`. For several targets every column gets the prefix `target_<idx>_`. Uncertainty columns a model does not
 estimate are left empty.
 
-With `uncertainty_for_opt=True`, models return a DataFrame with a single uncertainty column for active learning and
-Bayesian optimization: `knowledge_uncertainty` where the model can separate it, otherwise `total_uncertainty`.
+With `uncertainty_for_opt=True`, models return a single uncertainty for active learning and Bayesian optimization,
+in most cases as a DataFrame with one column: `knowledge_uncertainty` where the model can separate it, otherwise
+`total_uncertainty`. Exceptions: the TabPFN regressor returns `total_uncertainty` as a Series, the Lasso regressor
+returns `total_uncertainty` although it estimates `knowledge_uncertainty`, and the fallback of
+`AbstractMotherPipeline` returns the complete table unchanged when a model reports no uncertainty.
 
 `mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
 trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that

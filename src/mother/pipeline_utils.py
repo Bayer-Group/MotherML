@@ -719,7 +719,8 @@ def _align_proba_columns_to_classes(
         if not set(columns) <= set(predictions.columns):
             continue
         all_classes = np.unique(y_frame.iloc[:, target_idx].dropna().to_numpy())
-        if len(all_classes) == len(classes):
+        # Equal class counts are not enough: a model can order classes_ differently from the sorted target classes
+        if np.array_equal(all_classes, classes):
             continue
         position = {label: j for j, label in enumerate(all_classes)}
         if not all(label in position for label in classes):
