@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.9 (2026-12-01)
+
+### Chores
+
+- **deps**: Update optuna to >=5,<6 ([#172](https://github.com/Bayer-Group/MotherML/pull/172),
+  [`858f730`](https://github.com/Bayer-Group/MotherML/commit/858f7307c4a89e0d06089c6f167f6d8f71e2a918))
+
+
 ## v3.7.8 (2026-11-28)
 
 ### Chores
