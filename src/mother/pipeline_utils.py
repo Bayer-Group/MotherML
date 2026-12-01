@@ -732,6 +732,7 @@ def mother_cv(
     tuner: MotherTuner,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    starting_configs: Optional[list[dict]] = None,
     groups: Optional[pd.DataFrame] = None,
     prediction_prefix: str = "pred_",
     return_estimators: Literal[False] = False,
@@ -750,6 +751,7 @@ def mother_cv(
     tuner: MotherTuner,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    starting_configs: Optional[list[dict]] = None,
     groups: Optional[pd.DataFrame] = None,
     prediction_prefix: str = "pred_",
     return_estimators: Literal[True],
@@ -768,6 +770,7 @@ def mother_cv(
     tuner: Optional[MotherTuner] = None,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    starting_configs: Optional[list[dict]] = None,
     prediction_prefix: str = "pred_",
     return_estimators: bool = False,
     **kwargs: Any,
@@ -802,7 +805,10 @@ def mother_cv(
         the hyperparameter function to be passed to the tuner
     default_parameters
         the default parameters to be passed to the tuner
-    prediction_prefix
+    starting_configs
+        optional list of starting parameter configurations to pass to the tuner.
+        If not provided, additional configurations are collected from estimator.additional_default_parameters()
+        for nested cross-validation (when tuner is provided)
         the prefix added to the column names of the model predictions
     return_estimators:
         If True, return a tuple (performance_data, estimators_dict) containing
@@ -867,6 +873,11 @@ def mother_cv(
             cv_groups_test = groups.iloc[test_idx]
         if tuner is not None:
             module_logger.debug("Starting hyperparameter optimization and training in CV")
+            # Collect additional starting configs from estimator if not explicitly provided
+            final_starting_configs = starting_configs
+            if final_starting_configs is None and hasattr(estimator, "additional_default_parameters"):
+                final_starting_configs = estimator.additional_default_parameters()
+
             val_estimator = tuner.optimize(
                 estimator=estimator,
                 X=X.iloc[train_idx],
@@ -876,6 +887,7 @@ def mother_cv(
                 # configurations when the caller passed neither defaults nor a custom search space
                 hyperparameter_space_function=hyperparameter_space_function,
                 default_parameters=default_parameters,
+                starting_configs=final_starting_configs,
                 groups=cv_groups.to_numpy() if cv_groups is not None else None,
             )
         else:
