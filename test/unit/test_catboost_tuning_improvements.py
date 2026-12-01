@@ -14,6 +14,7 @@ References:
 - Analysis: Why MotherTuner rarely picks Focal loss for CatboostClassifierMother
 """
 
+import pickle
 import warnings
 
 import numpy as np
@@ -368,6 +369,70 @@ class TestTunedEstimatorIsReusable:
         assert tuned.get_params()["loss_function_before_tuning"] == "Logloss"
         # The second run evaluates the Focal start again
         assert tuner.study.trials[1].params["loss_function"] == "Focal"
+
+
+class TestStateBeforeTuning:
+    """The loss and class weights from before tuning survive pickling and are reset by the user's own values."""
+
+    @pytest.mark.parametrize(
+        "model, tuned_params",
+        [
+            (
+                CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0),
+                {
+                    "loss_function": "Focal:focal_alpha=0.3;focal_gamma=2.5",
+                    "loss_function_before_tuning": "Logloss",
+                    "auto_class_weights": "None",
+                    "auto_class_weights_before_tuning": "Balanced",
+                },
+            ),
+            (
+                CatboostRegressorMother(tune_loss_function=True, iterations=5, verbose=0),
+                {"loss_function": "MAE", "loss_function_before_tuning": "RMSE"},
+            ),
+        ],
+    )
+    def test_state_before_tuning_survives_pickling(self, X, y_binary, model, tuned_params):
+        tuned = clone(model).set_params(**tuned_params).fit(X, y_binary)
+
+        restored = pickle.loads(pickle.dumps(tuned))
+
+        assert restored.get_params().items() >= tuned_params.items()
+        clone(restored)
+
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    def test_setting_a_loss_resets_the_loss_before_tuning(self, model_class):
+        tuned = model_class(tune_loss_function=True).set_params(
+            loss_function="MAE" if model_class is CatboostRegressorMother else "Logloss",
+            loss_function_before_tuning="RMSE" if model_class is CatboostRegressorMother else "Logloss",
+        )
+
+        tuned.set_params(loss_function="Tweedie" if model_class is CatboostRegressorMother else "Focal")
+
+        assert tuned.get_params()["loss_function_before_tuning"] is None
+
+    def test_setting_class_weights_resets_the_weights_before_tuning(self):
+        tuned = CatboostClassifierMother(tune_loss_function=True).set_params(
+            auto_class_weights="None", auto_class_weights_before_tuning="Balanced"
+        )
+
+        tuned.set_params(auto_class_weights="SqrtBalanced")
+
+        assert tuned.get_params()["auto_class_weights_before_tuning"] is None
+
+    @pytest.mark.parametrize(
+        "kwargs, weights", [({}, "Balanced"), ({"auto_class_weights": "SqrtBalanced"}, "SqrtBalanced")]
+    )
+    def test_logloss_trials_of_a_retuned_estimator_use_the_weights_before_tuning(self, X, y_binary, kwargs, weights):
+        model = CatboostClassifierMother(tune_loss_function=True, **kwargs)
+        focal = _enqueued_trial({**_BASE_TRIAL_PARAMS, "loss_function": "Focal", "alpha": 0.5, "gamma": 2.0})
+        tuned = clone(model).set_params(**model.get_hyperparameter_space(X, y_binary, focal))
+        assert tuned.get_params()["auto_class_weights"] == "None"
+
+        logloss = _enqueued_trial({**_BASE_TRIAL_PARAMS, "loss_function": "Logloss"})
+        params = tuned.get_hyperparameter_space(X, y_binary, logloss)
+
+        assert (params["auto_class_weights"], params["auto_class_weights_before_tuning"]) == (weights, weights)
 
 
 class TestSettingsKeptWhenNotTuned:

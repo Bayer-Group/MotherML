@@ -270,13 +270,12 @@ class TestCatboostClassifierModels(unittest.TestCase):
             self.assertEqual(suggested_params["auto_class_weights"], "None")
 
     def test_CatboostClassifier_multiclass_multiclass_incompatible(self) -> None:
-        """Test that multiclass with multi_target raises NotImplementedError during suggested_params."""
+        """Single-target multiclass has no alternative loss, so loss tuning keeps the configured loss."""
         import optuna
 
         model = CatboostClassifierMother(model_type="classification_multiclass", target_type="single_target")
         study = optuna.create_study()
         trial = study.ask()
 
-        # This should work fine for single_target
         suggested_params = model.suggested_params_loss(trial, {}, self.y_multiclass, prefix="")
-        self.assertEqual(suggested_params["loss_function"], "MultiClass")
+        self.assertNotIn("loss_function", suggested_params)

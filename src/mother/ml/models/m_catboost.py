@@ -813,6 +813,10 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             "loss_function_before_tuning",
         ]
 
+        # A loss set without the loss tuning started from replaces the request of an earlier tuning
+        if "loss_function" in params and "loss_function_before_tuning" not in params:
+            self.loss_function_before_tuning = None
+
         for param in our_params:
             if param in params:
                 setattr(self, param, params[param])
@@ -1817,6 +1821,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         tune_loss_function: bool = False,
         tune_bootstrap_level: bool = False,
         loss_function_before_tuning: Optional[str] = None,
+        auto_class_weights_before_tuning: Optional[str] = None,
         **kwargs,
     ):
         """
@@ -1865,6 +1870,11 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             ``loss_function`` was replaced by a sampled loss. A tuned estimator therefore keeps the original
             request and can be cloned, rebuilt from ``get_params()`` and tuned again. Default: ``None``.
 
+        auto_class_weights_before_tuning : str or None, optional
+            Set by loss tuning, not by the user: the ``auto_class_weights`` from before loss tuning. Focal trials
+            switch the class weights off; when a tuned estimator is tuned again, its Logloss trials use these
+            weights. Default: ``None``.
+
         The other ``tune_*`` flags add starting configurations as well (see ``_CatboostHyperParams``).
 
         **kwargs
@@ -1878,6 +1888,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         self.model_type = model_type
         self.target_type = target_type
         self.loss_function_before_tuning = loss_function_before_tuning
+        self.auto_class_weights_before_tuning = auto_class_weights_before_tuning
 
         if "loss_function" not in kwargs:
             kwargs["loss_function"] = utils.default_loss_function(
@@ -1935,6 +1946,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
                 "tune_tree_structure_type": self.tune_tree_structure_type,
                 "tune_bootstrap_level": self.tune_bootstrap_level,
                 "loss_function_before_tuning": self.loss_function_before_tuning,
+                "auto_class_weights_before_tuning": self.auto_class_weights_before_tuning,
             }
         )
         return params
@@ -1957,7 +1969,14 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             "tune_tree_structure_type",
             "tune_bootstrap_level",
             "loss_function_before_tuning",
+            "auto_class_weights_before_tuning",
         ]
+
+        # Values set without the state they had before tuning replace the request of an earlier tuning
+        if "loss_function" in params and "loss_function_before_tuning" not in params:
+            self.loss_function_before_tuning = None
+        if "auto_class_weights" in params and "auto_class_weights_before_tuning" not in params:
+            self.auto_class_weights_before_tuning = None
 
         for param in our_params:
             if param in params:
@@ -2012,8 +2031,9 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             the Logloss option already covers.
         - In the Focal-loss analysis about 90 % of the Focal trials in the previous ranges (together with
           learning rates below 1e-3) were bad by construction.
-        - The loss that tuning started from is returned as ``loss_function_before_tuning``, so the tuned
-          estimator keeps the request.
+        - The loss that tuning started from is returned as ``loss_function_before_tuning``, and the class weights
+          from before tuning as ``auto_class_weights_before_tuning``. Logloss trials use these weights, so a
+          tuned estimator whose best trial was Focal compares Logloss with its original weights when tuned again.
 
         Single-target multiclass classification has no alternative loss; its loss (e.g. MultiClassOneVsAll) is
         kept.
@@ -2055,9 +2075,16 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             if loss_function == "Focal":
                 suggested_loss_function = loss_function
             else:
+                class_weights = (
+                    self.auto_class_weights_before_tuning
+                    or self.get_params(deep=False).get("auto_class_weights")
+                    or "None"
+                )
                 suggested_loss_function = trial.suggest_categorical(prefix + "loss_function", ("Logloss", "Focal"))
-                if suggested_loss_function == "Focal":
-                    suggested_params[prefix + "auto_class_weights"] = "None"
+                suggested_params[prefix + "auto_class_weights"] = (
+                    "None" if suggested_loss_function == "Focal" else class_weights
+                )
+                suggested_params[prefix + "auto_class_weights_before_tuning"] = class_weights
 
             if suggested_loss_function == "Focal":
                 focal_alpha = trial.suggest_float(prefix + "alpha", 0.1, 0.9)
@@ -2109,6 +2136,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
                 "model_type": self.model_type,
                 "tune_tree_structure_type": self.tune_tree_structure_type,
                 "tune_bootstrap_level": self.tune_bootstrap_level,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
+                "auto_class_weights_before_tuning": self.auto_class_weights_before_tuning,
             }
         )
         return state
@@ -2120,6 +2149,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         self.model_type = state.pop("model_type", "classification_binary")
         self.tune_tree_structure_type = state.pop("tune_tree_structure_type", False)
         self.tune_bootstrap_level = state.pop("tune_bootstrap_level", False)
+        self.loss_function_before_tuning = state.pop("loss_function_before_tuning", None)
+        self.auto_class_weights_before_tuning = state.pop("auto_class_weights_before_tuning", None)
         super(CatBoostClassifier, self).__setstate__(state)
 
     def predict_uncertainty(
