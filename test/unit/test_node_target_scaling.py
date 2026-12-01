@@ -170,7 +170,8 @@ def test_flow_uncertainty_dataframe_quantiles_and_acquisition_units(fitted_pair,
         _seed()
         acquisition = scaled.predict_uncertainty(features, uncertainty_for_opt=True, **kwargs)
         _seed()
-        frame = scaled.predict_uncertainty(features, **{**kwargs, "knowledge_method": "balsa_emd"})
+        # The acquisition score uses the same knowledge_method as the full output
+        frame = scaled.predict_uncertainty(features, **kwargs)
         column = "knowledge_uncertainty" if frame["knowledge_uncertainty"].notna().any() else "total_uncertainty"
         assert list(acquisition.columns) == [column]
         np.testing.assert_allclose(acquisition[column], frame[column])
@@ -344,7 +345,9 @@ def test_float64_default_dtype_does_not_break_models_or_leak():
         options = dict(num_samples=5, num_mc_samples=3, num_flow_samples=4)
         scores = flow.predict_uncertainty(multi_features[:3], knowledge_method="balsa_emd", **options)
         assert np.isfinite(scores["knowledge_uncertainty"].to_numpy(dtype=float)).all()
-        acquisition = flow.predict_uncertainty(multi_features[:3], uncertainty_for_opt=True, **options)
+        acquisition = flow.predict_uncertainty(
+            multi_features[:3], uncertainty_for_opt=True, knowledge_method="balsa_emd", **options
+        )
         assert np.isfinite(acquisition["knowledge_uncertainty"].to_numpy(dtype=float)).all()
         assert torch.get_default_dtype() == torch.float64
     finally:

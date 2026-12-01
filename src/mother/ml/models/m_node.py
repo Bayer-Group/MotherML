@@ -2630,15 +2630,12 @@ class NODERegressor(_BaseNODEEstimator):
                 epistemic ``knowledge_uncertainty`` when available, falling back to
                 ``total_uncertainty`` for a flow head without dropout, which exposes
                 no epistemic estimate.
-                For a flow head **with** dropout the score is *always* the sampled
-                BALSA-EMD disagreement (``knowledge_method`` is overridden to
-                ``"balsa_emd"``), following a distribution-disagreement acquisition
-                strategy. This is a design choice, not a guarantee of better
-                rankings on every dataset. BALD also uses the predictive mixture
-                and captures disagreement between densities. These
-                scores are Wasserstein distances on the target scale (not nats), so
-                they are only meaningful as a *relative ranking* signal and are not
-                additive with ``data_uncertainty``.
+                For a flow head **with** dropout the score is the one selected by
+                ``knowledge_method``, the same as in the full output: BALD mutual
+                information in nats by default, or the sampled BALSA-EMD
+                disagreement with ``knowledge_method="balsa_emd"``. BALSA-EMD scores
+                are Wasserstein distances on the target scale (not nats), so they are
+                only meaningful as a *relative ranking* signal.
             num_samples: Number of samples for uncertainty estimation (default 100).
             use_std: If True, use standard deviation; if False, use IQR
                 for uncertainty (default True).
@@ -2646,8 +2643,8 @@ class NODERegressor(_BaseNODEEstimator):
                 dropout. ``"bald"`` (default) uses the entropy decomposition
                 ``total - data``. ``"balsa_emd"`` uses a sampled BALSA-EMD style
                 disagreement score computed from consecutive MC-dropout flow
-                samples. Ignored for non-flow heads and overridden to
-                ``"balsa_emd"`` when ``uncertainty_for_opt=True``.
+                samples. Ignored for non-flow heads; also selects the score
+                returned with ``uncertainty_for_opt=True``.
             **kwargs: Additional keyword arguments (ignored, for pipeline compatibility).
 
         Returns:
@@ -2681,8 +2678,9 @@ class NODERegressor(_BaseNODEEstimator):
                       level in ``sorted(set(quantiles) | {0.25, 0.5, 0.75})``.
                 - If ``uncertainty_for_opt=True``: a ``pd.DataFrame`` with exactly one column
                   (like CatBoost and RandomForest): ``knowledge_uncertainty`` (epistemic) —
-                  BALSA-EMD scores for a flow head with dropout, MC-dropout std/IQR for a
-                  non-flow head — or ``total_uncertainty`` when no epistemic estimate is
+                  BALD or BALSA-EMD scores (``knowledge_method``) for a flow head with dropout,
+                  MC-dropout std/IQR for a non-flow head — or ``total_uncertainty`` when no
+                  epistemic estimate is
                   available (flow head without dropout). For multi-target regression with a
                   non-flow head the ``knowledge_uncertainty`` column holds the maximum
                   per-target value, the same reduction CatBoost applies.
@@ -2708,9 +2706,6 @@ class NODERegressor(_BaseNODEEstimator):
 
         # For flow heads, only input/tree dropout influence MC uncertainty.
         has_dropout = self._has_active_dropout(include_mlp=not is_flow_head)
-
-        if uncertainty_for_opt and is_flow_head and has_dropout:
-            knowledge_method = "balsa_emd"
 
         if return_quantiles and not is_flow_head:
             raise ValueError(
@@ -2836,8 +2831,8 @@ class NODERegressor(_BaseNODEEstimator):
                 acquisition = results[knowledge_columns].astype(float).max(axis=1)
                 return pd.DataFrame({"knowledge_uncertainty": acquisition}, index=results.index)
             # Epistemic (knowledge) uncertainty is the active-learning acquisition
-            # signal (BALSA-EMD for flow+dropout); fall back to total_uncertainty for
-            # a flow head without dropout, which exposes no epistemic estimate.
+            # signal (BALD or BALSA-EMD for flow+dropout, as selected by knowledge_method); fall back to
+            # total_uncertainty for a flow head without dropout, which exposes no epistemic estimate.
             column = "knowledge_uncertainty" if results["knowledge_uncertainty"].notna().any() else "total_uncertainty"
             return results[[column]]
 
