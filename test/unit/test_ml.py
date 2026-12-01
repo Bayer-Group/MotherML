@@ -408,14 +408,15 @@ def test_predict_uncertainty_fallback_classifier_for_opt_returns_total():
     pd.testing.assert_series_equal(result["total_uncertainty"], full["total_uncertainty"])
 
 
-def test_predict_uncertainty_fallback_for_opt_without_total_returns_full_output():
-    """Without a total uncertainty, uncertainty_for_opt leaves the fallback output unchanged."""
+def test_predict_uncertainty_fallback_for_opt_without_total_raises_notimplementederror():
+    """Without explicit uncertainty support, uncertainty_for_opt raises NotImplementedError."""
     X = pd.DataFrame(np.random.default_rng(2).random((20, 4)))
     y = pd.DataFrame(np.random.default_rng(3).random((20, 2)))
     model = _MinimalMultiOutputRegressor()
     model.fit(X, y)
 
-    pd.testing.assert_frame_equal(model.predict_uncertainty(X, uncertainty_for_opt=True), model.predict_uncertainty(X))
+    with pytest.raises(NotImplementedError, match="Uncertainty quantification is not implemented"):
+        model.predict_uncertainty(X, uncertainty_for_opt=True)
 
 
 # ---------------------------------------------------------------------------
