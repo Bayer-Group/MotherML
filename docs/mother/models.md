@@ -200,11 +200,11 @@ For classifiers the uncertainties are entropies in nats: `data_uncertainty` is t
 CatBoost's own `TotalUncertainty` would apply a softmax across the labels
 ([catboost#2926](https://github.com/catboost/catboost/discussions/2926)).
 
-With `uncertainty_for_opt=True`, models return a single uncertainty for active learning and Bayesian optimization,
-in most cases as a DataFrame with one column: `knowledge_uncertainty` where the model can separate it, otherwise
-`total_uncertainty`. Exceptions: the TabPFN regressor returns `total_uncertainty` as a Series, the Lasso regressor
-returns `total_uncertainty` although it estimates `knowledge_uncertainty`, and the fallback of
-`AbstractMotherPipeline` returns the complete table unchanged when a model reports no uncertainty.
+With `uncertainty_for_opt=True`, all models return a single-column DataFrame for active learning and Bayesian optimization,
+using `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty),
+otherwise `total_uncertainty`. The fallback of `AbstractMotherPipeline` raises `NotImplementedError`
+when no uncertainty is available, ensuring that optimization workflows fail visibly rather than
+silently receiving an unusable full-table output.
 
 `mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
 trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that

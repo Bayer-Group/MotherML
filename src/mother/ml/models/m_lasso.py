@@ -227,7 +227,10 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
             X: array-like
                 Feature matrix.
             uncertainty_for_opt: bool, optional
-                If ``True``, return only the ``total_uncertainty`` column.
+                If ``True``, return only the ``knowledge_uncertainty`` column.
+                For ARD regression, data_uncertainty is constant (derived from alpha),
+                so the varying component (knowledge_uncertainty) is the relevant signal
+                for optimization and active learning.
             **kwargs:
                 Passed to the generic fallback when ``uncertainty=False``.
 
@@ -253,7 +256,7 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
             index=index,
         )
         if uncertainty_for_opt:
-            return result.loc[:, ["total_uncertainty"]]
+            return result.loc[:, ["knowledge_uncertainty"]]
         return result
 
     def get_hyperparameter_space(self, X, y, trial: Trial, prefix: str = "") -> dict:

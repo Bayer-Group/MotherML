@@ -167,9 +167,14 @@ class AbstractMotherPipeline(ABC):
                         uncertainty_cols.append(col)
 
                 if not uncertainty_cols:
-                    # If no uncertainty available, return the full output unchanged
-                    # (this allows the caller to decide what to do)
-                    return pred_res
+                    # No uncertainty available: raise error instead of silently returning full table
+                    raise NotImplementedError(
+                        f"Uncertainty quantification is not implemented for {self.__class__.__name__}. "
+                        f"Cannot use uncertainty_for_opt=True as a fallback, since it requires a "
+                        f"single uncertainty column for optimization/active learning. "
+                        f"Please use a model with explicit uncertainty support "
+                        f"(e.g., CatBoost, RandomForest, TabPFN, NODE)."
+                    )
 
                 # Prefer knowledge_uncertainty (epistemic, used for active learning)
                 preferred_col = (

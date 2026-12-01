@@ -333,7 +333,7 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         if return_quantiles:
             return output, pred_res["quantiles"]
         elif uncertainty_for_opt:
-            return output.loc[:, "total_uncertainty"]
+            return output.loc[:, ["total_uncertainty"]]
         else:
             return output
 
