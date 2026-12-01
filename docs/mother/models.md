@@ -215,6 +215,33 @@ Depending on model capabilities, one or more uncertainty columns can be present.
         print(ml.describe_model("RandomForestClassifierMother"))
         ```
 
+## Tuning CatBoost models
+
+`MotherTuner` tunes the CatBoost models through their `get_hyperparameter_space`. The flags below add optional
+branches to the search space; all of them default to `False`, so the estimator's own tree structure, boosting type
+and loss are kept unless a flag is enabled.
+
+| Flag | Adds to the search space | Starting configurations |
+|---|---|---|
+| `tune_tree_structure_type` | `grow_policy` (SymmetricTree, Depthwise, Lossguide) | Depthwise; Lossguide with `max_leaves=31` |
+| `tune_boosting_type` | `boosting_type` (Plain, Ordered) | Ordered |
+| `tune_bootstrap_level` | `subsample` (Bernoulli), `bagging_temperature` (Bayesian) | Bayesian, `bagging_temperature=1`; Bernoulli, `subsample=0.66` |
+| `tune_loss_function` | the loss and its settings | one per alternative loss, e.g. Focal with `alpha=0.5`, `gamma=2` |
+
+With `tune_loss_function=True` and no `loss_function`, Optuna chooses the loss and its settings (binary classifier:
+Logloss or Focal; regressor: RMSE, MAE, LogCosh or, for non-negative targets, Tweedie). A loss whose settings can be
+tuned (`"Focal"`, `"Tweedie"`) is kept and only its settings are tuned. Other losses, and losses that already contain
+settings such as `"Focal:focal_alpha=0.5;focal_gamma=2"`, raise a `ConfigurationError`; pass them with
+`tune_loss_function=False`.
+
+`MotherTuner.optimize` evaluates `default_parameters()` first and then enqueues every configuration from
+`additional_default_parameters()`, so that each option is first judged by a sensible configuration instead of
+random samples. Each start replaces one random start-up trial of the TPE sampler. When you enable flags, raise
+`n_startup_trials` by `len(model.additional_default_parameters())` and increase `n_trials_optuna`. NODE uses the
+same mechanism for its head types (`tune_head=True`) and flow types (fixed `head_type="flow"`).
+
+See `examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb` for a walk-through.
+
 ## Using Lasso with Hyperparameter Tuning
 
 ### Providing your own Model

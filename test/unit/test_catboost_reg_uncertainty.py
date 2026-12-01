@@ -398,7 +398,7 @@ class TestCatboostModels(unittest.TestCase):
         model = CatboostGaussianProcessRegressorMother()
         params = model.get_params()
         defaults = model.default_parameters()
-        tuned = {"learning_rate", "prior_iterations", "sigma", "delta", "random_score_type"}
+        tuned = {"learning_rate", "max_depth", "prior_iterations", "sigma", "delta", "random_score_type"}
         for name, value in expected.items():
             self.assertEqual(params[name], value, name)
             if name in tuned:
@@ -457,11 +457,11 @@ class TestCatboostModels(unittest.TestCase):
             self.assertLessEqual(distribution.low, distribution.high)
 
     def test_CatboostGaussianProcessRegressorMother_search_space_only_tunes_used_parameters(self) -> None:
-        """Test the GP search space: no bootstrap, tree structure, samples or depth, and valid ranges."""
+        """Test the GP search space: no bootstrap, tree structure or samples, and valid ranges."""
         trial = optuna.create_study().ask()
         space = CatboostGaussianProcessRegressorMother().get_hyperparameter_space(self.X, self.y_regression, trial)
 
-        tuned_parameters = {"learning_rate", "prior_iterations", "sigma", "delta", "random_score_type"}
+        tuned_parameters = {"learning_rate", "max_depth", "prior_iterations", "sigma", "delta", "random_score_type"}
         self.assertEqual(set(trial.params), tuned_parameters)
         self.assertEqual(set(space), tuned_parameters)
         self.assertEqual(
@@ -488,9 +488,10 @@ class TestCatboostModels(unittest.TestCase):
             trial = study.ask()
             candidate = clone(model).set_params(**model.get_hyperparameter_space(self.X, self.y_regression, trial))
             self.assertEqual(
-                {name: candidate.get_params()[name] for name in ("samples", "max_depth", "random_strength")},
-                {"samples": 3, "max_depth": 4, "random_strength": 0.05},
+                {name: candidate.get_params()[name] for name in ("samples", "random_strength")},
+                {"samples": 3, "random_strength": 0.05},
             )
+            self.assertEqual(candidate.gp_params["max_depth"], trial.params["max_depth"])
             candidate.fit(self.X, self.y_regression)
             self.assertEqual(len(candidate.posterior_tree_ranges_), 3)
 

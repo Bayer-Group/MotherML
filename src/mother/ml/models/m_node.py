@@ -1853,6 +1853,32 @@ class _BaseNODEEstimator(NeuralNet, AbstractMotherPipeline):
         )
         return suggested_params
 
+    def additional_default_parameters(self, prefix: str = "") -> List[Dict[str, Any]]:
+        """Starting configurations for the ``mlp`` and ``linear`` heads when ``tune_head=True``.
+
+        Each start is the default parameters (``subset`` head) with the head
+        replaced, so TPE judges every head type by a sensible configuration
+        instead of only by random samples. Each start replaces one random
+        start-up trial of MotherTuner, so raise ``n_startup_trials`` and
+        ``n_trials_optuna`` accordingly.
+        """
+        if not self.tune_head:
+            return []
+        defaults = self.default_parameters(prefix)
+        return [{**defaults, **self._mlp_starting_parameters(prefix)}, {**defaults, prefix + "head_type": "linear"}]
+
+    def _mlp_starting_parameters(self, prefix: str = "") -> Dict[str, Any]:
+        """Starting values of the MLP head parameters that do not depend on the data (see :meth:`_suggest_mlp_params`).
+
+        The hidden width is left to the sampler, because its range depends on the number of targets.
+        """
+        return {
+            prefix + "head_type": "mlp",
+            prefix + "mlp_num_layers": len(_DEFAULT_MLP_HIDDEN_DIMS),
+            prefix + "mlp_dropout": 0.1,
+            prefix + "mlp_activation": "ReLU",
+        }
+
     def suggested_params_loss(
         self,
         trial: Trial,
@@ -3321,25 +3347,59 @@ class NODERegressor(_BaseNODEEstimator):
     def default_parameters(self, prefix: str = "") -> Dict[str, Any]:
         """Default hyperparameters for NODE regression.
 
-        Extends the base architecture defaults with the default head type
-        and, when head tuning is active, sensible starting points for
-        MLP and flow parameters that Optuna can refine.
+        Extends the base architecture defaults with the default head type.
+        For a fixed flow head they start from the estimator's flow
+        configuration; the other flow types and, with ``tune_head=True``,
+        the other head types get their own starting configurations in
+        :meth:`additional_default_parameters`.
         """
         defaults = super().default_parameters(prefix)
-        defaults[prefix + "head_type"] = "subset"
+        # head_type is only sampled with tune_head=True; otherwise the fixed head is listed as it is used
+        defaults[prefix + "head_type"] = "subset" if self.tune_head else self.head_type
 
-        if self.tune_head:
-            # MLP defaults (Optuna starting point when MLP is sampled)
-            defaults[prefix + "mlp_dropout"] = 0.1
-            defaults[prefix + "mlp_activation"] = "ReLU"
-            # Flow defaults (Optuna starting point when flow is sampled)
-            defaults[prefix + "flow_type"] = "NSF"
-            defaults[prefix + "flow_bins"] = 8
-        elif self.head_type == "flow":
+        if not self.tune_head and self.head_type == "flow":
             # Lower lr default for fixed flow head — joint backbone+flow training is lr-sensitive.
             defaults[prefix + "lr"] = 1e-3
+            defaults.update(self._flow_starting_parameters(self.flow_type, prefix))
 
         return defaults
+
+    def additional_default_parameters(self, prefix: str = "") -> List[Dict[str, Any]]:
+        """Starting configurations for the optional head branches of the search space.
+
+        - ``tune_head=True``: one start each for the ``mlp`` and ``linear``
+          heads (the default parameters use ``subset``).
+        - fixed ``head_type="flow"``: one start for every flow type other
+          than the estimator's ``flow_type``, with the estimator's flow
+          settings (by default the constructor defaults), so TPE judges every
+          flow type by a sensible configuration. These are five starts; raise
+          ``n_startup_trials`` of MotherTuner by five.
+        """
+        if self.tune_head or self.head_type != "flow":
+            return super().additional_default_parameters(prefix)
+        # Drop the settings of the default flow type, they do not apply to the other types
+        defaults = self.default_parameters(prefix)
+        non_flow_defaults = {key: value for key, value in defaults.items() if not key.startswith(prefix + "flow_")}
+        return [
+            {**non_flow_defaults, **self._flow_starting_parameters(flow_type, prefix)}
+            for flow_type in FlowHead.SUPPORTED_FLOW_TYPES
+            if flow_type != self.flow_type
+        ]
+
+    def _flow_starting_parameters(self, flow_type: str, prefix: str = "") -> Dict[str, Any]:
+        """Starting values of the parameters that :meth:`_suggest_flow_params` samples for ``flow_type``."""
+        parameters: Dict[str, Any] = {prefix + "flow_type": flow_type}
+        if flow_type in ("NICE", "NAF", "UNAF", "NSF", "BPF"):
+            parameters[prefix + "flow_transforms"] = self.flow_transforms
+        if flow_type in ("NAF", "UNAF"):
+            parameters[prefix + "flow_signal"] = self.flow_signal
+        if flow_type == "GMM":
+            parameters[prefix + "flow_components"] = self.flow_components
+        if flow_type == "NSF":
+            parameters[prefix + "flow_bins"] = self.flow_bins
+        if flow_type == "BPF":
+            parameters[prefix + "flow_degree"] = self.flow_degree
+        return parameters
 
 
 class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
@@ -3939,16 +3999,12 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
     def default_parameters(self, prefix: str = "") -> Dict[str, Any]:
         """Default hyperparameters for NODE classification.
 
-        Extends the base architecture defaults with the default head type
-        and, when head tuning is active, sensible MLP starting points
-        for Optuna.  Flow heads are not supported for classification.
+        Extends the base architecture defaults with the default head type.
+        With ``tune_head=True`` the other head types get their own starting
+        configurations in :meth:`additional_default_parameters`.  Flow heads
+        are not supported for classification.
         """
         defaults = super().default_parameters(prefix)
-        defaults[prefix + "head_type"] = "subset"
-
-        if self.tune_head:
-            # MLP defaults (Optuna starting point when MLP is sampled)
-            defaults[prefix + "mlp_dropout"] = 0.1
-            defaults[prefix + "mlp_activation"] = "ReLU"
-
+        # head_type is only sampled with tune_head=True; otherwise the fixed head is listed as it is used
+        defaults[prefix + "head_type"] = "subset" if self.tune_head else self.head_type
         return defaults

@@ -1,50 +1,85 @@
-"""Tests for CatBoost hyperparameter tuning improvements.
+"""Tests for the CatBoost hyperparameter search spaces and their starting configurations.
 
-This module tests the enhancements made to CatBoost hyperparameter search spaces,
-including narrowed focal loss ranges, learning rate bounds, and improved tree structure tuning.
+Covers:
+- Validation of ``loss_function`` together with ``tune_loss_function``.
+- Loss tuning: Optuna chooses the loss for the default loss, a fixed Focal or Tweedie loss keeps the loss and
+  only tunes its settings, and sampled losses survive cloning during cross-validation.
+- Search-space ranges (learning rate, Focal alpha and gamma) and settings kept when their flag is off.
+- ``additional_default_parameters``: one start per option of every enabled ``tune_*`` flag, enqueued by
+  MotherTuner after the default parameters.
+- Tree depth tuning of ``CatboostGaussianProcessRegressorMother``.
 
 References:
 - Focal Loss: https://arxiv.org/abs/1708.02002
 - Analysis: Why MotherTuner rarely picks Focal loss for CatboostClassifierMother
 """
 
+import warnings
+
 import numpy as np
+import optuna
 import pandas as pd
 import pytest
+from optuna.trial import FixedTrial
+from sklearn.base import clone
+from sklearn.model_selection import KFold
 
 from mother.errors import ConfigurationError
+from mother.ml import utils as ml_utils
+from mother.ml.core import PipelineWithHyperparameterRooting
 from mother.ml.models.m_catboost import (
     CatboostClassifierMother,
+    CatboostGaussianProcessRegressorMother,
     CatboostRegressorMother,
     _parse_loss_function_with_settings,
     _validate_loss_function_tuning,
 )
+from mother.optimization.core import MotherTuner
+
+_BASE_TRIAL_PARAMS = {
+    "bootstrap_type": "MVS",
+    "learning_rate": 0.05,
+    "random_strength": 1.0,
+    "max_depth": 4,
+}
+
+
+@pytest.fixture
+def X() -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    return pd.DataFrame(rng.normal(size=(80, 4)), columns=["a", "b", "c", "d"])
+
+
+@pytest.fixture
+def y_binary(X) -> pd.Series:
+    return pd.Series((X["a"] + X["b"] > 0).astype(int))
+
+
+@pytest.fixture
+def y_positive(X) -> pd.Series:
+    return pd.Series(np.exp(X["a"]))
+
+
+def _enqueued_trial(params: dict) -> optuna.trial.Trial:
+    study = optuna.create_study()
+    study.enqueue_trial(params)
+    return study.ask()
 
 
 class TestLossFunctionParsing:
-    """Test loss function string parsing and validation."""
+    """Test loss function string parsing."""
 
     def test_parse_loss_without_settings(self):
-        """Test parsing loss function without settings."""
         base, settings = _parse_loss_function_with_settings("Logloss")
         assert base == "Logloss"
         assert settings == {}
 
     def test_parse_focal_loss_with_settings(self):
-        """Test parsing Focal loss with settings."""
         base, settings = _parse_loss_function_with_settings("Focal:focal_alpha=0.5;focal_gamma=1.0")
         assert base == "Focal"
         assert settings == {"focal_alpha": 0.5, "focal_gamma": 1.0}
 
-    def test_parse_multiquantile_loss(self):
-        """Test parsing MultiQuantile loss with settings."""
-        # MultiQuantile with simple comma-separated values
-        base, settings = _parse_loss_function_with_settings("MultiQuantile:percentiles=0.1,0.5,0.9")
-        assert base == "MultiQuantile"
-        assert "percentiles" in settings or settings == {}  # May not parse complex lists
-
     def test_parse_empty_settings(self):
-        """Test that malformed settings are handled gracefully."""
         base, settings = _parse_loss_function_with_settings("SomeLoss:")
         assert base == "SomeLoss"
         assert settings == {}
@@ -54,7 +89,6 @@ class TestLossFunctionTuningValidation:
     """Test validation of loss function + tuning compatibility."""
 
     def test_validation_pass_no_tuning(self):
-        """Should not raise when tune_loss_function=False."""
         _validate_loss_function_tuning(
             "Focal:focal_alpha=0.5;focal_gamma=1.0",
             tune_loss_function=False,
@@ -63,245 +97,377 @@ class TestLossFunctionTuningValidation:
         )
 
     def test_validation_pass_no_loss_function(self):
-        """Should not raise when no loss function provided."""
         _validate_loss_function_tuning(
             None, tune_loss_function=True, model_type="classification_binary", target_type="single_target"
         )
 
-    def test_validation_error_settings_with_tuning(self):
-        """Should raise when settings provided with tune_loss_function=True."""
+    @pytest.mark.parametrize(
+        "loss_function, model_type",
+        [
+            ("Focal:focal_alpha=0.5;focal_gamma=1.0", "classification_binary"),
+            ("Tweedie:variance_power=1.5", "regression"),
+            # List-valued settings are no numbers, but they are settings all the same
+            ("MultiQuantile:alpha=0.1,0.5,0.9", "regression"),
+        ],
+    )
+    def test_validation_error_settings_with_tuning(self, loss_function, model_type):
         with pytest.raises(
             ConfigurationError, match="Cannot pass loss function with settings when tune_loss_function=True"
         ):
             _validate_loss_function_tuning(
-                "Focal:focal_alpha=0.5;focal_gamma=1.0",
-                tune_loss_function=True,
-                model_type="classification_binary",
-                target_type="single_target",
-            )
-
-    def test_validation_error_unsupported_loss_tuning(self):
-        """Should raise when attempting to tune unsupported loss function."""
-        with pytest.raises(ConfigurationError, match="Loss function.*is not supported for tuning"):
-            _validate_loss_function_tuning(
-                "Tweedie",
-                tune_loss_function=True,
-                model_type="classification_binary",
-                target_type="single_target",
+                loss_function, tune_loss_function=True, model_type=model_type, target_type="single_target"
             )
 
     @pytest.mark.parametrize(
-        "model_type,target_type,tunable_losses",
+        "loss_function, model_type, tunable",
+        [
+            ("Tweedie", "classification_binary", "['Focal']"),
+            ("CrossEntropy", "classification_binary", "['Focal']"),
+            ("MAE", "regression", "['Tweedie']"),
+            ("RMSEWithUncertainty", "regression", "['Tweedie']"),
+        ],
+    )
+    def test_validation_error_lists_losses_with_tunable_settings(self, loss_function, model_type, tunable):
+        with pytest.raises(ConfigurationError, match="not yet compatible with loss function tuning") as error:
+            _validate_loss_function_tuning(
+                loss_function, tune_loss_function=True, model_type=model_type, target_type="single_target"
+            )
+        assert tunable in str(error.value)
+        assert "tune_loss_function=False" in str(error.value)
+
+    @pytest.mark.parametrize(
+        "model_type, target_type, accepted_losses",
         [
             ("classification_binary", "single_target", ["Logloss", "Focal"]),
             ("classification_binary", "multi_target", ["MultiLogloss"]),
             ("classification_multiclass", "single_target", ["MultiClass"]),
-            ("regression", "single_target", ["RMSE", "MultiQuantile"]),
+            ("regression", "single_target", ["RMSE", "Tweedie"]),
             ("regression", "multi_target", ["MultiRMSEWithMissingValues"]),
         ],
     )
-    def test_tunable_losses_per_model(self, model_type, target_type, tunable_losses):
-        """Test that tunable losses are correct for each model/target combination."""
-        for loss in tunable_losses:
-            # Should not raise
+    def test_default_loss_and_losses_with_tunable_settings_are_accepted(self, model_type, target_type, accepted_losses):
+        for loss in accepted_losses:
             _validate_loss_function_tuning(
                 loss, tune_loss_function=True, model_type=model_type, target_type=target_type
             )
 
+    def test_quantile_regression_rejects_loss_tuning(self):
+        with pytest.raises(ConfigurationError, match="with settings"):
+            CatboostRegressorMother(quantiles=[0.1, 0.9], tune_loss_function=True)
 
-class TestClassifierDefaults:
-    """Test CatboostClassifierMother default parameter tuning flags."""
 
-    def test_default_tuning_flags_false(self):
-        """Test that tuning flags default to False."""
-        clf = CatboostClassifierMother(iterations=10)
-        assert clf.tune_tree_structure_type is False
-        assert clf.tune_loss_function is False
-        assert clf.tune_boosting_type is False
-        assert clf.tune_bootstrap_level is False
+class TestTuningFlagDefaults:
+    """All tune_* flags are opt-in."""
 
-    def test_tuning_flags_can_be_enabled(self):
-        """Test that tuning flags can be explicitly enabled."""
-        clf = CatboostClassifierMother(
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    def test_default_tuning_flags_false(self, model_class):
+        model = model_class(iterations=10)
+        assert model.tune_tree_structure_type is False
+        assert model.tune_loss_function is False
+        assert model.tune_boosting_type is False
+        assert model.tune_bootstrap_level is False
+
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    def test_tuning_flags_round_trip_through_get_params(self, model_class):
+        model = model_class(
             iterations=10, tune_tree_structure_type=True, tune_loss_function=True, tune_boosting_type=True
         )
-        assert clf.tune_tree_structure_type is True
-        assert clf.tune_loss_function is True
-        assert clf.tune_boosting_type is True
+        params = model.get_params()
+        model2 = model_class(**params)
+        assert model2.tune_tree_structure_type is True
+        assert model2.tune_loss_function is True
+        assert model2.tune_boosting_type is True
 
     def test_loss_function_validation_on_init(self):
-        """Test that loss function + tuning validation happens at init."""
         with pytest.raises(
             ConfigurationError, match="Cannot pass loss function with settings when tune_loss_function=True"
         ):
             CatboostClassifierMother(
-                iterations=10,
-                tune_loss_function=True,
-                loss_function="Focal:focal_alpha=0.5;focal_gamma=1.0",
+                iterations=10, tune_loss_function=True, loss_function="Focal:focal_alpha=0.5;focal_gamma=1.0"
             )
 
-    def test_logloss_default_binary_single_target(self):
-        """Test that Logloss is the default for binary single_target."""
-        clf = CatboostClassifierMother(iterations=10, model_type="classification_binary", target_type="single_target")
-        # loss_function is passed to parent CatBoost class, check through get_params
-        params = clf.get_params()
-        assert params["loss_function"] == "Logloss"
+
+class TestSearchSpaceRanges:
+    """Ranges without settings that are bad by construction."""
+
+    def test_learning_rate_range(self, X, y_binary):
+        trial = optuna.create_study().ask()
+        CatboostClassifierMother().get_hyperparameter_space(X, y_binary, trial)
+        distribution = trial.distributions["learning_rate"]
+        assert (distribution.low, distribution.high, distribution.log) == (0.001, 0.3, True)
+
+    def test_focal_ranges_are_narrow_and_gamma_strictly_positive(self, X, y_binary):
+        trial = _enqueued_trial({**_BASE_TRIAL_PARAMS, "loss_function": "Focal"})
+        params = CatboostClassifierMother(tune_loss_function=True).get_hyperparameter_space(X, y_binary, trial)
+
+        assert (trial.distributions["alpha"].low, trial.distributions["alpha"].high) == (0.1, 0.9)
+        assert (trial.distributions["gamma"].low, trial.distributions["gamma"].high) == (0.5, 3.0)
+        assert params["loss_function"].startswith("Focal:focal_alpha=")
+        # Focal trials do not combine the focal term with balanced class weights
+        assert params["auto_class_weights"] == "None"
 
 
-class TestRegressorDefaults:
-    """Test CatboostRegressorMother default parameter tuning flags."""
+class TestLossTuning:
+    """Choosing the loss vs. tuning the settings of a fixed loss."""
 
-    def test_default_tuning_flags_false(self):
-        """Test that tuning flags default to False."""
-        reg = CatboostRegressorMother(iterations=10)
-        assert reg.tune_tree_structure_type is False
-        assert reg.tune_loss_function is False
-        assert reg.tune_boosting_type is False
-        assert reg.tune_bootstrap_level is False
+    def test_classifier_chooses_between_logloss_and_focal_by_default(self, X, y_binary):
+        trial = optuna.create_study().ask()
+        CatboostClassifierMother(tune_loss_function=True).get_hyperparameter_space(X, y_binary, trial)
+        assert trial.distributions["loss_function"].choices == ("Logloss", "Focal")
 
-    def test_tuning_flags_can_be_enabled(self):
-        """Test that tuning flags can be explicitly enabled."""
-        reg = CatboostRegressorMother(
-            iterations=10, tune_tree_structure_type=True, tune_loss_function=True, tune_boosting_type=True
-        )
-        assert reg.tune_tree_structure_type is True
-        assert reg.tune_loss_function is True
-        assert reg.tune_boosting_type is True
+    def test_classifier_keeps_explicit_focal_and_tunes_its_settings(self, X, y_binary):
+        model = CatboostClassifierMother(loss_function="Focal", tune_loss_function=True)
+        trial = _enqueued_trial({**_BASE_TRIAL_PARAMS, "alpha": 0.3, "gamma": 2.5})
 
+        params = model.get_hyperparameter_space(X, y_binary, trial)
 
-class TestLearningRateRange:
-    """Test that learning rate range is narrowed."""
+        assert "loss_function" not in trial.distributions
+        assert params["loss_function"] == "Focal:focal_alpha=0.3;focal_gamma=2.5"
+        # The class weights are the user's choice when the loss is fixed
+        assert "auto_class_weights" not in params
+
+    def test_regressor_chooses_loss_and_offers_tweedie_for_non_negative_targets(self, X, y_positive):
+        trial = optuna.create_study().ask()
+        CatboostRegressorMother(tune_loss_function=True).get_hyperparameter_space(X, y_positive, trial)
+        assert trial.distributions["loss_function"].choices == ("RMSE", "MAE", "LogCosh", "Tweedie")
+
+        trial = optuna.create_study().ask()
+        CatboostRegressorMother(tune_loss_function=True).get_hyperparameter_space(X, y_positive - 10, trial)
+        assert "Tweedie" not in trial.distributions["loss_function"].choices
+
+    def test_regressor_keeps_explicit_tweedie_and_tunes_variance_power(self, X, y_positive):
+        model = CatboostRegressorMother(loss_function="Tweedie", tune_loss_function=True)
+        trial = _enqueued_trial({**_BASE_TRIAL_PARAMS, "Tweedie:variance_power": 1.3})
+
+        params = model.get_hyperparameter_space(X, y_positive, trial)
+
+        assert "loss_function" not in trial.distributions
+        assert params["loss_function"] == "Tweedie:variance_power=1.3"
 
     @pytest.mark.parametrize(
-        "X,y",
+        "model, y_name",
         [
-            (
-                pd.DataFrame(np.random.randn(100, 5)),
-                pd.Series(np.random.randn(100)),
-            ),
+            (CatboostClassifierMother(loss_function="CrossEntropy"), "y_binary"),
+            (CatboostRegressorMother(loss_function="MAE"), "y_positive"),
         ],
     )
-    def test_learning_rate_range_narrowed(self, X, y, monkeypatch):
-        """Test that learning rate lower bound is 1e-3 (not 1e-6)."""
-        # Create a mock Optuna trial that captures suggested values
-        suggested_values = {}
+    def test_set_params_enabling_incompatible_loss_tuning_raises_when_tuning(self, X, model, y_name, request):
+        # set_params skips the constructor check, so the search space checks again
+        model.set_params(tune_loss_function=True)
+        with pytest.raises(ConfigurationError, match="not yet compatible"):
+            model.get_hyperparameter_space(X, request.getfixturevalue(y_name), optuna.create_study().ask())
 
-        def mock_suggest_float(name, low, high, log=False):
-            suggested_values[name] = (low, high)
-            return low  # Return min value for determinism
+    @pytest.mark.parametrize(
+        "model, sampled_loss",
+        [
+            (CatboostClassifierMother(tune_loss_function=True), "Focal:focal_alpha=0.3;focal_gamma=2.5"),
+            (CatboostClassifierMother(loss_function="Focal", tune_loss_function=True), "Focal:focal_alpha=0.3"),
+            (CatboostRegressorMother(tune_loss_function=True), "MAE"),
+            (CatboostRegressorMother(tune_loss_function=True), "Tweedie:variance_power=1.3"),
+        ],
+    )
+    def test_sampled_loss_survives_cloning(self, model, sampled_loss):
+        # MotherTuner sets the sampled parameters, then cross-validation clones the estimator
+        candidate = clone(model).set_params(loss_function=sampled_loss)
 
-        reg = CatboostRegressorMother(iterations=10, tune_loss_function=False)
+        cloned = clone(candidate)
 
-        # Mock a trial object
-        class MockTrial:
-            number = 0
+        assert cloned.get_params()["loss_function"] == sampled_loss
+        assert cloned.tune_loss_function is True
 
-            def suggest_categorical(self, name, choices):
-                return choices[0]
+    def test_sampled_focal_loss_cross_validates(self, X, y_binary):
+        model = CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0)
+        trial = _enqueued_trial({**_BASE_TRIAL_PARAMS, "loss_function": "Focal", "alpha": 0.5, "gamma": 2.0})
+        candidate = clone(model).set_params(**model.get_hyperparameter_space(X, y_binary, trial))
 
-            def suggest_float(self, name, low, high, log=False):
-                return mock_suggest_float(name, low, high, log)
-
-            def suggest_int(self, name, low, high):
-                return low
-
-        trial = MockTrial()
-        params = reg.get_hyperparameter_space(X, y, trial)
-
-        # Check that learning rate range is narrowed
-        assert "learning_rate" in params
-        # We can't easily inspect the trial's suggested values, but we can check the params themselves
-        assert 0.001 <= params["learning_rate"] <= 0.3
+        clone(candidate).fit(X, y_binary)
 
 
-class TestFocalLossParameterRanges:
-    """Test that Focal loss parameter ranges are narrowed."""
+class TestSettingsKeptWhenNotTuned:
+    """Settings of the estimator are kept when their tune_* flag is off."""
 
-    def test_focal_alpha_range_narrowed(self):
-        """Test that focal alpha uses narrowed range (0.1-0.9, not 1e-6-0.999999)."""
-        # This test verifies the docstring and logic of suggested_params_loss
-        clf = CatboostClassifierMother(
-            iterations=10, model_type="classification_binary", target_type="single_target", tune_loss_function=True
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    def test_boosting_type_is_kept(self, X, y_binary, model_class):
+        trial = optuna.create_study().ask()
+        params = model_class(boosting_type="Ordered").get_hyperparameter_space(X, y_binary, trial)
+        assert params["boosting_type"] == "Ordered"
+        assert "boosting_type" not in trial.distributions
+
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    def test_grow_policy_is_kept(self, X, y_binary, model_class):
+        trial = optuna.create_study().ask()
+        params = model_class(grow_policy="Lossguide").get_hyperparameter_space(X, y_binary, trial)
+        assert params["grow_policy"] == "Lossguide"
+        assert params["boosting_type"] == "Plain"
+        assert "max_leaves" in trial.distributions
+        assert "grow_policy" not in trial.distributions
+
+
+class TestAdditionalDefaultParameters:
+    """One starting configuration per option of every enabled tune_* flag."""
+
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    def test_no_starts_without_flags(self, model_class):
+        assert model_class().additional_default_parameters() == []
+
+    @pytest.mark.parametrize(
+        "flags, expected_overrides",
+        [
+            (
+                {"tune_tree_structure_type": True},
+                [{"grow_policy": "Depthwise"}, {"grow_policy": "Lossguide", "max_leaves": 31}],
+            ),
+            ({"tune_boosting_type": True}, [{"grow_policy": "SymmetricTree", "boosting_type": "Ordered"}]),
+            (
+                {"tune_bootstrap_level": True},
+                [
+                    {"bootstrap_type": "Bayesian", "bagging_temperature": 1.0},
+                    {"bootstrap_type": "Bernoulli", "subsample": 0.66},
+                ],
+            ),
+            ({"tune_loss_function": True}, [{"loss_function": "Focal", "alpha": 0.5, "gamma": 2.0}]),
+        ],
+    )
+    def test_classifier_starts_per_flag(self, flags, expected_overrides):
+        model = CatboostClassifierMother(**flags)
+        defaults = model.default_parameters(prefix="clf__")
+
+        starts = model.additional_default_parameters(prefix="clf__")
+
+        expected = [{**defaults, **{"clf__" + k: v for k, v in o.items()}} for o in expected_overrides]
+        assert starts == expected
+
+    def test_regressor_loss_starts(self):
+        defaults = CatboostRegressorMother().default_parameters()
+        starts = CatboostRegressorMother(tune_loss_function=True).additional_default_parameters()
+        assert starts == [{**defaults, "loss_function": "MAE"}, {**defaults, "loss_function": "LogCosh"}]
+
+        fixed = CatboostRegressorMother(loss_function="Tweedie", tune_loss_function=True)
+        assert fixed.additional_default_parameters() == [
+            {**defaults, "loss_function": "Tweedie", "Tweedie:variance_power": 1.5}
+        ]
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            CatboostClassifierMother(model_type="classification_multiclass", tune_loss_function=True),
+            CatboostClassifierMother(target_type="multi_target", tune_loss_function=True),
+            CatboostRegressorMother(target_type="multi_target", tune_loss_function=True),
+        ],
+    )
+    def test_no_loss_starts_without_alternative_loss(self, model):
+        assert model.additional_default_parameters() == []
+
+    @pytest.mark.parametrize(
+        "model, y_name",
+        [
+            (
+                CatboostClassifierMother(
+                    tune_tree_structure_type=True,
+                    tune_boosting_type=True,
+                    tune_bootstrap_level=True,
+                    tune_loss_function=True,
+                ),
+                "y_binary",
+            ),
+            (
+                CatboostRegressorMother(
+                    tune_tree_structure_type=True,
+                    tune_boosting_type=True,
+                    tune_bootstrap_level=True,
+                    tune_loss_function=True,
+                ),
+                "y_positive",
+            ),
+            (CatboostRegressorMother(loss_function="Tweedie", tune_loss_function=True), "y_positive"),
+        ],
+    )
+    def test_every_start_lies_in_the_search_space(self, X, model, y_name, request):
+        y = request.getfixturevalue(y_name)
+        study = optuna.create_study()
+        for start in model.additional_default_parameters():
+            study.enqueue_trial(start)
+            trial = study.ask()
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")  # Optuna warns about enqueued values outside the space
+                model.get_hyperparameter_space(X, y, trial)
+            # Every sampled parameter takes the value of the start
+            assert all(start[name] == value for name, value in trial.params.items()), (start, trial.params)
+            study.tell(trial, 0.0)
+
+    def test_pipeline_completes_step_starts_with_all_defaults(self):
+        pipeline = PipelineWithHyperparameterRooting(
+            [("first", CatboostRegressorMother()), ("model", CatboostClassifierMother(tune_loss_function=True))]
+        )
+        defaults = pipeline.default_parameters()
+
+        starts = pipeline.additional_default_parameters()
+
+        assert starts == [{**defaults, "model__loss_function": "Focal", "model__alpha": 0.5, "model__gamma": 2.0}]
+
+
+class TestMotherTunerEnqueuesStarts:
+    """MotherTuner evaluates the default parameters first and the extra starts afterwards."""
+
+    def test_starts_are_evaluated_after_the_defaults(self, X, y_binary):
+        model = CatboostClassifierMother(
+            tune_tree_structure_type=True, tune_loss_function=True, iterations=5, verbose=0, thread_count=1
+        )
+        starts = model.additional_default_parameters()
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=1 + len(starts), n_startup_trials=10)
+
+        tuner.optimize(model, X=X, y=y_binary, cross_validation=KFold(n_splits=2))
+
+        trials = tuner.study.trials
+        assert trials[0].params["loss_function"] == "Logloss"
+        assert "grow_policy" in trials[0].params and trials[0].params["grow_policy"] == "SymmetricTree"
+        assert [t.params.get("grow_policy") for t in trials[1:]] == ["Depthwise", "Lossguide", "SymmetricTree"]
+        assert trials[2].params["max_leaves"] == 31
+        assert trials[3].params["loss_function"] == "Focal"
+        assert (trials[3].params["alpha"], trials[3].params["gamma"]) == (0.5, 2.0)
+
+    def test_user_defaults_switch_off_estimator_starts(self, X, y_binary):
+        model = CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0, thread_count=1)
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10, seed=0)
+
+        tuner.optimize(
+            model,
+            X=X,
+            y=y_binary,
+            cross_validation=KFold(n_splits=2),
+            default_parameters={"learning_rate": 0.1, "loss_function": "Logloss"},
         )
 
-        # Verify the classifier is configured to tune loss function
-        assert clf.tune_loss_function is True
-
-        # The actual range narrowing happens in suggested_params_loss,
-        # which calls trial.suggest_float(prefix + "alpha", 0.1, 0.9)
-        # This is validated through unit tests with mock trials
-
-    def test_suggested_params_loss_method_exists(self):
-        """Test that suggested_params_loss method is properly implemented."""
-        clf = CatboostClassifierMother(iterations=10)
-        assert hasattr(clf, "suggested_params_loss")
-        assert callable(clf.suggested_params_loss)
+        assert tuner.study.trials[0].params["learning_rate"] == 0.1
+        assert tuner.study.trials[1].params.get("alpha") != 0.5
 
 
-class TestDefaultParametersExtension:
-    """Test that default_parameters returns consistent, sensible defaults."""
+class TestGaussianProcessDepth:
+    """GP CatBoost tunes max_depth in the data-size dependent range of the other CatBoost models."""
 
-    def test_classifier_default_parameters(self):
-        """Test that classifier default parameters are sensible."""
-        clf = CatboostClassifierMother(iterations=10)
-        defaults = clf.default_parameters()
+    def test_max_depth_is_tuned_in_data_size_range(self, X, y_positive):
+        trial = optuna.create_study().ask()
+        params = CatboostGaussianProcessRegressorMother().get_hyperparameter_space(X, y_positive, trial)
 
-        assert defaults["learning_rate"] == 0.03
-        assert defaults["bootstrap_type"] == "MVS"
-        assert defaults["grow_policy"] == "SymmetricTree"
-        assert defaults["boosting_type"] == "Plain"
-        assert defaults["max_depth"] == 6
-        assert defaults["loss_function"] == "Logloss"
+        min_depth, max_depth = ml_utils.calc_range_tree_depth(X)
+        assert (trial.distributions["max_depth"].low, trial.distributions["max_depth"].high) == (min_depth, max_depth)
+        assert min_depth <= params["max_depth"] <= max_depth
 
-    def test_regressor_default_parameters(self):
-        """Test that regressor default parameters are sensible."""
-        reg = CatboostRegressorMother(iterations=10)
-        defaults = reg.default_parameters()
+    def test_max_depth_default_is_the_sampler_default(self):
+        assert CatboostGaussianProcessRegressorMother().default_parameters()["max_depth"] == 6
+        assert CatboostGaussianProcessRegressorMother().additional_default_parameters() == []
 
-        assert defaults["learning_rate"] == 0.03
-        assert defaults["bootstrap_type"] == "MVS"
-        assert defaults["grow_policy"] == "SymmetricTree"
-        assert defaults["boosting_type"] == "Plain"
-        assert defaults["max_depth"] == 6
-        assert defaults["loss_function"] == "RMSE"
-
-
-class TestParameterConsistency:
-    """Test that get_params/set_params work correctly with new defaults."""
-
-    def test_classifier_get_set_params(self):
-        """Test that classifier parameters round-trip correctly."""
-        clf = CatboostClassifierMother(
-            iterations=10,
-            tune_tree_structure_type=True,
-            tune_loss_function=True,
-            tune_boosting_type=True,
+    def test_tuned_max_depth_reaches_the_sampler(self, X, y_positive):
+        model = CatboostGaussianProcessRegressorMother(samples=2, iterations=20, prior_iterations=5)
+        trial = FixedTrial(
+            {
+                "learning_rate": 0.1,
+                "max_depth": 3,
+                "prior_iterations": 5,
+                "sigma": 0.1,
+                "delta": 0.0,
+                "random_score_type": "Gumbel",
+            }
         )
-
-        params = clf.get_params()
-        assert params["tune_tree_structure_type"] is True
-        assert params["tune_loss_function"] is True
-        assert params["tune_boosting_type"] is True
-
-        # Create new instance with these params
-        clf2 = CatboostClassifierMother(**params)
-        assert clf2.tune_tree_structure_type is True
-        assert clf2.tune_loss_function is True
-        assert clf2.tune_boosting_type is True
-
-    def test_regressor_get_set_params(self):
-        """Test that regressor parameters round-trip correctly."""
-        reg = CatboostRegressorMother(
-            iterations=10,
-            tune_tree_structure_type=True,
-            tune_loss_function=True,
-        )
-
-        params = reg.get_params()
-        assert params["tune_tree_structure_type"] is True
-        assert params["tune_loss_function"] is True
-
-        # Create new instance with these params
-        reg2 = CatboostRegressorMother(**params)
-        assert reg2.tune_tree_structure_type is True
-        assert reg2.tune_loss_function is True
+        candidate = clone(model).set_params(**model.get_hyperparameter_space(X, y_positive, trial))
+        assert candidate.gp_params["max_depth"] == 3
