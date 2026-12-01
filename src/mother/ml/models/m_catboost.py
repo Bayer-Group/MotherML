@@ -1755,6 +1755,9 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         predictions = np.asarray(self.predict(X)).reshape(len(X.index), -1)
         # Probability of every label being 1
         probabilities = np.asarray(self.predict_proba(X)).reshape(len(X.index), -1)
+        if predictions.shape[1] == 1 and probabilities.shape[1] == 2:
+            # For a single label CatBoost returns the probabilities of both classes, [P(0), P(1)]
+            probabilities = probabilities[:, 1:]
         frames = []
         for idx in range(probabilities.shape[1]):
             prefix = f"target_{idx}_"

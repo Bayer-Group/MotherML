@@ -240,6 +240,22 @@ class TestCatboostClassifierModels(unittest.TestCase):
             # The entropy of a single label is at most ln 2
             self.assertTrue((result[f"target_{i}_total_uncertainty"] <= np.log(2) + 1e-12).all())
 
+    def test_CatboostMultiTargetBinaryClassifier_predict_uncertainty_single_label(self) -> None:
+        """A single label column: CatBoost returns [P(0), P(1)], which must not be read as two labels."""
+        y_single = self.y_multi_target[["target_1"]]
+        model = CatboostClassifierMother(target_type="multi_target", iterations=50, learning_rate=0.1, verbose=0).fit(
+            self.X_multi_target, y_single
+        )
+
+        result = model.predict_uncertainty(self.X_multi_target)
+
+        names = ["pred", "proba_0", "proba_1", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+        self.assertEqual(list(result.columns), [f"target_0_{name}" for name in names])
+        np.testing.assert_array_equal(result["target_0_pred"], np.asarray(model.predict(self.X_multi_target)).ravel())
+        np.testing.assert_allclose(result["target_0_proba_1"], model.predict_proba(self.X_multi_target)[:, 1])
+        np.testing.assert_allclose(result["target_0_proba_0"] + result["target_0_proba_1"], 1.0)
+        self.assertTrue(result["target_0_total_uncertainty"].notna().all())
+
     def test_CatboostMultiTargetBinaryClassifier_predict_uncertainty_for_opt(self) -> None:
         """For several labels the optimization score is the highest knowledge uncertainty over the labels."""
         model = CatboostClassifierMother(target_type="multi_target", iterations=50, learning_rate=0.1, verbose=0).fit(
