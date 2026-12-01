@@ -458,8 +458,9 @@ def get_virtual_prediction(
     Returns
     -------
     pd.DataFrame or tuple[pd.DataFrame, np.ndarray]
-        For ``CatBoostRegressor`` and ``CatBoostClassifier``: a DataFrame with columns
-        ``mean_predictions``, ``knowledge_uncertainty``, ``data_uncertainty``, ``total_uncertainty``.
+        For ``CatBoostRegressor``: a DataFrame with columns ``mean_predictions``, ``knowledge_uncertainty``,
+        ``data_uncertainty``, ``total_uncertainty``. For ``CatBoostClassifier`` the same columns without
+        ``mean_predictions``, which classifiers do not report.
 
         For ``CatBoostRanker``: a tuple ``(uncertainty_df, raw_scores)`` where
         ``uncertainty_df`` has the same columns as above and ``raw_scores`` is a float
@@ -576,7 +577,6 @@ def get_virtual_prediction(
 
         return pd.DataFrame(
             {
-                "mean_predictions": None,
                 "knowledge_uncertainty": knowledge_uncertainty,
                 "data_uncertainty": data_uncertainty,
                 "total_uncertainty": total_uncertainty,

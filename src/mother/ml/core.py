@@ -11,8 +11,8 @@ from sklearn import pipeline as skl_pipe
 module_logger = logging.getLogger(__name__)
 
 # Fields produced by predict_uncertainty for every target. Order mirrors the single-target schema.
-# For regression: all fields
-# For classification: mean_predictions is omitted (it's for ensemble regression means only)
+# Classifiers have no mean_predictions (an ensemble mean of a regression target); their class probabilities
+# are reported in proba_* columns instead.
 _UNCERTAINTY_SCHEMA = ("pred", "mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 _UNCERTAINTY_SCHEMA_CLASSIFIER = ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 
@@ -117,11 +117,13 @@ class AbstractMotherPipeline(ABC):
             # Ensemble means and uncertainty fields remain unset to match the single-target contract.
             pred_array = np.asarray(pred_res)
             n_targets = pred_array.shape[1]
+            # Same classifier test as for the probabilities below
+            schema = _UNCERTAINTY_SCHEMA_CLASSIFIER if hasattr(self, "predict_proba") else _UNCERTAINTY_SCHEMA
             pred_res = pd.DataFrame(
                 {
                     f"target_{i}_{field}": (pred_array[:, i] if field == "pred" else None)
                     for i in range(n_targets)
-                    for field in _UNCERTAINTY_SCHEMA
+                    for field in schema
                 }
             )
 
@@ -133,10 +135,8 @@ class AbstractMotherPipeline(ABC):
             )
             model_predictions_proba = self.predict_proba(X)  # type: ignore[attr-defined]
             if hasattr(model_predictions_proba, "shape") and len(model_predictions_proba.shape) == 2:
-                # For classifiers, mean_predictions is NOT included in the output.
-                # Remove it if it was added by the fallback above.
-                if "mean_predictions" in pred_res.columns:
-                    pred_res = pred_res.drop(columns=["mean_predictions"])
+                # Classifiers have no mean_predictions; the class probabilities follow in proba_* columns
+                pred_res = pred_res.drop(columns=["mean_predictions"], errors="ignore")
 
                 n_classes = model_predictions_proba.shape[1]
                 prediction_columns_proba = [f"proba_{i}" for i in range(n_classes)]

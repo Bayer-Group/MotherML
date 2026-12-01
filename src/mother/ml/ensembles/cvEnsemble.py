@@ -321,7 +321,6 @@ class CVEnsembleClassifierMother(ABC, MetaEstimatorMixin, ClassifierMixin, BaseE
             {
                 "pred": ensemble_pred,
                 **{f"proba_{i}": ensemble_probas[:, i] for i in range(ensemble_probas.shape[1])},
-                "mean_predictions": None,  # intentionally unset for classifier
                 "knowledge_uncertainty": knowledge_uncertainty,
                 "data_uncertainty": data_uncertainty,
                 "total_uncertainty": total_uncertainty,

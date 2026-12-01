@@ -66,12 +66,11 @@ class TestCatboostClassifierModels(unittest.TestCase):
 
         # Check standard uncertainty columns
         self.assertIn("knowledge_uncertainty", uncertainty_df.columns)
-        self.assertIn("mean_predictions", uncertainty_df.columns)
         self.assertIn("pred", uncertainty_df.columns)
         np.testing.assert_array_equal(uncertainty_df["pred"].to_numpy(), y_pred.ravel())
         self.assertTrue((uncertainty_df["knowledge_uncertainty"] >= 0).all())
-        # For classifiers, mean_predictions is intentionally None
-        self.assertTrue(uncertainty_df["mean_predictions"].isna().all())
+        # Classifiers report no mean_predictions; the probabilities are in proba_*
+        self.assertNotIn("mean_predictions", uncertainty_df.columns)
 
         # Check probability columns (2 classes for binary)
         self.assertIn("proba_0", uncertainty_df.columns)

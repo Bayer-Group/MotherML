@@ -294,7 +294,8 @@ Own models can be registered with the `@ml.register_model` decorator; see the
 
 Models that support it implement `predict_uncertainty`, which returns one table with the same columns for every backend:
 `pred`, `mean_predictions`, `knowledge_uncertainty` (epistemic: lack of similar training data),
-`data_uncertainty` (aleatoric: noise in the labels) and `total_uncertainty`. Columns a model does not estimate are left empty.
+`data_uncertainty` (aleatoric: noise in the labels) and `total_uncertainty`. Classifiers report no `mean_predictions`;
+their class probabilities follow `pred` as `proba_0`, `proba_1`, …. Columns a model does not estimate are left empty.
 
 ```python
 uncertainty_model = ml.CatboostRegressorMother(
@@ -359,7 +360,18 @@ The ensemble model can be used for predictions, i.e. with `predict_uncertainty()
 ```python
 from mother.ml.ensembles.cvEnsemble import EnsembleAverageUncertaintyClassifier
 
-ensemble = EnsembleAverageUncertaintyClassifier(estimators=estimator_dict["estimators"])
+classifier = ml.CatboostClassifierMother(target_type="single_target", logging_level="Silent", iterations=100)
+classes = pd.Series([0, 1, 0, 1, 0, 1], name="class")
+_, classifier_dict = mother_takes_care.mother_cv(
+    estimator=classifier,
+    X=features,
+    y=classes,
+    groups=groups,
+    cv=cv,
+    return_estimators=True,
+)
+
+ensemble = EnsembleAverageUncertaintyClassifier(estimators=classifier_dict["estimators"])
 ensemble_prediction = ensemble.predict_uncertainty(X=features)
 ```
 

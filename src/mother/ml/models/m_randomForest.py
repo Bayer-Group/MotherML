@@ -1,8 +1,10 @@
 import logging
+import threading
 from typing import Any, Literal, Optional, Union
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from optuna.trial import Trial
 from quantile_forest import RandomForestQuantileRegressor
 from scipy.special import xlogy
@@ -192,22 +194,35 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
         Returns:
             pd.DataFrame: For a single target the columns ``pred``, ``proba_<class index>``,
             ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``.
-            (``mean_predictions`` is omitted for classifiers.)
+            Classifiers report no ``mean_predictions``. The ``proba_<i>`` columns follow ``classes_``.
             For several target columns the same columns per target with the prefix ``target_<idx>_``.
         """
         check_is_fitted(self)
         index = X.index if isinstance(X, pd.DataFrame) else None
-
-        forest_proba = self.predict_proba(X)
-        forest_proba = forest_proba if isinstance(forest_proba, list) else [forest_proba]
         X_validated = self._validate_X_predict(X)
-        data_uncertainty = [np.zeros(len(proba)) for proba in forest_proba]
-        for tree in self.estimators_:
+        n_classes = self.n_classes_ if isinstance(self.n_classes_, list) else [self.n_classes_]
+
+        # One pass over the trees for both components: the forest probabilities are the mean of the tree
+        # probabilities (as in predict_proba), the data uncertainty the mean of the tree entropies.
+        proba_sums = [np.zeros((X_validated.shape[0], k)) for k in n_classes]
+        entropy_sums = [np.zeros(X_validated.shape[0]) for _ in n_classes]
+        lock = threading.Lock()
+
+        def accumulate(tree: Any) -> None:
             tree_proba = tree.predict_proba(X_validated, check_input=False)
             tree_proba = tree_proba if isinstance(tree_proba, list) else [tree_proba]
-            for target_idx, proba in enumerate(tree_proba):
-                data_uncertainty[target_idx] += _entropy(proba)
-        data_uncertainty = [values / len(self.estimators_) for values in data_uncertainty]
+            tree_entropy = [_entropy(proba) for proba in tree_proba]
+            with lock:
+                for target_idx, proba in enumerate(tree_proba):
+                    proba_sums[target_idx] += proba
+                    entropy_sums[target_idx] += tree_entropy[target_idx]
+
+        Parallel(n_jobs=self.n_jobs, verbose=self.verbose, require="sharedmem")(
+            delayed(accumulate)(tree) for tree in self.estimators_
+        )
+        n_trees = len(self.estimators_)
+        forest_proba = [proba_sum / n_trees for proba_sum in proba_sums]
+        data_uncertainty = [entropy_sum / n_trees for entropy_sum in entropy_sums]
         total_uncertainty = [_entropy(proba) for proba in forest_proba]
         # The difference is a mutual information and only negative through rounding.
         knowledge_uncertainty = [
@@ -217,43 +232,16 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
         if uncertainty_for_opt:
             return pd.DataFrame({"knowledge_uncertainty": np.max(knowledge_uncertainty, axis=0)}, index=index)
 
-        # Derive predictions from cached probabilities using argmax instead of calling predict() again.
-        # This avoids a third full forest traversal (after predict_proba and tree entropies).
-        # For multi-output: self.classes_ is a list of class arrays
-        # For single-output: self.classes_ is a 1D array
-        is_multioutput = isinstance(self.classes_, list)
-
-        predictions_list = []
-        for target_idx, proba in enumerate(forest_proba):
-            # Get the classes for this target
-            classes = self.classes_[target_idx] if is_multioutput else self.classes_
-            pred = classes[np.argmax(proba, axis=1)]
-            predictions_list.append(pred)
-
+        classes = self.classes_ if isinstance(self.classes_, list) else [self.classes_]
         frames = []
         for target_idx, proba in enumerate(forest_proba):
             prefix = "" if len(forest_proba) == 1 else f"target_{target_idx}_"
-
-            # Add prediction column
-            frames.append(pd.DataFrame({f"{prefix}pred": predictions_list[target_idx]}, index=index))
-
-            # Add probability columns, aligned to the complete class set.
-            # For multi-output folds that lack a class (e.g. classes [1, 2] not [0, 1, 2]),
-            # fill missing classes with zero before assigning column names.
-            classes = self.classes_[target_idx] if is_multioutput else self.classes_
-            proba_aligned = np.zeros((len(proba), len(classes)))
-            # proba.shape[1] is the number of classes in this fold (may be < len(classes))
-            proba_aligned[:, : proba.shape[1]] = proba
-
-            proba_df = pd.DataFrame(
-                proba_aligned, index=index, columns=[f"{prefix}proba_{i}" for i in range(len(classes))]
-            )
-            frames.append(proba_df)
-
-            # Add uncertainty columns
+            # Probability columns are positional in classes_ of this fit; mother_cv aligns them across folds
             frames.append(
                 pd.DataFrame(
                     {
+                        f"{prefix}pred": classes[target_idx][np.argmax(proba, axis=1)],
+                        **{f"{prefix}proba_{i}": proba[:, i] for i in range(proba.shape[1])},
                         f"{prefix}knowledge_uncertainty": knowledge_uncertainty[target_idx],
                         f"{prefix}data_uncertainty": data_uncertainty[target_idx],
                         f"{prefix}total_uncertainty": total_uncertainty[target_idx],

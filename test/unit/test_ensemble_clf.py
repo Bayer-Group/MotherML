@@ -463,11 +463,12 @@ class TestEnsembleClassifierPredictions:
             "pred",
             "proba_0",
             "proba_1",
-            "mean_predictions",
             "knowledge_uncertainty",
             "data_uncertainty",
             "total_uncertainty",
         }.issubset(result.columns)
+        # Classifiers report no mean_predictions; the probabilities are in proba_*
+        assert "mean_predictions" not in result.columns
         assert len(result) == len(X)
         assert result.index.equals(X.index)
         np.testing.assert_allclose(

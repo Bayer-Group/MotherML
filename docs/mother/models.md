@@ -181,14 +181,23 @@ Starting with the 1.0.1 release line, model wrappers expose a more consistent pr
 - `predict(...)` returns aligned outputs across model backends.
 - `predict_uncertainty(...)` provides uncertainty outputs for models that support it.
 
-For regression models with uncertainty support, output columns follow a common naming pattern:
+`predict_uncertainty(X)` returns a DataFrame with the same index as `X` and these columns:
 
-- `prediction`
-- `uncertainty_data`
-- `uncertainty_knowledge`
-- `uncertainty_total`
+| Model type | Columns |
+|---|---|
+| Regressors | `pred`, `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
+| Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 
-Depending on model capabilities, one or more uncertainty columns can be present. The returned DataFrame keeps index alignment with the input rows to make downstream merging and analysis robust.
+Classifiers report no `mean_predictions`; their class probabilities are in the `proba_<i>` columns, positional in
+`classes_`. For several targets every column gets the prefix `target_<idx>_`. Uncertainty columns a model does not
+estimate are left empty.
+
+With `uncertainty_for_opt=True`, models return a DataFrame with a single uncertainty column for active learning and
+Bayesian optimization: `knowledge_uncertainty` where the model can separate it, otherwise `total_uncertainty`.
+
+`mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
+trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that
+output contains no predictions.
 
 !!! note
 

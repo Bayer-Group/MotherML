@@ -3709,7 +3709,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
 
         For multi-label classification, ``pred`` and deterministic probabilities from
         ``predict_proba`` are reported per label as ``target_{i}_pred`` /
-        ``proba_target_{i}``. ``mean_predictions`` is unset for classifiers. The
+        ``proba_target_{i}``. Classifiers report no ``mean_predictions``. The
         uncertainty columns are calculated from MC-dropout samples and sum the per-label
         Bernoulli entropies and mutual information; these are marginal-label summaries,
         not joint-label entropy, so they stay single columns that describe all labels
@@ -3733,7 +3733,6 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
                   deterministic class probabilities, positional in ``classes_`` order — then the
                   terms below):
                     - ``'pred'``: Predicted class label (from deterministic softmax, consistent with predict()).
-                    - ``'mean_predictions'``: Unset (``None``) for classifiers.
                     - Multi-label probabilities: deterministic per-label probabilities
                       from ``predict_proba``, reported as ``proba_target_{i}``.
                     - ``'knowledge_uncertainty'``: Epistemic uncertainty — mutual
@@ -3794,8 +3793,8 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results_dict: Dict[str, Any] = {}
             for i in range(n_labels):
                 results_dict[f"target_{i}_pred"] = _prepare_for_dataframe(pred[:, i])
-            # NOTE: mean_predictions is NOT included for classifiers (not in uncertainty output).
-            # Probabilities are reported separately as proba_target_{i} for compatibility with mother_cv.
+            # Classifiers report no mean_predictions. Probabilities are reported separately as
+            # proba_target_{i} for compatibility with mother_cv.
             for i in range(n_labels):
                 results_dict[f"proba_target_{i}"] = _prepare_for_dataframe(deterministic_probs[:, i])
 
@@ -3824,7 +3823,6 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results_dict = {
                 "pred": _prepare_for_dataframe(pred),
                 **{f"proba_{i}": proba[f"proba_{i}"] for i in range(proba.shape[1])},
-                # NOTE: mean_predictions is NOT included for classifiers (not in uncertainty output).
                 "knowledge_uncertainty": knowledge_uncertainty,
                 "data_uncertainty": data_uncertainty,
                 "total_uncertainty": total_uncertainty,

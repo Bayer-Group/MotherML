@@ -18,6 +18,7 @@ from typing import (
 )
 
 import catboost
+import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import sklearn
@@ -693,6 +694,48 @@ def get_feature_importance(
     return feature_importance_data[feature_importance_data["Importances"] >= lowest_importance].style.pipe(make_pretty)
 
 
+def _align_proba_columns_to_classes(
+    predictions: pd.DataFrame, estimator: Any, y: Union[pd.Series, pd.DataFrame]
+) -> pd.DataFrame:
+    """
+    Move the positional ``proba_<i>`` columns of one CV fold to the positions of their classes in the complete target.
+
+    ``proba_<i>`` (``target_<t>_proba_<i>`` for several targets) refers to ``classes_[i]`` of the model fitted on
+    the fold. If a fold lacks a class, the same column name would refer to different classes in different folds.
+    Each column is therefore renamed to the position of its class among all classes of ``y``, and classes the fold
+    did not see get probability 0.
+    """
+    fold_classes = getattr(estimator, "classes_", None)
+    if fold_classes is None:
+        return predictions
+    y_frame = y if isinstance(y, pd.DataFrame) else y.to_frame()
+    per_target = fold_classes if isinstance(fold_classes, list) else [fold_classes]
+    if len(per_target) != y_frame.shape[1]:
+        return predictions
+
+    for target_idx, classes in enumerate(per_target):
+        prefix = "" if len(per_target) == 1 else f"target_{target_idx}_"
+        columns = [f"{prefix}proba_{i}" for i in range(len(classes))]
+        if not set(columns) <= set(predictions.columns):
+            continue
+        all_classes = np.unique(y_frame.iloc[:, target_idx].dropna().to_numpy())
+        if len(all_classes) == len(classes):
+            continue
+        position = {label: j for j, label in enumerate(all_classes)}
+        if not all(label in position for label in classes):
+            module_logger.warning("Classes of the fold model are not among the target classes; proba columns kept.")
+            continue
+        aligned = pd.DataFrame(
+            0.0, index=predictions.index, columns=[f"{prefix}proba_{j}" for j in range(len(all_classes))]
+        )
+        for column, label in zip(columns, classes):
+            aligned[f"{prefix}proba_{position[label]}"] = predictions[column].to_numpy()
+        insert_at = predictions.columns.get_loc(columns[0])
+        rest = predictions.drop(columns=columns)
+        predictions = pd.concat([rest.iloc[:, :insert_at], aligned, rest.iloc[:, insert_at:]], axis=1)
+    return predictions
+
+
 @overload
 def mother_cv(
     estimator: Union[ml.PipelineWithHyperparameterRooting, ml.AbstractMotherPipeline],
@@ -845,6 +888,16 @@ def mother_cv(
     # Validate estimator type early
     if not isinstance(estimator, (ml.PipelineWithHyperparameterRooting, ml.AbstractMotherPipeline)):
         raise ValueError("Estimator must be a PipelineWithHyperparameterRooting or AbstractMotherPipeline")
+    # Uncertainty-only output has no predictions; its single column would be reported as the prediction
+    uncertainty_for_opt_keys = [
+        key for key, value in kwargs.items() if key.split("__")[-1] == "uncertainty_for_opt" and value
+    ]
+    if uncertainty_for_opt_keys:
+        raise ValueError(
+            f"mother_cv does not support {uncertainty_for_opt_keys[0]}=True: the uncertainty-only output contains "
+            "no predictions. Call predict_uncertainty(X, uncertainty_for_opt=True) on the fitted estimators instead "
+            "(e.g. from return_estimators=True)."
+        )
 
     prediction_columns: List[str] = mother_utils.get_names(data=y)
 
@@ -913,6 +966,11 @@ def mother_cv(
                 "Keeping predict_uncertainty output columns as returned: got %s columns for %s targets.",
                 intermediate_performance_data.shape[1],
                 len(prediction_columns),
+            )
+
+        if is_classifier(val_estimator):
+            intermediate_performance_data = _align_proba_columns_to_classes(
+                intermediate_performance_data, val_estimator, y
             )
 
         module_logger.debug("The prefix is being added to the column names for the prediction columns")

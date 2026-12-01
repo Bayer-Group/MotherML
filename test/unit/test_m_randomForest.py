@@ -648,4 +648,76 @@ def test_classifier_predict_uncertainty_through_pipeline_and_mother_cv():
         pipeline, X=X, y=pd.Series(y, index=X.index), cv=KFold(n_splits=2, shuffle=True, random_state=0)
     )
     assert cv_table.shape[0] == X.shape[0]
-    assert cv_table.filter(like="knowledge_uncertainty").notna().all().all()
+    assert "pred_knowledge_uncertainty" in cv_table.columns
+    assert cv_table["pred_knowledge_uncertainty"].notna().all()
+
+
+def test_classifier_predict_uncertainty_uses_a_single_forest_pass(monkeypatch):
+    X, y = _classification_data(n_classes=3)
+    clf = RandomForestClassifierMother(n_estimators=10, min_samples_leaf=3, random_state=SEED).fit(X, y)
+    expected = clf.predict_proba(X)
+    # The probabilities come from the same pass over the trees as the tree entropies
+    monkeypatch.setattr(clf, "predict_proba", lambda *args, **kwargs: pytest.fail("second forest pass"))
+
+    result = clf.predict_uncertainty(X)
+
+    np.testing.assert_allclose(result[[f"proba_{i}" for i in range(3)]], expected)
+
+
+def test_classifier_predict_uncertainty_parallel_matches_serial():
+    X, y = _classification_data(n_classes=3)
+    serial = RandomForestClassifierMother(n_estimators=10, min_samples_leaf=3, random_state=SEED).fit(X, y)
+    parallel = clone(serial).set_params(n_jobs=2).fit(X, y)
+
+    pd.testing.assert_frame_equal(serial.predict_uncertainty(X), parallel.predict_uncertainty(X), atol=1e-12)
+
+
+def _data_with_class_missing_in_second_half():
+    """Labels 5, 7, 9; label 7 only occurs in the first half, so KFold(2) trains one fold without it."""
+    rng = np.random.default_rng(SEED)
+    X = pd.DataFrame(rng.normal(size=(40, 3)), columns=["a", "b", "c"])
+    y = pd.Series(np.r_[np.tile([5, 7, 9], 7)[:20], np.tile([5, 9], 10)], index=X.index, name="y")
+    return X, y
+
+
+def test_mother_cv_aligns_proba_columns_to_all_classes():
+    X, y = _data_with_class_missing_in_second_half()
+    clf = RandomForestClassifierMother(n_estimators=10, random_state=SEED)
+
+    cv_table = mother_cv(clf, X=X, y=y, cv=KFold(n_splits=2))
+
+    # The fold tested on the first half was trained on the second half, which lacks label 7 (position 1)
+    fold_model = clone(clf).fit(X.iloc[20:], y.iloc[20:])
+    first_half = cv_table.set_index("test_index").loc[range(20)]
+    expected = fold_model.predict_proba(X.iloc[:20])
+    np.testing.assert_allclose(first_half["pred_proba_0"].astype(float), expected[:, 0])
+    np.testing.assert_allclose(first_half["pred_proba_1"].astype(float), 0.0)
+    np.testing.assert_allclose(first_half["pred_proba_2"].astype(float), expected[:, 1])
+    proba = cv_table[["pred_proba_0", "pred_proba_1", "pred_proba_2"]].astype(float)
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0)
+
+
+def test_mother_cv_aligns_proba_columns_per_target():
+    X, y_first = _data_with_class_missing_in_second_half()
+    y = pd.DataFrame({"y": y_first, "z": np.arange(len(X)) % 2}, index=X.index)
+    clf = RandomForestClassifierMother(n_estimators=10, random_state=SEED)
+
+    cv_table = mother_cv(clf, X=X, y=y, cv=KFold(n_splits=2))
+
+    first_half = cv_table.set_index("test_index").loc[range(20)]
+    np.testing.assert_allclose(first_half["pred_target_0_proba_1"].astype(float), 0.0)
+    assert {"pred_target_0_proba_2", "pred_target_1_proba_0", "pred_target_1_proba_1"} <= set(cv_table.columns)
+    assert "pred_target_1_proba_2" not in cv_table.columns
+
+
+@pytest.mark.parametrize("pipeline", [False, True])
+def test_mother_cv_rejects_uncertainty_for_opt(pipeline):
+    X, y = _classification_data(n_classes=2)
+    estimator = RandomForestClassifierMother(n_estimators=5, random_state=SEED)
+    kwargs = {"uncertainty_for_opt": True}
+    if pipeline:
+        estimator = PipelineWithHyperparameterRooting([("ml_model", estimator)])
+        kwargs = {"ml_model__uncertainty_for_opt": True}
+
+    with pytest.raises(ValueError, match="uncertainty_for_opt=True"):
+        mother_cv(estimator, X=X, y=pd.Series(y, index=X.index), cv=KFold(n_splits=2), **kwargs)
