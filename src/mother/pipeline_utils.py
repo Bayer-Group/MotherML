@@ -807,8 +807,10 @@ def mother_cv(
         the default parameters to be passed to the tuner
     additional_default_parameters
         optional list of additional starting parameter configurations to pass to the tuner.
-        If not provided, additional configurations are collected from estimator.additional_default_parameters()
-        for nested cross-validation (when tuner is provided)
+        If None, the tuner derives them from estimator.additional_default_parameters(), but only when
+        neither default_parameters nor a custom hyperparameter_space_function is given (estimator-derived
+        starts lie in the estimator's own search space and may not fit a custom one)
+    prediction_prefix
         the prefix added to the column names of the model predictions
     return_estimators:
         If True, return a tuple (performance_data, estimators_dict) containing
@@ -873,11 +875,6 @@ def mother_cv(
             cv_groups_test = groups.iloc[test_idx]
         if tuner is not None:
             module_logger.debug("Starting hyperparameter optimization and training in CV")
-            # Collect additional starting configs from estimator if not explicitly provided
-            final_additional_configs = additional_default_parameters
-            if final_additional_configs is None and hasattr(estimator, "additional_default_parameters"):
-                final_additional_configs = estimator.additional_default_parameters()
-
             val_estimator = tuner.optimize(
                 estimator=estimator,
                 X=X.iloc[train_idx],
@@ -887,7 +884,7 @@ def mother_cv(
                 # configurations when the caller passed neither defaults nor a custom search space
                 hyperparameter_space_function=hyperparameter_space_function,
                 default_parameters=default_parameters,
-                additional_default_parameters=final_additional_configs,
+                additional_default_parameters=additional_default_parameters,
                 groups=cv_groups.to_numpy() if cv_groups is not None else None,
             )
         else:
