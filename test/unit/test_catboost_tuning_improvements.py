@@ -677,6 +677,27 @@ class TestMotherTunerEnqueuesStarts:
         # Every start is recognized as Lossguide, so its max_leaves is clamped into the sampled range
         assert all(t.params["max_leaves"] == distribution.high for t in trials[1:]), [t.params for t in trials]
 
+    def test_caller_provided_starts_are_not_clamped(self, X, y_binary):
+        # 31 leaves lies outside the built-in Lossguide range on 32 rows, but inside the custom range
+        X_small, y_small = X.iloc[:32], y_binary.iloc[:32]
+
+        def custom_space(X, y, trial, prefix=""):
+            return {"grow_policy": "Lossguide", "max_leaves": trial.suggest_int("max_leaves", 20, 40)}
+
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10)
+
+        tuner.optimize(
+            CatboostClassifierMother(iterations=5, verbose=0, thread_count=1),
+            X=X_small,
+            y=y_small,
+            cross_validation=KFold(n_splits=2),
+            hyperparameter_space_function=custom_space,
+            default_parameters={"max_leaves": 25},
+            additional_default_parameters=[{"grow_policy": "Lossguide", "max_leaves": 31}],
+        )
+
+        assert tuner.study.trials[1].params["max_leaves"] == 31
+
     def test_user_defaults_switch_off_estimator_starts(self, X, y_binary):
         model = CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0, thread_count=1)
         tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10, seed=0)
