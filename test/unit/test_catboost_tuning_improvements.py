@@ -37,6 +37,7 @@ from mother.ml.models.m_catboost import (
     _parse_loss_function_with_settings,
     _validate_loss_function_tuning,
 )
+from mother.optimization import utils as optimization_utils
 from mother.optimization.core import MotherTuner
 
 _BASE_TRIAL_PARAMS = {
@@ -697,6 +698,72 @@ class TestMotherTunerEnqueuesStarts:
         )
 
         assert tuner.study.trials[1].params["max_leaves"] == 31
+
+
+class TestClampStartingConfigs:
+    """Starts are clamped per estimator to the tree-size range that estimator samples on the data."""
+
+    @pytest.mark.parametrize(
+        "model, y_name",
+        [
+            (
+                CatboostClassifierMother(
+                    tune_tree_structure_type=True,
+                    tune_boosting_type=True,
+                    tune_bootstrap_level=True,
+                    tune_loss_function=True,
+                ),
+                "y_binary",
+            ),
+            (CatboostRegressorMother(tune_tree_structure_type=True, tune_loss_function=True), "y_positive"),
+            (CatboostClassifierMother(grow_policy="Lossguide", tune_loss_function=True), "y_binary"),
+        ],
+    )
+    def test_clamped_starts_lie_in_the_search_space_on_small_data(self, X, model, y_name, request):
+        # 32 rows shrink the depth range to [1, 5], below CatBoost's default max_depth=6
+        X_small, y_small = X.iloc[:32], request.getfixturevalue(y_name).iloc[:32]
+        starts = optimization_utils.clamp_starting_configs_to_bounds(
+            model.additional_default_parameters(), model, X_small, y_small
+        )
+        study = optuna.create_study()
+        for start in starts:
+            study.enqueue_trial(start)
+            trial = study.ask()
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")  # Optuna warns about enqueued values outside the space
+                model.get_hyperparameter_space(X_small, y_small, trial)
+            assert all(start[name] == value for name, value in trial.params.items()), (start, trial.params)
+            assert all(type(start[name]) is int for name in ("max_depth", "max_leaves") if name in start), start
+            study.tell(trial, 0.0)
+
+    def test_nested_steps_are_resolved_by_prefix(self, X, y_binary):
+        from sklearn.tree import DecisionTreeClassifier
+
+        pipeline = PipelineWithHyperparameterRooting(
+            [("tree", DecisionTreeClassifier()), ("model", CatboostClassifierMother(tune_tree_structure_type=True))]
+        )
+        start = {"tree__max_depth": 12, "model__grow_policy": "Depthwise", "model__max_depth": 12}
+
+        [clamped] = optimization_utils.clamp_starting_configs_to_bounds([start], pipeline, X.iloc[:32], y_binary)
+
+        # Only the CatBoost step is clamped; another model's max_depth keeps its value
+        assert clamped == {**start, "model__max_depth": 5}
+
+    def test_gaussian_process_depth_uses_its_capped_range(self):
+        # 4096 rows give a depth range up to 12, which the GP regressor caps at _MAX_TUNED_DEPTH
+        X_large = pd.DataFrame({"a": np.zeros(4096)})
+        y_large = pd.Series(np.zeros(4096))
+        start = {"max_depth": 12}
+
+        [gp] = optimization_utils.clamp_starting_configs_to_bounds(
+            [start], CatboostGaussianProcessRegressorMother(), X_large, y_large
+        )
+        [regressor] = optimization_utils.clamp_starting_configs_to_bounds(
+            [start], CatboostRegressorMother(), X_large, y_large
+        )
+
+        assert gp["max_depth"] == CatboostGaussianProcessRegressorMother._MAX_TUNED_DEPTH
+        assert regressor["max_depth"] == 12
 
     def test_user_defaults_switch_off_estimator_starts(self, X, y_binary):
         model = CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0, thread_count=1)

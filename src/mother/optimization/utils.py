@@ -27,17 +27,19 @@ def clamp_starting_configs_to_bounds(
     y: typing.Union[pd.DataFrame, pd.Series],
 ) -> list[dict]:
     """
-    Clamp starting configuration values to match data-dependent search bounds.
+    Clamp CatBoost tree-size values of starting configurations to the data-dependent search bounds.
 
-    For CatBoost starting configs with Lossguide policy or GP depth, clamp
-    max_leaves and max_depth to the actual bounds computed from X, preventing
-    Optuna out-of-range warnings and failures.
+    CatBoost samples ``max_depth`` and ``max_leaves`` in ranges that shrink with the number of rows of X, while
+    starting configurations use CatBoost's defaults (e.g. ``max_depth=6``, ``max_leaves=31``). For every
+    ``max_depth``/``max_leaves`` key (also prefixed, e.g. ``"step__max_depth"``), the estimator or nested step the
+    key belongs to is resolved from its prefix, and the value is clamped to the range that model samples it in.
+    Keys of other models are left unchanged.
 
     Args:
         starting_configs: List of starting parameter dicts, possibly with prefixes.
         estimator: The model or pipeline with tunable steps.
         X: Training features (used to compute data-dependent bounds).
-        y: Training targets (used to compute data-dependent bounds).
+        y: Training targets (unused, kept for a uniform signature).
 
     Returns:
         List of clamped starting configurations.
@@ -48,83 +50,54 @@ def clamp_starting_configs_to_bounds(
     clamped = []
     for config in starting_configs:
         clamped_config = copy(config)
-
-        # Try to clamp Lossguide max_leaves and GP max_depth
-        # Handle both unprefixed and prefixed keys (e.g., "step__max_leaves")
-        for key in list(clamped_config.keys()):
-            if "max_leaves" in key:
-                _clamp_max_leaves(clamped_config, key, estimator, X, y)
-            elif "max_depth" in key and _is_gp_depth_context(clamped_config, key):
-                _clamp_max_depth(clamped_config, key, estimator, X, y)
-
+        for key, value in config.items():
+            prefix, _, name = key.rpartition("__")
+            if name not in ("max_depth", "max_leaves"):
+                continue
+            bounds = _catboost_tree_size_bounds(_resolve_step(estimator, prefix), name, X)
+            if bounds is None:
+                continue
+            low, high = bounds
+            clamped_config[key] = max(low, min(high, value))
+            if clamped_config[key] != value:
+                module_logger.debug(f"Clamped {key} from {value} to {clamped_config[key]} (bounds: {low}–{high})")
         clamped.append(clamped_config)
 
     return clamped
 
 
-def _clamp_max_leaves(
-    config: dict,
-    key: str,
-    estimator: typing.Any,
-    X: pd.DataFrame,
-    y: typing.Union[pd.DataFrame, pd.Series],
-) -> None:
-    """Clamp max_leaves to Lossguide bounds if present in config."""
-    # Check if Lossguide policy is set for this parameter
-    grow_policy_key = key.replace("max_leaves", "grow_policy")
-    grow_policy = config.get("grow_policy", config.get(grow_policy_key, ""))
-    if key not in config or "Lossguide" not in str(grow_policy):
-        return
-
-    try:
-        from mother.ml import utils as mother_ml_utils
-
-        # For Lossguide, compute bounds from tree depth
-        min_depth, max_depth = mother_ml_utils.calc_range_tree_depth(X)
-        min_leaves, max_leaves = mother_ml_utils.depth_to_leaves_for_lossguide(min_depth, max_depth)
-
-        old_value = config[key]
-        config[key] = max(min_leaves, min(max_leaves, old_value))
-
-        if config[key] != old_value:
-            module_logger.debug(
-                f"Clamped {key} from {old_value} to {config[key]} "
-                f"(bounds: {min_leaves}–{max_leaves} for 32-row dataset)"
-            )
-    except Exception as e:
-        module_logger.warning(f"Could not clamp {key}: {e}")
+def _resolve_step(estimator: typing.Any, prefix: str) -> typing.Any:
+    """Return the estimator or the nested step that parameters with the given ``step__`` prefix belong to."""
+    if not prefix:
+        return estimator
+    return estimator.get_params(deep=True).get(prefix)
 
 
-def _clamp_max_depth(
-    config: dict,
-    key: str,
-    estimator: typing.Any,
-    X: pd.DataFrame,
-    y: typing.Union[pd.DataFrame, pd.Series],
-) -> None:
-    """Clamp max_depth to GP bounds if present in config."""
-    try:
-        from mother.ml import utils as mother_ml_utils
-        from mother.ml.models.m_catboost import CatboostGaussianProcessRegressorMother
+def _catboost_tree_size_bounds(model: typing.Any, name: str, X: pd.DataFrame) -> typing.Optional[tuple[int, int]]:
+    """
+    Return the range in which the CatBoost ``model`` samples ``max_depth`` or ``max_leaves`` on X.
 
-        min_depth, max_depth = mother_ml_utils.calc_range_tree_depth(
-            X, max_depth=CatboostGaussianProcessRegressorMother._MAX_TUNED_DEPTH
-        )
+    Returns None if the model is no CatBoost model of mother or does not sample the parameter.
+    """
+    from mother.ml import utils as mother_ml_utils
+    from mother.ml.models.m_catboost import (
+        CatboostGaussianProcessRegressorMother,
+        _CatboostHyperParams,
+    )
 
-        old_value = config[key]
-        config[key] = max(min_depth, min(max_depth, old_value))
-
-        if config[key] != old_value:
-            module_logger.debug(f"Clamped {key} from {old_value} to {config[key]} (bounds: {min_depth}–{max_depth})")
-    except Exception as e:
-        module_logger.warning(f"Could not clamp {key}: {e}")
-
-
-def _is_gp_depth_context(config: dict, depth_key: str) -> bool:
-    """Check if this max_depth is in a GP context (look for GP-specific params)."""
-    gp_indicators = {"samples", "prior_iterations", "sigma", "delta", "eps", "random_score_type"}
-    prefix = depth_key.removesuffix("max_depth")
-    return any(prefix + ind in config for ind in gp_indicators)
+    if isinstance(model, CatboostGaussianProcessRegressorMother):
+        # The GP regressor samples a capped depth and no leaf count
+        if name != "max_depth":
+            return None
+        return mother_ml_utils.calc_range_tree_depth(X, max_depth=model._MAX_TUNED_DEPTH)
+    if not isinstance(model, _CatboostHyperParams):
+        return None
+    min_depth, max_depth = mother_ml_utils.calc_range_tree_depth(X)
+    if name == "max_depth":
+        return min_depth, max_depth
+    # max_leaves is only sampled for Lossguide trees, in the range given by the depth range
+    min_leaves, max_leaves = mother_ml_utils.depth_to_leaves_for_lossguide(min_depth, max_depth)
+    return int(min_leaves), int(max_leaves)
 
 
 def y_toArray(y: typing.Union[pd.DataFrame, pd.Series]) -> np.ndarray:
