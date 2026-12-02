@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.10 (2026-12-02)
+
+### Chores
+
+- **deps**: Bump semver from 3.1.0 to 3.1.3
+  ([#173](https://github.com/Bayer-Group/MotherML/pull/173),
+  [`0b74b34`](https://github.com/Bayer-Group/MotherML/commit/0b74b349533516e746f17229e20c4cab578118f2))
+
+
 ## v3.7.9 (2026-12-01)
 
 ### Chores
