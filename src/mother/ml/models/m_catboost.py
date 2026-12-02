@@ -536,6 +536,9 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         params: dict = cast(Any, self).get_params(deep=False)
         fixed: dict = {}
         if not self.tune_tree_structure_type and params.get("grow_policy") == "Lossguide":
+            # Overrides SymmetricTree from the CatBoost defaults, so that the starts are recognized as Lossguide
+            # and their max_leaves is clamped to the data-dependent search range
+            fixed["grow_policy"] = "Lossguide"
             # 31 is CatBoost's default max_leaves for Lossguide
             fixed["max_leaves"] = params.get("max_leaves") or 31
         if self.tune_loss_function:

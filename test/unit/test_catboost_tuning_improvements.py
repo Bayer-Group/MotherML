@@ -655,6 +655,28 @@ class TestMotherTunerEnqueuesStarts:
         assert trials[3].params["loss_function"] == "Focal"
         assert (trials[3].params["alpha"], trials[3].params["gamma"]) == (0.5, 2.0)
 
+    def test_fixed_lossguide_starts_are_clamped_to_the_leaf_range(self, X, y_binary):
+        # Few rows shrink the Lossguide leaf range below CatBoost's default of 31 leaves
+        X_small, y_small = X.iloc[:32], y_binary.iloc[:32]
+        model = CatboostClassifierMother(
+            grow_policy="Lossguide",
+            tune_loss_function=True,
+            tune_bootstrap_level=True,
+            iterations=5,
+            verbose=0,
+            thread_count=1,
+        )
+        starts = model.additional_default_parameters()
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=1 + len(starts), n_startup_trials=10)
+
+        tuner.optimize(model, X=X_small, y=y_small, cross_validation=KFold(n_splits=2))
+
+        trials = tuner.study.trials
+        distribution = trials[1].distributions["max_leaves"]
+        assert distribution.high < 31
+        # Every start is recognized as Lossguide, so its max_leaves is clamped into the sampled range
+        assert all(t.params["max_leaves"] == distribution.high for t in trials[1:]), [t.params for t in trials]
+
     def test_user_defaults_switch_off_estimator_starts(self, X, y_binary):
         model = CatboostClassifierMother(tune_loss_function=True, iterations=5, verbose=0, thread_count=1)
         tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=2, n_startup_trials=10, seed=0)
