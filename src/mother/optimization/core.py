@@ -336,23 +336,31 @@ class MotherTuner:
 
         # Resolved first: user-given defaults or a custom search space switch off the estimator-derived starts
         starts_are_derived = additional_default_parameters is None
+        defaults_are_derived = default_parameters is None
         additional_default_parameters = mother_utils.get_additional_default_parameters(
             params=additional_default_parameters,
             default_parameters=default_parameters,
             hyperparameter_space_function=hyperparameter_space_function,
             estimator=estimator,
         )
-        # Clamp estimator-derived starts to the data-dependent bounds of the estimator's own search space to prevent
-        # out-of-range Optuna warnings. Caller-provided starts are kept as given: they may target a custom search
-        # space whose bounds differ from the built-in ones.
-        if starts_are_derived:
-            additional_default_parameters = utils.clamp_starting_configs_to_bounds(
-                additional_default_parameters, estimator, X, y
-            )
         default_parameters = mother_utils.get_default_parameters(
             params=default_parameters,
             estimator=estimator,
         )
+        # Clamp estimator-derived configurations to the data-dependent bounds of the estimator's own search space
+        # (e.g. CatBoost's max_depth=6 on small data) to prevent out-of-range Optuna warnings. Caller-provided
+        # configurations are kept as given: they may target a custom search space whose bounds differ from the
+        # built-in ones. Derived starts only exist for the estimator's own search space.
+        if starts_are_derived:
+            additional_default_parameters = utils.clamp_starting_configs_to_bounds(
+                additional_default_parameters, estimator, X, y
+            )
+        if (
+            defaults_are_derived
+            and default_parameters
+            and mother_utils.uses_own_search_space(hyperparameter_space_function, estimator)
+        ):
+            [default_parameters] = utils.clamp_starting_configs_to_bounds([default_parameters], estimator, X, y)
         if default_parameters != {}:
             module_logger.debug(
                 "Enqueuing default parameters as first trial: \n %s",

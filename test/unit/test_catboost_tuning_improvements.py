@@ -699,6 +699,39 @@ class TestMotherTunerEnqueuesStarts:
 
         assert tuner.study.trials[1].params["max_leaves"] == 31
 
+    @pytest.mark.parametrize(
+        "kwargs, name, expected",
+        [
+            ({}, "max_depth", 5),
+            ({"grow_policy": "Lossguide"}, "max_leaves", 17),
+            ({"grow_policy": "Lossguide", "max_leaves": 20}, "max_leaves", 17),
+        ],
+    )
+    def test_estimator_default_trial_is_clamped_to_the_search_space(self, X, y_binary, kwargs, name, expected):
+        # On 32 rows CatBoost samples max_depth in [1, 5] and Lossguide max_leaves in [2, 17]
+        model = CatboostClassifierMother(iterations=5, verbose=0, thread_count=1, **kwargs)
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=1, n_startup_trials=10)
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Fixed parameter")  # Optuna's out-of-range warning
+            tuner.optimize(model, X=X.iloc[:32], y=y_binary.iloc[:32], cross_validation=KFold(n_splits=2))
+
+        assert tuner.study.trials[0].params[name] == expected
+
+    def test_caller_provided_defaults_are_not_clamped(self, X, y_binary):
+        tuner = MotherTuner(scorer="roc_auc", n_trials_optuna=1, n_startup_trials=10)
+
+        with pytest.warns(UserWarning, match="Fixed parameter max_depth"):
+            tuner.optimize(
+                CatboostClassifierMother(iterations=5, verbose=0, thread_count=1),
+                X=X.iloc[:32],
+                y=y_binary.iloc[:32],
+                cross_validation=KFold(n_splits=2),
+                default_parameters={"max_depth": 6},
+            )
+
+        assert tuner.study.trials[0].params["max_depth"] == 6
+
 
 class TestClampStartingConfigs:
     """Starts are clamped per estimator to the tree-size range that estimator samples on the data."""
