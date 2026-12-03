@@ -863,6 +863,21 @@ class TestGaussianProcessDepth:
         assert CatboostGaussianProcessRegressorMother().default_parameters()["max_depth"] == 6
         assert CatboostGaussianProcessRegressorMother().additional_default_parameters() == []
 
+    def test_default_trial_depth_is_clamped_on_small_data(self, X, y_positive):
+        # On 32 rows the GP samples max_depth in [1, 5], below the default of 6
+        tuner = MotherTuner(scorer="neg_mean_squared_error", n_trials_optuna=1, n_startup_trials=10)
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Fixed parameter")  # Optuna's out-of-range warning
+            tuner.optimize(
+                CatboostGaussianProcessRegressorMother(samples=2, thread_count=1),
+                X=X.iloc[:32],
+                y=y_positive.iloc[:32],
+                cross_validation=KFold(n_splits=2),
+            )
+
+        assert tuner.study.trials[0].params["max_depth"] == 5
+
     def test_tuned_max_depth_reaches_the_sampler(self, X, y_positive):
         model = CatboostGaussianProcessRegressorMother(samples=2, iterations=20, prior_iterations=5)
         trial = FixedTrial(
