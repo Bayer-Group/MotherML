@@ -145,6 +145,12 @@ class TestRegression:
         # Values should match the full output
         assert pred_with_uncertainty["total_uncertainty"].equals(pred_with_uncertainty_opt["total_uncertainty"])
 
+        # uncertainty_for_opt takes precedence over return_quantiles
+        pred_opt_with_quantiles = self.model.predict_uncertainty(
+            self.X_test, uncertainty_for_opt=True, return_quantiles=True
+        )
+        pd.testing.assert_frame_equal(pred_opt_with_quantiles, pred_with_uncertainty_opt)
+
 
 @pytest.mark.slow
 class TestClassification:
