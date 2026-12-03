@@ -254,30 +254,57 @@ output contains no predictions.
 ## Breaking Changes in v3.8.0+
 
 ### Classifier schema: `mean_predictions` column removed
-Classifier `predict_uncertainty()` outputs no longer include `mean_predictions`, as it has no semantic meaning for discrete class predictions. Regressors retain it for ensemble mean estimates.
+Classifier `predict_uncertainty()` outputs no longer include `mean_predictions` (for several targets
+`target_<idx>_mean_predictions`), because an ensemble mean has no meaning for discrete classes; the class probabilities
+are in the `proba_<i>` columns. This applies to the CatBoost, Random Forest and NODE classifiers and to the generic
+fallback. Regressors keep the column.
 
-**Migration:** Use `df.drop(columns=["mean_predictions"], errors="ignore")` before this version and after.
+**Migration:** Read the class probabilities from `proba_<i>`. Code that drops the column with
+`df.drop(columns=["mean_predictions"], errors="ignore")` works with both the old and the new output.
 
 ### TabICL and TabPFN `uncertainty_for_opt` return type: Series → DataFrame
-`TabICLRegressorMother` and `TabPFNRegressorMother` now return a one-column `total_uncertainty` DataFrame for `predict_uncertainty(uncertainty_for_opt=True)` instead of a Series.
+`TabICLRegressorMother` and `TabPFNRegressorMother` now return a one-column `total_uncertainty` DataFrame for
+`predict_uncertainty(uncertainty_for_opt=True)` instead of a Series, like all other models. TabPFN also returns this
+DataFrame when `return_quantiles=True` is passed as well.
 
-**Migration:** Use `df["total_uncertainty"]` for a Series or `df["total_uncertainty"].to_numpy()` for a one-dimensional array.
+**Migration:** Use `df["total_uncertainty"]` for a Series or `df["total_uncertainty"].to_numpy()` for a one-dimensional
+array.
 
-### CatBoost multi-target and Lasso (ARD) optimization column rename
-Multi-target CatBoost regressors and `LassoRegressorMother(uncertainty=True)` now return `knowledge_uncertainty` instead of `total_uncertainty` for `uncertainty_for_opt=True`.
+### CatBoost multi-target and Lasso (ARD) optimization column
+Multi-target CatBoost regressors and `LassoRegressorMother(uncertainty=True)` now return `knowledge_uncertainty` instead
+of `total_uncertainty` for `uncertainty_for_opt=True`. For CatBoost only the name changes: the column already held the
+maximum per-target knowledge uncertainty. Lasso now returns the epistemic component instead of the total predictive
+standard deviation.
 
-**Migration:** Select `result["knowledge_uncertainty"]`. Lasso now returns the epistemic component rather than the total predictive standard deviation.
+**Migration:** Select `result["knowledge_uncertainty"]`.
 
-### Generic fallback: unsupported optimization uncertainty raises
-The `AbstractMotherPipeline` fallback now raises `NotImplementedError` for `uncertainty_for_opt=True` when no uncertainty estimate is populated, rather than returning the full prediction table.
+### Optimization output of models without their own uncertainty
+`uncertainty_for_opt=True` used to be ignored by the generic fallback of `AbstractMotherPipeline`, which returned the
+full prediction table. Now:
 
-**Migration:** Use a model with uncertainty support or handle `NotImplementedError` explicitly.
+- Single-target classifiers without their own implementation (e.g. `LassoClassifierMother`) return the entropy of
+  `predict_proba` as a one-column `total_uncertainty` DataFrame.
+- `RandomForestClassifierMother` has its own implementation and returns `knowledge_uncertainty` (for several targets
+  its maximum over the targets).
+- Models without any uncertainty estimate, e.g. `LassoRegressorMother(uncertainty=False)`, raise
+  `NotImplementedError`.
 
-### NODE acquisition: BALD default (respects `knowledge_method` parameter)
-Flow heads with dropout now respect your `knowledge_method` choice instead of forcing BALSA-EMD.
+**Migration:** Use a model with uncertainty support, or catch `NotImplementedError`.
 
-### ⚠️ Important: Don't use `mother_cv(uncertainty_for_opt=True)`
-Classification uncertainty workflows should call `model.predict_uncertainty(X, uncertainty_for_opt=True)` directly, not through `mother_cv()`, which is designed for fold concatenation of predictions.
+### NODE flow heads: optimization score follows `knowledge_method`
+For flow heads with dropout, `uncertainty_for_opt=True` used to always return the BALSA-EMD score. It now returns the
+score selected by `knowledge_method`, the same as in the full output: BALD mutual information in nats by default. BALD
+is more expensive (see the `num_mc_samples` and `num_flow_samples` docs of `NODERegressor.predict_uncertainty`).
+
+**Migration:** Pass `knowledge_method="balsa_emd"` to keep the previous score.
+
+### `mother_cv`: optimization output rejected, probabilities aligned across folds
+`mother_cv` raises `ValueError` for `uncertainty_for_opt=True` (also as a pipeline step parameter such as
+`ml_model__uncertainty_for_opt`), because that output contains no predictions. Its `proba_<i>` columns now refer to the
+classes of the complete target in every fold; a class a fold was not trained on gets probability 0.
+
+**Migration:** Call `predict_uncertainty(X, uncertainty_for_opt=True)` on the fitted estimators, e.g. from
+`mother_cv(..., return_estimators=True)`.
 
 ## Using Lasso with Hyperparameter Tuning
 

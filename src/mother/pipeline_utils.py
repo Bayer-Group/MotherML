@@ -942,16 +942,6 @@ def mother_cv(
             fold_estimators.append(val_estimator)
 
         module_logger.debug("The target values are being predicted")
-
-        # Guard: uncertainty_for_opt=True returns uncertainty-only, not predictions
-        # mother_cv is designed for fold-level concatenation of predictions, not uncertainty
-        if kwargs.get("uncertainty_for_opt", False):
-            raise ValueError(
-                "mother_cv does not support uncertainty_for_opt=True. "
-                "Call model.predict_uncertainty(X, uncertainty_for_opt=True) directly instead. "
-                "mother_cv is designed for fold concatenation of full predictions, not uncertainty-only outputs."
-            )
-
         intermediate_performance_data: pd.DataFrame = val_estimator.predict_uncertainty(X.iloc[test_idx, :], **kwargs)
 
         if isinstance(intermediate_performance_data, tuple):

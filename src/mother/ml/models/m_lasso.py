@@ -237,6 +237,10 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
         Returns:
             pd.DataFrame: Columns ``pred``, ``mean_predictions``, ``knowledge_uncertainty``,
             ``data_uncertainty`` and ``total_uncertainty``.
+
+        Raises:
+            NotImplementedError: If ``uncertainty_for_opt=True`` with ``uncertainty=False``. The
+                generic fallback then has no uncertainty estimate to return.
         """
         if not self.uncertainty:
             return super().predict_uncertainty(X, uncertainty_for_opt=uncertainty_for_opt, **kwargs)
