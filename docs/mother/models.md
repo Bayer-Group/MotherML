@@ -219,9 +219,10 @@ uncertainty (the joint total uncertainty without dropout).
 With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
 active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
 packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
-`total_uncertainty`; for several targets the maximum over the targets. The fallback of `AbstractMotherPipeline` raises `NotImplementedError`
-when no uncertainty is available, ensuring that optimization workflows fail visibly rather than
-silently receiving an unusable full-table output.
+`total_uncertainty`; for several targets the maximum over the targets, except for the NODE cases above. The fallback of
+`AbstractMotherPipeline` raises `NotImplementedError` when no uncertainty is available, e.g. for
+`LassoRegressorMother(uncertainty=False)`, ensuring that optimization workflows fail visibly rather than silently
+receiving an unusable full-table output.
 
 `mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
 trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that
