@@ -2571,6 +2571,13 @@ class NODERegressor(_BaseNODEEstimator):
                 ``num_samples`` for backwards compatibility.
             num_flow_samples: Density samples per dropout pass for flow decomposition.
 
+        Both sample counts control the cost of a flow head with dropout. BALD (the
+        default ``knowledge_method``) evaluates the density of every dropout pass on the
+        samples of all passes, i.e. ``num_mc_samples**2 * num_flow_samples`` density
+        evaluations per row, while ``"balsa_emd"`` needs ``num_mc_samples * num_flow_samples``.
+        For large candidate pools, lower ``num_mc_samples`` first, since it enters the
+        BALD cost quadratically.
+
         Raises:
             ValueError: If either supplied rate is outside ``[0.0, 1.0)``.
         """
@@ -3013,7 +3020,10 @@ class NODERegressor(_BaseNODEEstimator):
 
         Args:
             X: Input features [n_samples, n_features]
-            num_mc_samples: MC Dropout forward passes (default: 50)
+            num_mc_samples: MC Dropout forward passes (default: 50). BALD evaluates every
+                pass's density on the samples of all passes, so its cost grows with
+                ``num_mc_samples**2 * num_flow_samples`` per row; BALSA-EMD grows with
+                ``num_mc_samples * num_flow_samples``.
             num_flow_samples: Samples from flow per pass (default: 100)
             knowledge_method: Epistemic uncertainty method for flow+dropout.
                 ``"bald"`` uses the entropy decomposition ``total - data``
