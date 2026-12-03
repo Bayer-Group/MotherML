@@ -603,6 +603,8 @@ class TestAdditionalDefaultParameters:
             prefix="reg__regressor__"
         )
         assert len(wrapper.additional_default_parameters()) == 2
+        pipeline_starts = PipelineWithHyperparameterRooting([("ml_model", wrapper)]).additional_default_parameters()
+        assert [start["ml_model__regressor__grow_policy"] for start in pipeline_starts] == ["Depthwise", "Lossguide"]
 
     def test_starts_are_only_derived_for_the_estimators_own_search_space(self):
         model = CatboostClassifierMother(tune_loss_function=True)
