@@ -258,13 +258,20 @@ Classifier `predict_uncertainty()` outputs no longer include `mean_predictions`,
 
 **Migration:** Use `df.drop(columns=["mean_predictions"], errors="ignore")` before this version and after.
 
-### TabICL `uncertainty_for_opt` return type: Series → DataFrame
-`predict_uncertainty(uncertainty_for_opt=True)` returns a one-column DataFrame instead of Series.
+### TabICL and TabPFN `uncertainty_for_opt` return type: Series → DataFrame
+`TabICLRegressorMother` and `TabPFNRegressorMother` now return a one-column `total_uncertainty` DataFrame for `predict_uncertainty(uncertainty_for_opt=True)` instead of a Series.
 
-**Migration:** Use `df.iloc[:, 0].to_numpy()` or `df.squeeze()` to get array.
+**Migration:** Use `df["total_uncertainty"]` for a Series or `df["total_uncertainty"].to_numpy()` for a one-dimensional array.
 
-### CatBoost multi-target optimization: Returns `knowledge_uncertainty` not `total_uncertainty`
-For multi-target regressors, the varying component is returned for optimization.
+### CatBoost multi-target and Lasso (ARD) optimization column rename
+Multi-target CatBoost regressors and `LassoRegressorMother(uncertainty=True)` now return `knowledge_uncertainty` instead of `total_uncertainty` for `uncertainty_for_opt=True`.
+
+**Migration:** Select `result["knowledge_uncertainty"]`. Lasso now returns the epistemic component rather than the total predictive standard deviation.
+
+### Generic fallback: unsupported optimization uncertainty raises
+The `AbstractMotherPipeline` fallback now raises `NotImplementedError` for `uncertainty_for_opt=True` when no uncertainty estimate is populated, rather than returning the full prediction table.
+
+**Migration:** Use a model with uncertainty support or handle `NotImplementedError` explicitly.
 
 ### NODE acquisition: BALD default (respects `knowledge_method` parameter)
 Flow heads with dropout now respect your `knowledge_method` choice instead of forcing BALSA-EMD.

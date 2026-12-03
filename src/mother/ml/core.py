@@ -79,10 +79,10 @@ class AbstractMotherPipeline(ABC):
 
         Args:
             X (pd.DataFrame): Input features to predict target values
-            uncertainty_for_opt (bool): If True and a total uncertainty is available (the
-                entropy of ``predict_proba`` for single-target classifiers), return only the
-                ``total_uncertainty`` column. Otherwise the output is the same as with
-                ``uncertainty_for_opt=False`` (predictions with empty uncertainty columns).
+            uncertainty_for_opt (bool): If True, return a single uncertainty column,
+                preferring ``knowledge_uncertainty`` when available and otherwise
+                ``total_uncertainty``. Raises ``NotImplementedError`` when neither
+                uncertainty estimate is available.
             **kwargs: Additional keyword arguments
 
         """
