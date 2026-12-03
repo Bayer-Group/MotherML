@@ -195,10 +195,26 @@ estimate are left empty.
 For classifiers the uncertainties are entropies in nats: `data_uncertainty` is the mean entropy of the ensemble members
 (trees, virtual ensembles or dropout passes), `total_uncertainty` the entropy of their mean prediction, and
 `knowledge_uncertainty` the difference. `CatboostClassifierMother` supports binary, multiclass and multi-label
-(`target_type="multi_target"`) classification. Multi-label models report `target_<idx>_pred`, `target_<idx>_proba_0`,
-`target_<idx>_proba_1` and the three uncertainties per label, calculated with the binary entropy of each label;
-CatBoost's own `TotalUncertainty` would apply a softmax across the labels
+(`target_type="multi_target"`) classification. CatBoost multi-label models report `target_<idx>_pred`,
+`target_<idx>_proba_0`, `target_<idx>_proba_1` and the three uncertainties per label, calculated with the binary entropy
+of each label; CatBoost's own `TotalUncertainty` would apply a softmax across the labels
 ([catboost#2926](https://github.com/catboost/catboost/discussions/2926)).
+
+NODE follows a different layout in two cases, because of how its models describe several targets:
+
+- **Multi-label classifiers** treat the labels as independent Bernoulli outputs of one network. They report
+  `target_<idx>_pred` and `proba_target_<idx>` (the probability of label `idx` being 1), and single unprefixed
+  `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty` columns that sum the binary entropies and mutual
+  information of all labels. Under the independence assumption, these sums are the uncertainties of the whole label
+  vector of a sample.
+- **Multi-target flow regressors** model one joint density over all targets. Its entropies describe all targets together
+  and cannot be split into per-target values, so `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`
+  are single unprefixed columns, while `target_<idx>_pred` and `target_<idx>_mean_predictions` are reported per target.
+
+Select these columns without the `target_<idx>_` prefix, e.g. `result["knowledge_uncertainty"]`. NODE multi-target
+regressors with other heads follow the per-target layout above. With `uncertainty_for_opt=True`, NODE multi-label
+classifiers return the highest per-label knowledge uncertainty, and multi-target flow regressors the joint knowledge
+uncertainty (the joint total uncertainty without dropout).
 
 With `uncertainty_for_opt=True`, all models return a single-column DataFrame for active learning and Bayesian optimization,
 using `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty),
