@@ -472,8 +472,9 @@ def test_regressor_uncertainty_matches_ard(single_target_data):
     )
     assert result["data_uncertainty"].nunique() == 1
     result_for_opt = model.predict_uncertainty(X, uncertainty_for_opt=True)
-    assert list(result_for_opt.columns) == ["knowledge_uncertainty"]
-    pd.testing.assert_series_equal(result_for_opt["knowledge_uncertainty"], result["knowledge_uncertainty"])
+    assert isinstance(result_for_opt, np.ndarray)
+    assert result_for_opt.ndim == 1
+    np.testing.assert_array_equal(result_for_opt, result["knowledge_uncertainty"].to_numpy(dtype=float))
 
 
 @pytest.mark.parametrize(

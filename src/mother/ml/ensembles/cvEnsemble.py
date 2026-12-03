@@ -375,7 +375,7 @@ class CVEnsembleClassifierMother(ABC, MetaEstimatorMixin, ClassifierMixin, BaseE
     @abstractmethod
     def predict_uncertainty(
         self, X: pd.DataFrame, uncertainty_for_opt: bool = False, aggregation_strategy: str = "average"
-    ) -> pd.DataFrame:
+    ) -> pd.DataFrame | np.ndarray:
         """
         Predict class probabilities and estimate uncertainty for the input data X using the ensemble.
 
@@ -385,8 +385,9 @@ class CVEnsembleClassifierMother(ABC, MetaEstimatorMixin, ClassifierMixin, BaseE
             aggregation_strategy (str): Strategy to aggregate predictions from ensemble members. Default is "average".
 
         Returns:
-            pd.DataFrame: DataFrame containing predicted class probabilities and uncertainty estimates (if
-            uncertainty_for_opt=False) or reduced to a single uncertainty estimate (if uncertainty_for_opt=True).
+            pd.DataFrame | np.ndarray: DataFrame containing predicted class probabilities and uncertainty estimates
+            (if uncertainty_for_opt=False) or a one-dimensional numpy array with a single uncertainty estimate (if
+            uncertainty_for_opt=True).
         """
         raise NotImplementedError
 
@@ -482,7 +483,7 @@ class EnsembleDerivedUncertaintyClassifier(CVEnsembleClassifierMother):
         uncertainty_for_opt: bool = False,
         aggregation_strategy: str = "average",
         uncertainty_method: str = "entropy",
-    ) -> pd.DataFrame:
+    ) -> pd.DataFrame | np.ndarray:
         """
         Predict class labels, probabilities, and uncertainties for input data X.
 
@@ -497,14 +498,15 @@ class EnsembleDerivedUncertaintyClassifier(CVEnsembleClassifierMother):
 
         Args:
             X (pd.DataFrame): Input features.
-            uncertainty_for_opt (bool): If True, return only knowledge uncertainty. Default is False.
+            uncertainty_for_opt (bool): If True, return only the knowledge uncertainty as a one-dimensional numpy
+                array. Default is False.
             aggregation_strategy (str): Strategy to aggregate member probabilities. Default is "average".
             uncertainty_method (str | EnsembleDerivedUncertaintyMethod): Uncertainty estimation method
                 ('entropy', 'variance', or 'disagreement').
 
         Returns:
-            pd.DataFrame: DataFrame with 'pred', 'proba_*', and uncertainty columns. If uncertainty_for_opt=True,
-                only 'knowledge_uncertainty' column is returned.
+            pd.DataFrame | np.ndarray: DataFrame with 'pred', 'proba_*', and uncertainty columns. If
+                uncertainty_for_opt=True, a one-dimensional numpy array of the knowledge uncertainty.
 
         Raises:
             ValueError: If uncertainty_method is not recognized.
@@ -523,10 +525,7 @@ class EnsembleDerivedUncertaintyClassifier(CVEnsembleClassifierMother):
         ensemble_pred = self._probas_to_preds(ensemble_probas)
 
         if uncertainty_for_opt:
-            return pd.DataFrame(
-                {"knowledge_uncertainty": knowledge_uncertainty},
-                index=X.index if isinstance(X, pd.DataFrame) else None,
-            )
+            return np.asarray(knowledge_uncertainty, dtype=float)
 
         pred_res = self._build_result(
             X, ensemble_pred, ensemble_probas, knowledge_uncertainty, data_uncertainty, total_uncertainty
@@ -657,7 +656,7 @@ class EnsembleAverageUncertaintyClassifier(CVEnsembleClassifierMother):
 
     def predict_uncertainty(
         self, X: pd.DataFrame, uncertainty_for_opt: bool = False, aggregation_strategy: str = "average", **kwargs
-    ) -> pd.DataFrame:
+    ) -> pd.DataFrame | np.ndarray:
         """
         Predict class labels, probabilities, and uncertainties for input data X.
 
@@ -667,15 +666,15 @@ class EnsembleAverageUncertaintyClassifier(CVEnsembleClassifierMother):
 
         Args:
             X (pd.DataFrame): Input data.
-            uncertainty_for_opt (bool): If True, return only one uncertainty column. Default is False.
+            uncertainty_for_opt (bool): If True, return only one uncertainty as a one-dimensional numpy array.
+                Default is False.
             aggregation_strategy (str): Strategy to aggregate probabilities. Default is "average".
             **kwargs: Additional arguments passed to each member's `predict_uncertainty` method.
 
         Returns:
-            pd.DataFrame: DataFrame with 'pred', 'proba_*', and averaged uncertainty columns. If
-                uncertainty_for_opt=True, only 'knowledge_uncertainty' column is returned (if available;
-                'total_uncertainty' column is returned as a fallback otherwise). Inspect the column name
-                to check which score is returned.
+            pd.DataFrame | np.ndarray: DataFrame with 'pred', 'proba_*', and averaged uncertainty columns. If
+                uncertainty_for_opt=True, a one-dimensional numpy array of the averaged knowledge uncertainty
+                (if available; the averaged total uncertainty as a fallback otherwise).
 
         Raises:
             ValueError: If neither knowledge nor total uncertainty is available and uncertainty_for_opt is True.
@@ -688,16 +687,12 @@ class EnsembleAverageUncertaintyClassifier(CVEnsembleClassifierMother):
         )
 
         if uncertainty_for_opt:
-            uncertainty_name = "knowledge_uncertainty" if knowledge_uncertainty is not None else "total_uncertainty"
             uncertainty_values = knowledge_uncertainty if knowledge_uncertainty is not None else total_uncertainty
 
             if uncertainty_values is None:
                 raise ValueError("Neither knowledge nor total uncertainty is available for return.")
 
-            return pd.DataFrame(
-                {uncertainty_name: uncertainty_values},
-                index=X.index if isinstance(X, pd.DataFrame) else None,
-            )
+            return np.asarray(uncertainty_values, dtype=float)
 
         pred_res = self._build_result(
             X, ensemble_pred, ensemble_probas, knowledge_uncertainty, data_uncertainty, total_uncertainty

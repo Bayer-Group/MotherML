@@ -79,8 +79,8 @@ class AbstractMotherPipeline(ABC):
 
         Args:
             X (pd.DataFrame): Input features to predict target values
-            uncertainty_for_opt (bool): If True, return a single uncertainty column,
-                preferring ``knowledge_uncertainty`` when available and otherwise
+            uncertainty_for_opt (bool): If True, return a single uncertainty as a one-dimensional
+                numpy array, preferring ``knowledge_uncertainty`` when available and otherwise
                 ``total_uncertainty``. Raises ``NotImplementedError`` when neither
                 uncertainty estimate is available.
             **kwargs: Additional keyword arguments
@@ -187,7 +187,7 @@ class AbstractMotherPipeline(ABC):
                 preferred_col = (
                     "knowledge_uncertainty" if "knowledge_uncertainty" in uncertainty_cols else "total_uncertainty"
                 )
-                return pd.DataFrame({preferred_col: pred_res[preferred_col]})
+                return pred_res[preferred_col].to_numpy(dtype=float)
             else:
                 # Non-DataFrame output not supported for uncertainty_for_opt
                 return pred_res

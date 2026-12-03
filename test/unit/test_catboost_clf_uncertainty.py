@@ -97,12 +97,9 @@ class TestCatboostClassifierModels(unittest.TestCase):
         result_full = model.predict_uncertainty(self.X_binary, uncertainty_for_opt=False)
         result_opt = model.predict_uncertainty(self.X_binary, uncertainty_for_opt=True)
 
-        self.assertIsInstance(result_opt, pd.DataFrame)
-        self.assertIn("knowledge_uncertainty", result_opt.columns)
-        self.assertEqual(len(result_opt.columns), 1)
-        pd.testing.assert_series_equal(
-            result_full["knowledge_uncertainty"], result_opt["knowledge_uncertainty"], check_exact=True
-        )
+        self.assertIsInstance(result_opt, np.ndarray)
+        self.assertEqual(result_opt.ndim, 1)
+        np.testing.assert_array_equal(result_opt, result_full["knowledge_uncertainty"].to_numpy(dtype=float))
 
     def test_CatboostBinaryClassifier_predict_uncertainty_single_row_proba(self) -> None:
         """Test single-row predict_proba output is normalized from 1D to 2D."""
@@ -265,9 +262,9 @@ class TestCatboostClassifierModels(unittest.TestCase):
         full = model.predict_uncertainty(self.X_multi_target)
         opt = model.predict_uncertainty(self.X_multi_target, uncertainty_for_opt=True)
 
-        self.assertEqual(list(opt.columns), ["knowledge_uncertainty"])
+        self.assertIsInstance(opt, np.ndarray)
         np.testing.assert_allclose(
-            opt["knowledge_uncertainty"],
+            opt,
             full[["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]].max(axis=1),
         )
 

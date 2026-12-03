@@ -91,18 +91,20 @@ def test_regressor_mother_init_and_fit_predict_uncertainty_for_opt(reg_sample_da
     reg = RandomForestRegressorMother(n_estimators=10)
     reg.fit(X, y)
     preds_2 = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9], uncertainty_for_opt=True)
-    assert isinstance(preds_2, pd.DataFrame)
-    assert preds_2.shape == (20, 1)
-    assert preds_2.columns.equals(pd.Index(["total_uncertainty"]))
+    assert isinstance(preds_2, np.ndarray)
+    assert preds_2.shape == (20,)
+    full = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9])
+    np.testing.assert_array_equal(preds_2, full["total_uncertainty"].to_numpy(dtype=float))
+    # uncertainty_for_opt takes precedence over return_quantiles
+    preds_3 = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9], uncertainty_for_opt=True, return_quantiles=True)
+    np.testing.assert_array_equal(preds_3, preds_2)
 
 
 def test_regressor_mother_init_and_fit_predict_return_quantiles(reg_sample_data):
     X, y = reg_sample_data
     reg = RandomForestRegressorMother(n_estimators=10)
     reg.fit(X, y)
-    _, quantiles = reg.predict_uncertainty(
-        X, quantiles=[0.10, 0.5, 0.9], uncertainty_for_opt=True, return_quantiles=True
-    )
+    _, quantiles = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9], return_quantiles=True)
     assert isinstance(quantiles, pd.DataFrame)
     # DEFAULT_QUANTILES [0.25, 0.5, 0.75] are automatically added
     assert quantiles.shape == (20, 5)
@@ -159,9 +161,10 @@ def test_regressor_mother_predict_uncertainty_multitarget():
     )
 
     preds_opt = reg.predict_uncertainty(X, uncertainty_for_opt=True)
-    assert preds_opt.columns.equals(pd.Index(["total_uncertainty"]))
-    assert len(preds_opt) == len(X)
-    assert preds_opt.index.equals(X.index)
+    assert isinstance(preds_opt, np.ndarray)
+    assert preds_opt.shape == (len(X),)
+    total_columns = ["target_0_total_uncertainty", "target_1_total_uncertainty", "target_2_total_uncertainty"]
+    np.testing.assert_allclose(preds_opt, preds[total_columns].to_numpy(dtype=float).max(axis=1))
 
 
 def test_classifier_mother_default_parameters():
@@ -256,11 +259,9 @@ def test_uncertainty_for_opt_multitask_regression(multitask_sample_data):
     model = RandomForestRegressorMother()
     model.fit(X, y)
     output = model.predict_uncertainty(X, uncertainty_for_opt=True)
-    assert isinstance(output, pd.DataFrame)
-    assert output.shape == (X.shape[0], 1)
-    assert list(output.columns) == ["total_uncertainty"]
-    assert all(output.index == X.index)
-    assert (output >= 0).all().all()
+    assert isinstance(output, np.ndarray)
+    assert output.shape == (X.shape[0],)
+    assert (output >= 0).all()
 
 
 def test_regressor_pickle_clone(reg_sample_data):
@@ -525,9 +526,8 @@ def test_rf_regressor_uncertainty_for_opt_multitarget_warns(caplog):
     assert any("max of per-target" in m for m in caplog.messages), (
         f"Expected a 'max of per-target' warning; got: {caplog.messages}"
     )
-    assert isinstance(result, pd.DataFrame)
-    assert list(result.columns) == ["total_uncertainty"]
-    assert len(result) == len(X_test)
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(X_test),)
 
 
 def _classification_data(n_classes: int):
@@ -603,8 +603,9 @@ def test_classifier_predict_uncertainty_for_opt_returns_knowledge():
 
     result = clf.predict_uncertainty(X, uncertainty_for_opt=True)
 
-    assert list(result.columns) == ["knowledge_uncertainty"]
-    pd.testing.assert_series_equal(result["knowledge_uncertainty"], clf.predict_uncertainty(X)["knowledge_uncertainty"])
+    assert isinstance(result, np.ndarray)
+    assert result.ndim == 1
+    np.testing.assert_array_equal(result, clf.predict_uncertainty(X)["knowledge_uncertainty"].to_numpy(dtype=float))
 
 
 def test_classifier_predict_uncertainty_multi_output():
@@ -628,9 +629,9 @@ def test_classifier_predict_uncertainty_multi_output():
     np.testing.assert_array_equal(result[["target_0_pred", "target_1_pred"]].to_numpy(), clf.predict(X))
     for target_idx, proba in enumerate(clf.predict_proba(X)):
         np.testing.assert_allclose(result[f"target_{target_idx}_total_uncertainty"], _entropy(proba))
+    assert isinstance(opt, np.ndarray)
     np.testing.assert_allclose(
-        opt["knowledge_uncertainty"],
-        result[["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]].max(axis=1),
+        opt, result[["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]].max(axis=1)
     )
 
 

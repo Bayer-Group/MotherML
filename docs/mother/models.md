@@ -216,9 +216,10 @@ regressors with other heads follow the per-target layout above. With `uncertaint
 classifiers return the highest per-label knowledge uncertainty, and multi-target flow regressors the joint knowledge
 uncertainty (the joint total uncertainty without dropout).
 
-With `uncertainty_for_opt=True`, all models return a single-column DataFrame for active learning and Bayesian optimization,
-using `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty),
-otherwise `total_uncertainty`. The fallback of `AbstractMotherPipeline` raises `NotImplementedError`
+With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
+active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
+packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
+`total_uncertainty`; for several targets the maximum over the targets. The fallback of `AbstractMotherPipeline` raises `NotImplementedError`
 when no uncertainty is available, ensuring that optimization workflows fail visibly rather than
 silently receiving an unusable full-table output.
 
@@ -262,28 +263,28 @@ fallback. Regressors keep the column.
 **Migration:** Read the class probabilities from `proba_<i>`. Code that drops the column with
 `df.drop(columns=["mean_predictions"], errors="ignore")` works with both the old and the new output.
 
-### TabICL and TabPFN `uncertainty_for_opt` return type: Series → DataFrame
-`TabICLRegressorMother` and `TabPFNRegressorMother` now return a one-column `total_uncertainty` DataFrame for
-`predict_uncertainty(uncertainty_for_opt=True)` instead of a Series, like all other models. TabPFN also returns this
-DataFrame when `return_quantiles=True` is passed as well.
+### `uncertainty_for_opt` return type: numpy array for all models
+`predict_uncertainty(uncertainty_for_opt=True)` now returns a one-dimensional float numpy array for every model and
+ensemble. Previously CatBoost, Random Forest, NODE, Lasso, the CV ensembles and the generic fallback returned a
+one-column DataFrame, while TabICL and TabPFN returned a Series. The array has no index or column name; it follows the
+row order of `X`. `uncertainty_for_opt=True` also takes precedence over `return_quantiles=True` for Random Forest,
+TabICL and TabPFN, so the result is always a single array.
 
-**Migration:** Use `df["total_uncertainty"]` for a Series or `df["total_uncertainty"].to_numpy()` for a one-dimensional
-array.
+**Migration:** Use the result directly as an array. Wrap it as `pd.Series(result, index=X.index)` if an index is needed.
 
-### CatBoost multi-target and Lasso (ARD) optimization column
-Multi-target CatBoost regressors and `LassoRegressorMother(uncertainty=True)` now return `knowledge_uncertainty` instead
-of `total_uncertainty` for `uncertainty_for_opt=True`. For CatBoost only the name changes: the column already held the
-maximum per-target knowledge uncertainty. Lasso now returns the epistemic component instead of the total predictive
-standard deviation.
+### Lasso (ARD) optimization score
+`LassoRegressorMother(uncertainty=True)` now returns the epistemic `knowledge_uncertainty` instead of the total
+predictive standard deviation for `uncertainty_for_opt=True`. Multi-target CatBoost regressors return the same values
+as before, the maximum per-target knowledge uncertainty.
 
-**Migration:** Select `result["knowledge_uncertainty"]`.
+**Migration:** Use `predict_uncertainty(X)["total_uncertainty"]` if the previous score is needed.
 
 ### Optimization output of models without their own uncertainty
 `uncertainty_for_opt=True` used to be ignored by the generic fallback of `AbstractMotherPipeline`, which returned the
 full prediction table. Now:
 
 - Single-target classifiers without their own implementation (e.g. `LassoClassifierMother`) return the entropy of
-  `predict_proba` as a one-column `total_uncertainty` DataFrame.
+  `predict_proba` (`total_uncertainty`).
 - `RandomForestClassifierMother` has its own implementation and returns `knowledge_uncertainty` (for several targets
   its maximum over the targets).
 - Models without any uncertainty estimate, e.g. `LassoRegressorMother(uncertainty=False)`, raise

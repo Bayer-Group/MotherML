@@ -298,8 +298,8 @@ def test_node_flow_balsa_emd_opt_signal_and_total_nan():
         knowledge_method="balsa_emd",
         uncertainty_for_opt=True,
     )
-    assert list(opt_signal.columns) == ["knowledge_uncertainty"]
-    opt_vals = opt_signal["knowledge_uncertainty"].to_numpy(dtype=float)
+    assert isinstance(opt_signal, np.ndarray)
+    opt_vals = opt_signal
     pred_vals = pred["knowledge_uncertainty"].to_numpy(dtype=float)
     assert opt_vals.shape == pred_vals.shape
     assert np.isfinite(opt_vals).all()
@@ -400,8 +400,8 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
         bernoulli_entropy(mean_probabilities) - bernoulli_entropy(probabilities).mean(axis=0), 0.0
     )
     acquisition = model.predict_uncertainty(np.zeros((2, 3), dtype=np.float32), num_samples=2, uncertainty_for_opt=True)
-    assert list(acquisition.columns) == ["knowledge_uncertainty"]
-    np.testing.assert_allclose(acquisition["knowledge_uncertainty"], per_label_knowledge.max(axis=1), atol=1e-12)
+    assert isinstance(acquisition, np.ndarray)
+    np.testing.assert_allclose(acquisition, per_label_knowledge.max(axis=1), atol=1e-12)
 
 
 @pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])

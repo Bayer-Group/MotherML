@@ -166,7 +166,7 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
 
     def predict_uncertainty(
         self, X: Union[pd.DataFrame, np.ndarray], uncertainty_for_opt: bool = False, **kwargs: Any
-    ) -> pd.DataFrame:
+    ) -> Union[pd.DataFrame, np.ndarray]:
         """
         Predict class labels and probabilities with an entropy decomposition over the trees.
 
@@ -187,8 +187,9 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
 
         Parameters:
             X: Input features.
-            uncertainty_for_opt: If True, return only ``knowledge_uncertainty``, like the CatBoost
-                classifier. For several target columns, the maximum over targets is returned.
+            uncertainty_for_opt: If True, return only the ``knowledge_uncertainty`` values as a
+                one-dimensional numpy array, like the CatBoost classifier. For several target columns,
+                the maximum over targets is returned.
             **kwargs: Ignored, for pipeline compatibility.
 
         Returns:
@@ -230,7 +231,7 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
         ]
 
         if uncertainty_for_opt:
-            return pd.DataFrame({"knowledge_uncertainty": np.max(knowledge_uncertainty, axis=0)}, index=index)
+            return np.max(knowledge_uncertainty, axis=0)
 
         classes = self.classes_ if isinstance(self.classes_, list) else [self.classes_]
         frames = []
@@ -395,6 +396,7 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
         **kwargs,
     ) -> Union[
         pd.DataFrame,
+        np.ndarray,
         dict[str, pd.DataFrame],
         tuple[
             Union[pd.DataFrame, dict[str, pd.DataFrame]],
@@ -415,13 +417,14 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
         - quantiles : list = [0.25, 0.5, 0.75]
             List of quantiles to calculate the uncertainty. All values must be in the range [0, 1].
         - uncertainty_for_opt: bool (default: False)
-            Whether to returned a standardized DataFrame for optimization,
-            containing only estimated total uncertainty.
+            Whether to return only the estimated total uncertainty for optimization, as a
+            one-dimensional numpy array (for several targets the maximum over the targets).
+            Takes precedence over `return_quantiles`.
 
         Returns:
-            Union[pd.DataFrame, tuple[pd.DataFrame, pd.DataFrame | dict[str, pd.DataFrame]]]:
-                - If `uncertainty_for_opt=True`: A DataFrame with exactly one column,
-                  `'total_uncertainty'`.
+            Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, pd.DataFrame | dict[str, pd.DataFrame]]]:
+                - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the
+                  `total_uncertainty` values.
                 - If `return_quantiles=False`: A DataFrame with columns:
                     - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
                     - 'knowledge_uncertainty' : None.
@@ -502,10 +505,7 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
                     "uncertainty_for_opt=True for multi-target regression: "
                     "returning max of per-target total_uncertainty as total_uncertainty."
                 )
-                return pd.DataFrame(
-                    {"total_uncertainty": total_uncertainty.max(axis=1)},
-                    index=index,
-                )
+                return total_uncertainty.max(axis=1)
 
             if return_quantiles:
                 return uncertainty_output, per_target_quantiles
@@ -530,6 +530,8 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
                 },
             )
 
+            if uncertainty_for_opt:
+                return np.asarray(total_uncertainty, dtype=float)
             if return_quantiles:
                 quantile_table = pd.DataFrame(
                     quantile_predictions,
@@ -537,8 +539,6 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
                     columns=[f"quantile_{q}" for q in quantiles],
                 )
                 return uncertainty_output, quantile_table
-            if uncertainty_for_opt:
-                return uncertainty_output.loc[:, ["total_uncertainty"]]
             return uncertainty_output
 
     def get_params(self, deep: bool = True) -> dict:

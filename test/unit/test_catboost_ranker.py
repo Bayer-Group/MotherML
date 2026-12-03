@@ -302,8 +302,9 @@ def test_uncertainty_for_opt_returns_only_knowledge_uncertainty_on_fitted_model(
     X_group = fitted_ranker_data["X_group"]
     result_opt = model.predict_uncertainty(X_group, uncertainty_for_opt=True)
     result_full = model.predict_uncertainty(X_group)
-    assert list(result_opt.columns) == ["knowledge_uncertainty"]
-    pd.testing.assert_series_equal(result_opt["knowledge_uncertainty"], result_full["knowledge_uncertainty"])
+    assert isinstance(result_opt, np.ndarray)
+    assert result_opt.ndim == 1
+    np.testing.assert_array_equal(result_opt, result_full["knowledge_uncertainty"].to_numpy(dtype=float))
 
 
 @pytest.mark.slow
@@ -599,8 +600,8 @@ def test_uncertainty_for_opt_returns_only_knowledge_uncertainty(
         with patch.object(model, "predict", return_value=np.array([0.2, 0.9, 0.1, 0.6])):
             result = model.predict_uncertainty(mock_X, uncertainty_for_opt=True)
 
-    assert list(result.columns) == ["knowledge_uncertainty"]
-    np.testing.assert_allclose(result["knowledge_uncertainty"].to_numpy(), np.array([0.25, 0.5, 0.1, 0.75]))
+    assert isinstance(result, np.ndarray)
+    np.testing.assert_allclose(result, np.array([0.25, 0.5, 0.1, 0.75]))
 
 
 def test_invalid_n_ensembles_raises(mock_ranker_uncertainty_inputs):

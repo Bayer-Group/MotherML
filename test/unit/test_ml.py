@@ -402,10 +402,10 @@ def test_predict_uncertainty_fallback_classifier_for_opt_returns_total():
     result = model.predict_uncertainty(X, uncertainty_for_opt=True)
 
     proba = model.predict_proba(X)
-    assert list(result.columns) == ["total_uncertainty"]
-    assert result.index.tolist() == idx
-    np.testing.assert_allclose(result["total_uncertainty"], -(proba * np.log(proba)).sum(axis=1))
-    pd.testing.assert_series_equal(result["total_uncertainty"], full["total_uncertainty"])
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(idx),)
+    np.testing.assert_allclose(result, -(proba * np.log(proba)).sum(axis=1))
+    np.testing.assert_array_equal(result, full["total_uncertainty"].to_numpy(dtype=float))
 
 
 def test_predict_uncertainty_fallback_for_opt_without_total_raises_notimplementederror():
@@ -441,6 +441,5 @@ def test_catboost_regressor_uncertainty_for_opt_multitarget_warns(caplog):
     assert any("max of per-target" in m for m in caplog.messages), (
         f"Expected a 'max of per-target' warning; got: {caplog.messages}"
     )
-    assert isinstance(result, pd.DataFrame)
-    assert list(result.columns) == ["knowledge_uncertainty"]
-    assert len(result) == len(X_test)
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(X_test),)

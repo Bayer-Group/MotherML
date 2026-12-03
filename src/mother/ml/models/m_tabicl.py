@@ -756,7 +756,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
         quantiles: Optional[List[float]] = None,
         uncertainty_for_opt: bool = False,
         **kwargs,
-    ) -> Union[pd.DataFrame, tuple[pd.DataFrame, np.ndarray]]:
+    ) -> Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.ndarray]]:
         """
         Predict the target values and estimate uncertainty of given input.
         The uncertainty is measured by interquartile range for each sample.
@@ -767,14 +767,15 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
             quantiles : list = [.25, .5, .75]
                 List of quantiles to calculate the uncertainty.
             return_quantiles : bool
-                If True, return quantile values (default is False).
+                If True, return quantile values (default is False). Ignored if `uncertainty_for_opt=True`.
             uncertainty_for_opt : bool
-                If True, return only the ``total_uncertainty`` column (default is False).
+                If True, return only the ``total_uncertainty`` values as a one-dimensional numpy array
+                (default is False).
 
         Returns:
-            Union[pd.DataFrame, tuple[pd.DataFrame, np.array]]:
-                - If `uncertainty_for_opt=True`: A DataFrame with exactly one column,
-                  `'total_uncertainty'`.
+            Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.array]]:
+                - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the
+                  `'total_uncertainty'` values.
                 - If `return_quantiles=False`: A DataFrame with columns:
                     - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
                     - 'knowledge_uncertainty': None,
@@ -824,7 +825,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
 
         # If return_quantiles is True, also return the quantiles values as a numpy array
         if uncertainty_for_opt:
-            return output.loc[:, ["total_uncertainty"]]
+            return output["total_uncertainty"].to_numpy(dtype=float)
         if return_quantiles:
             return output, pred_res
 

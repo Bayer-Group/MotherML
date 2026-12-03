@@ -139,17 +139,19 @@ class TestRegression:
         pred_with_uncertainty = self.model.predict_uncertainty(self.X_test)
         pred_with_uncertainty_opt = self.model.predict_uncertainty(self.X_test, uncertainty_for_opt=True)
 
-        # uncertainty_for_opt should return a single-column DataFrame
-        assert isinstance(pred_with_uncertainty_opt, pd.DataFrame)
-        assert list(pred_with_uncertainty_opt.columns) == ["total_uncertainty"]
+        # uncertainty_for_opt should return a one-dimensional numpy array
+        assert isinstance(pred_with_uncertainty_opt, np.ndarray)
+        assert pred_with_uncertainty_opt.ndim == 1
         # Values should match the full output
-        assert pred_with_uncertainty["total_uncertainty"].equals(pred_with_uncertainty_opt["total_uncertainty"])
+        np.testing.assert_array_equal(
+            pred_with_uncertainty_opt, pred_with_uncertainty["total_uncertainty"].to_numpy(dtype=float)
+        )
 
         # uncertainty_for_opt takes precedence over return_quantiles
         pred_opt_with_quantiles = self.model.predict_uncertainty(
             self.X_test, uncertainty_for_opt=True, return_quantiles=True
         )
-        pd.testing.assert_frame_equal(pred_opt_with_quantiles, pred_with_uncertainty_opt)
+        np.testing.assert_array_equal(pred_opt_with_quantiles, pred_with_uncertainty_opt)
 
 
 @pytest.mark.slow
