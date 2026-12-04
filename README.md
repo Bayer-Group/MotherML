@@ -252,6 +252,34 @@ model.fit(features, targets)
 Here, we use the extended sklearn pipeline `PipelineWithHyperparameterRooting` for some additional methods for hyperparameter
 tuning.
 
+With `DROP_UNIMPORTANT` in `feature_selection_flags`, unimportant features are dropped by an importance threshold
+(`feature_selection_type` is `"catboost"` or `"permutation"`). Optuna tunes that threshold. Pass `use_boruta=True` to
+select with Boruta instead. Boruta then decides how many features to keep, so the threshold and
+`feature_selection_max_features` are not used and the selection step is not re-tuned.
+
+`use_boruta=True` uses Greedy Boruta (`MotherGreedyBorutaPy`), because `greedy_boruta` defaults to `True`. It still
+compares each feature with shuffled shadow copies, but confirms a feature as soon as it beats the best shadow once and
+runs a fixed number of iterations taken from `alpha` and the number of features (9 for 20 features), instead of up to
+100. There are no tentative features. It keeps the relevant features and also lets some noise features through. That is
+usually enough: the downstream model still weights the remaining features, and the selection is much faster.
+
+`use_boruta=True, greedy_boruta=False` uses standard Boruta (`MotherBorutaPy`). It confirms or rejects each feature
+with a statistical test over up to 100 iterations and rejects noise features reliably. Use it when the selected
+features themselves are interpreted or reported. `greedy_boruta` has no effect when `use_boruta` is `False`.
+
+```python
+mother_takes_care.get_feature_selection_pipeline(
+    settings=model_settings,
+    pipeline_settings=pipeline_settings,
+    data=features,
+    cv=cv,
+    use_boruta=True,  # Greedy Boruta; pass greedy_boruta=False for standard Boruta
+)
+```
+
+The comparison is in the
+[Boruta notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/02_boruta_feature_selection.ipynb).
+
 Without feature selection, this is simplified:
 
 ```python
@@ -475,7 +503,7 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`01_basics`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/01_basics) | Framework overview, configuration with `MotherSettings`, custom preprocessing, compound clustering, the prediction and uncertainty interface |
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
-| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
+| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Greedy Boruta (standard Boruta with `greedy_boruta=False`), RNA preprocessing, CheMeleon fingerprints |
 | [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings |
 
 ## Contributing
