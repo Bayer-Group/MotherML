@@ -4,7 +4,7 @@ inputs:
   python-version: # python version number
     description: "Python version to be used"
     required: true
-    default: "3.11"
+    default: "3.12"
   install-args:
     description: "Additional args for uv sync"
     required: false

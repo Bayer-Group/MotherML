@@ -30,7 +30,7 @@ Mother keeps the parts of a molecular ML workflow connected without requiring yo
 
 ## Install
 
-Mother supports Python 3.11 to 3.14.
+Mother supports Python 3.12 to 3.14.
 
 ```bash
 uv add mother-ml
@@ -357,9 +357,25 @@ If the base estimator model is a classifier, returned fitted estimators can be c
 The ensemble model can be used for predictions, i.e. with `predict_uncertainty()`:
 
 ```python
+from sklearn.model_selection import StratifiedKFold
+
 from mother.ml.ensembles.cvEnsemble import EnsembleAverageUncertaintyClassifier
 
-ensemble = EnsembleAverageUncertaintyClassifier(estimators=estimator_dict["estimators"])
+classifier = ml.CatboostClassifierMother(
+    target_type="single_target",
+    logging_level="Silent",
+    random_seed=42,
+    iterations=50,
+)
+class_labels = pd.Series([0, 0, 0, 1, 1, 1], name="class")
+_, classifier_cv = mother_takes_care.mother_cv(
+    estimator=classifier,
+    X=features,
+    y=class_labels,
+    cv=StratifiedKFold(n_splits=3),
+    return_estimators=True,
+)
+ensemble = EnsembleAverageUncertaintyClassifier(estimators=classifier_cv["estimators"])
 ensemble_prediction = ensemble.predict_uncertainty(X=features)
 ```
 

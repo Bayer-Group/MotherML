@@ -23,9 +23,15 @@ def _iter_docs_markdown(root: pathlib.Path) -> list[pathlib.Path]:
 
 
 def _extract_python_blocks(markdown_text: str) -> list[str]:
-    # Supports fences like ```python and ```python title="..."
-    pattern = r"```python(?:[^\n]*)\n(.*?)\n```"
-    return re.findall(pattern, markdown_text, flags=re.S)
+    # Supports fences like ```python and ```python title="...".
+    # ```python notest is documentation only and is not executed.
+    pattern = r"```python([^\n]*)\n(.*?)\n```"
+    blocks: list[str] = []
+    for info, body in re.findall(pattern, markdown_text, flags=re.S):
+        if re.search(r"\bnotest\b", info):
+            continue
+        blocks.append(body)
+    return blocks
 
 
 def check_docs_python_fences(
