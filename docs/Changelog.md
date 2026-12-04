@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.12 (2026-12-04)
+
+### Chores
+
+- **deps-dev**: Bump pytest from 9.1.1 to 9.2.0
+  ([#176](https://github.com/Bayer-Group/MotherML/pull/176),
+  [`8772071`](https://github.com/Bayer-Group/MotherML/commit/8772071e8f246efc19866e3f52216d867840b438))
+
+
 ## v3.7.11 (2026-12-04)
 
 ### Chores
