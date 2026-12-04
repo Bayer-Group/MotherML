@@ -7,6 +7,313 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.8 (2026-11-28)
+
+### Chores
+
+- **deps**: Bump pydantic-settings from 2.15.0 to 2.16.3
+  ([#165](https://github.com/Bayer-Group/MotherML/pull/165),
+  [`0b1efa5`](https://github.com/Bayer-Group/MotherML/commit/0b1efa5f8cd7feaec79b3d963cf412e493d916c8))
+
+
+## v3.7.7 (2026-11-27)
+
+### Chores
+
+- **deps-dev**: Bump git-changelog from 2.10.0 to 2.12.0
+  ([#167](https://github.com/Bayer-Group/MotherML/pull/167),
+  [`dd023a6`](https://github.com/Bayer-Group/MotherML/commit/dd023a6465a54b1afc3396a19b5d1b727bcc8477))
+
+
+## v3.7.6 (2026-11-27)
+
+### Chores
+
+- **deps**: Bump quantile-forest from 1.4.2 to 1.5.0
+  ([#168](https://github.com/Bayer-Group/MotherML/pull/168),
+  [`e48a885`](https://github.com/Bayer-Group/MotherML/commit/e48a88575dee1e130c5318fb7bf1336a248ab967))
+
+
+## v3.7.5 (2026-11-22)
+
+### Chores
+
+- **deps-dev**: Bump pre-commit from 4.6.2 to 4.7.0
+  ([#140](https://github.com/Bayer-Group/MotherML/pull/140),
+  [`07f3f8b`](https://github.com/Bayer-Group/MotherML/commit/07f3f8bb5a4303f2a654e403f93d614202537fd1))
+
+
+## v3.7.4 (2026-11-22)
+
+### Chores
+
+- **deps-dev**: Bump pylint from 4.1.2 to 4.1.4
+  ([#160](https://github.com/Bayer-Group/MotherML/pull/160),
+  [`1f49bc9`](https://github.com/Bayer-Group/MotherML/commit/1f49bc9ce6ba3c401cda3c78f6c44f34e8144848))
+
+
+## v3.7.3 (2026-11-21)
+
+### Chores
+
+- **deps**: Bump tabpfn from 8.2.0 to 10.1.0
+  ([#159](https://github.com/Bayer-Group/MotherML/pull/159),
+  [`4ddacf0`](https://github.com/Bayer-Group/MotherML/commit/4ddacf0816ab8047c1fb38b3ea7f7b52d957c42f))
+
+
+## v3.7.2 (2026-11-20)
+
+### Bug Fixes
+
+- **cv**: Set class attribute self.name for TimeSeriesGrouping
+  ([#162](https://github.com/Bayer-Group/MotherML/pull/162),
+  [`2fd9b02`](https://github.com/Bayer-Group/MotherML/commit/2fd9b024fcd741bcd0ea100ed2ce480f8e2f71cd))
+
+
+## v3.7.1 (2026-11-20)
+
+### Chores
+
+- **deps**: Bump plotly from 6.9.0 to 7.1.0
+  ([#161](https://github.com/Bayer-Group/MotherML/pull/161),
+  [`bf712bd`](https://github.com/Bayer-Group/MotherML/commit/bf712bd7554839ff3b285066e095453759fe7fd2))
+
+
+## v3.7.0 (2026-11-20)
+
+### Documentation
+
+- **ml**: Explain Greedy vs standard Boruta and test multi-target
+  ([#155](https://github.com/Bayer-Group/MotherML/pull/155),
+  [`ad42961`](https://github.com/Bayer-Group/MotherML/commit/ad429617b83ab7a748233518a11525bf19fc03a0))
+
+### Features
+
+- **ml**: Add Greedy Boruta as default Boruta variant
+  ([#155](https://github.com/Bayer-Group/MotherML/pull/155),
+  [`ad42961`](https://github.com/Bayer-Group/MotherML/commit/ad429617b83ab7a748233518a11525bf19fc03a0))
+
+- **ml**: Add Greedy Boruta as default Boruta variant (#77)
+  ([#155](https://github.com/Bayer-Group/MotherML/pull/155),
+  [`ad42961`](https://github.com/Bayer-Group/MotherML/commit/ad429617b83ab7a748233518a11525bf19fc03a0))
+
+### Testing
+
+- **ml**: Cover Boruta variants on multi-target data
+  ([#155](https://github.com/Bayer-Group/MotherML/pull/155),
+  [`ad42961`](https://github.com/Bayer-Group/MotherML/commit/ad429617b83ab7a748233518a11525bf19fc03a0))
+
+
+## v3.6.0 (2026-11-19)
+
+### Bug Fixes
+
+- **node**: Align NODE classifier predict_uncertainty with deterministc predict_proba
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **node**: Preserve multi-label column contract for backward compatibility
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **node**: Report multi-label probabilities separately
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+### Code Style
+
+- **test**: Remove blank line ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+### Documentation
+
+- **examples**: Adapt tutorial documentation following consecutive numbering of notebooks
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Add class relation overview for ensemble class families
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Add example notebook for usage of CVEnsembleClassifierMother
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Demonstrate ensemble subclass differences
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Demonstrate ensemble usage within Mother pipeline
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Improve documentation of ensemble training and evaluation
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Improve readability ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **examples**: Update tutorial to use renamed Lasso classifier class
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **readme**: Define fitted estimator variable returned from mother_cv before using it in ensemble
+  documentation ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **readme**: Update cross-validation section with CV ensemble example
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+### Features
+
+- **ml**: Accept member estimators without feature-input attributes
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Accept string type uncertainty methods in derived ensembles
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Adapt predict_uncertainty scheme to increase Mother compatibility of cv ensemble
+  classifiers ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Choose available uncertainty type to return for opt
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Derive feature_names_in_ and n_features_in_ from member estimators
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Ensemble classifiers based on MotherCV and examples
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Ensure homogeneous ensembles ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Ensure non-negative uncertainty scores from ensemble-derived estimation via entropy
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Ensure scikit-learn compatibility
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Estimate knowledge uncertainty from averaged individual member uncertainties with
+  'member_average' method ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Expose fitted attributes immediately after successful construction
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Extract member proba columns by name
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Fix compatibility with parent classes
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Fix default values and enhance zero-safe uncertainty prediction
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Improve member probas shape validation
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Introduce ensemble classifiers by combining fitted estimators from mother_cv
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Rename subclasses for clear usability
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Restructure uncertainty prediction
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Return unedited instance on fit only when no data is passed
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Split ensemble class into member-averaging and ensemble-derived subclass
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **ml**: Use string type uncertainty method in predict_uncertainty
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+### Testing
+
+- **unit**: Add tests for error handling ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **unit**: Cover model persistance and loading with .pkl file
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+- **unit**: Update tests for subclass functionality
+  ([#152](https://github.com/Bayer-Group/MotherML/pull/152),
+  [`5b3986a`](https://github.com/Bayer-Group/MotherML/commit/5b3986a1a84a5941e1e02dab9d29f3b1639cacba))
+
+
+## v3.5.0 (2026-11-17)
+
+### Bug Fixes
+
+- **cv**: Align plot_cv_indices group lines with group edges
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **cv**: Lazy-import umap in report helpers to avoid TF/torch hang
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **cv**: Skip group boundary lines in plot_cv_indices for many groups
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **models**: Clear stale ARD state and harden Lasso target_type
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+### Documentation
+
+- **examples**: Fix multitask random forest notebook
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **examples**: Re-run Lasso classification notebook
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **examples**: Run Boruta notebook and fix selection comparison
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+### Features
+
+- **models**: Keep Lasso target type and backend parameters across get, set and clone
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **models**: Merge Lasso classifiers and add multi-target and ARD modes
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+- **models**: Merge Lasso classifiers and add multi-target and ARD modes (#124)
+  ([#151](https://github.com/Bayer-Group/MotherML/pull/151),
+  [`4f5ae56`](https://github.com/Bayer-Group/MotherML/commit/4f5ae560f390663ac1ada53b9b5839d58fe63a1c))
+
+
 ## v3.4.0 (2026-11-17)
 
 ### Bug Fixes
