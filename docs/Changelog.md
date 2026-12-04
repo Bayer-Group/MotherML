@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.13 (2026-12-04)
+
+### Bug Fixes
+
+- **deps**: Require setuptools 84.1.0 or newer (#NNN)
+  ([#179](https://github.com/Bayer-Group/MotherML/pull/179),
+  [`437f764`](https://github.com/Bayer-Group/MotherML/commit/437f76400e6c917528e17e828e8ea9e081dd15e4))
+
+
 ## v3.7.12 (2026-12-04)
 
 ### Chores
