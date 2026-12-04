@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.11 (2026-12-04)
+
+### Chores
+
+- **deps-dev**: Bump types-pyyaml ([#177](https://github.com/Bayer-Group/MotherML/pull/177),
+  [`5bb74eb`](https://github.com/Bayer-Group/MotherML/commit/5bb74eb0f85a0810de3321b36a2168739a4e0a95))
+
+
 ## v3.7.10 (2026-12-02)
 
 ### Chores
