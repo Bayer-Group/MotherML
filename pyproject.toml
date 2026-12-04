@@ -1,6 +1,6 @@
 [project]
 name = "mother-ml"
-version = "3.7.11"
+version = "3.7.12"
 readme = "README.md"
 description = "A ML framework that takes care"
 requires-python = ">=3.11, <3.15"
@@ -375,9 +375,15 @@ test-unit = { shell = "pytest test -m 'not slow and not serial' -n logical && py
 test-slow = { shell = "pytest test/unit/test_node_unit.py test/unit/test_node_uncertainty.py test/unit/test_node_target_scaling.py -m 'slow' -n 0 && pytest test -m 'slow' -n logical --ignore=test/unit/test_node_unit.py --ignore=test/unit/test_node_uncertainty.py --ignore=test/unit/test_node_target_scaling.py" }
 
 
+[tool.uv]
+# Torch depends on setuptools with no upper bound, and the resolver otherwise keeps 84.0.0.
+# Versions before 84.1.0 can write an __init__.py outside the install directory on Windows
+# when a wheel's namespace_packages.txt contains a crafted path.
+constraint-dependencies = ["setuptools>=84.1.0"]
+
 [tool.uv.build-backend]
 module-name = "mother"
 
 [build-system]
-requires = ["uv_build>=0.11.1,<0.14.0","setuptools>=76.0.0"]
+requires = ["uv_build>=0.11.1,<0.14.0","setuptools>=84.1.0"]
 build-backend = "uv_build"
