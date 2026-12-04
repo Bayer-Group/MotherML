@@ -134,7 +134,7 @@ class AbstractMotherPipeline(ABC):
                 pred_res = pd.concat([pred_res[["pred"]], proba_df, pred_res[remaining_cols]], axis=1)
 
         if isinstance(X, pd.DataFrame) and isinstance(pred_res, pd.DataFrame):
-            pred_res.set_index(X.index, inplace=True)
+            pred_res = pred_res.set_index(X.index)
 
         return pred_res
 

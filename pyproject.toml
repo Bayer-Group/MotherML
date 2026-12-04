@@ -3,7 +3,7 @@ name = "mother-ml"
 version = "3.7.13"
 readme = "README.md"
 description = "A ML framework that takes care"
-requires-python = ">=3.11, <3.15"
+requires-python = ">=3.12, <3.15"
 license = { file = "LICENSE" }
 authors = [
   { name = "Thomas Wolf" },
@@ -64,9 +64,11 @@ report = [
 ]
 
 ### RNA block
+# AnnData 0.13 is the first release that writes pandas 3 string columns.
+# Scanpy 1.13 requires Python 3.13, so the cap keeps one RNA stack on 3.12–3.14.
 rna = [
-  "anndata",
-  "scanpy",
+  "anndata>=0.13.4",
+  "scanpy>=1.12.4,<1.13",
 ]
 
 ### Clustering block
@@ -217,8 +219,8 @@ exclude = [
 indent-width = 4
 line-length = 120
 
-# Assume Python 3.11.
-target-version = "py311"
+# Assume Python 3.12.
+target-version = "py312"
 
 [tool.ruff.lint]
 # Enable Pyflakes `E` and `F` codes by default.
