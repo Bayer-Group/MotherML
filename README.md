@@ -405,12 +405,8 @@ models, see the [example notebook](https://github.com/Bayer-Group/MotherML/blob/
 
 CatBoost and NODE add optional search-space branches and enqueued starting configurations. The first trials are
 kept inside the data-dependent tree-size bounds, including inside nested cross-validation. See
-[Tuning CatBoost models](mother/models.md#tuning-catboost-models) and the
-[CatBoost search-space notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb).
-
-CatBoost and NODE add optional search-space branches and enqueued starting configurations. The first trials are
-kept inside the data-dependent tree-size bounds, including inside nested cross-validation. See
-[Tuning CatBoost models](docs/mother/models.md#tuning-catboost-models) and the
+[Tuning CatBoost models](https://github.com/Bayer-Group/MotherML/blob/main/docs/mother/models.md#tuning-catboost-models)
+and the
 [CatBoost search-space notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb).
 
 ### ✨ Explainability
