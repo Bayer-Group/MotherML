@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.11 (2026-12-04)
+
+### Chores
+
+- **deps-dev**: Bump types-pyyaml ([#177](https://github.com/Bayer-Group/MotherML/pull/177),
+  [`5bb74eb`](https://github.com/Bayer-Group/MotherML/commit/5bb74eb0f85a0810de3321b36a2168739a4e0a95))
+
+
+## v3.7.10 (2026-12-02)
+
+### Chores
+
+- **deps**: Bump semver from 3.1.0 to 3.1.3
+  ([#173](https://github.com/Bayer-Group/MotherML/pull/173),
+  [`0b74b34`](https://github.com/Bayer-Group/MotherML/commit/0b74b349533516e746f17229e20c4cab578118f2))
+
+
+## v3.7.9 (2026-12-01)
+
+### Chores
+
+- **deps**: Update optuna to >=5,<6 ([#172](https://github.com/Bayer-Group/MotherML/pull/172),
+  [`858f730`](https://github.com/Bayer-Group/MotherML/commit/858f7307c4a89e0d06089c6f167f6d8f71e2a918))
+
+
 ## v3.7.8 (2026-11-28)
 
 ### Chores

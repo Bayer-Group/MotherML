@@ -361,21 +361,18 @@ from sklearn.model_selection import StratifiedKFold
 
 from mother.ml.ensembles.cvEnsemble import EnsembleAverageUncertaintyClassifier
 
-classifier = ml.CatboostClassifierMother(
-    target_type="single_target",
-    logging_level="Silent",
-    random_seed=42,
-    iterations=50,
-)
-class_labels = pd.Series([0, 0, 0, 1, 1, 1], name="class")
-_, classifier_cv = mother_takes_care.mother_cv(
+classifier = ml.CatboostClassifierMother(target_type="single_target", logging_level="Silent", iterations=100)
+classes = pd.Series([0, 1, 0, 1, 0, 1], name="class")
+_, classifier_dict = mother_takes_care.mother_cv(
     estimator=classifier,
     X=features,
-    y=class_labels,
-    cv=StratifiedKFold(n_splits=3),
+    y=classes,
+    groups=groups,
+    cv=cv,
     return_estimators=True,
 )
-ensemble = EnsembleAverageUncertaintyClassifier(estimators=classifier_cv["estimators"])
+
+ensemble = EnsembleAverageUncertaintyClassifier(estimators=classifier_dict["estimators"])
 ensemble_prediction = ensemble.predict_uncertainty(X=features)
 ```
 
