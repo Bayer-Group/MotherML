@@ -116,8 +116,9 @@ class TestTabICLRegression:
         output = self.model.predict_uncertainty(self.X_test)
         output_opt = self.model.predict_uncertainty(self.X_test, uncertainty_for_opt=True)
         assert isinstance(output, pd.DataFrame)
-        assert isinstance(output_opt, pd.Series)
-        assert output["total_uncertainty"].equals(output_opt)
+        assert isinstance(output_opt, np.ndarray)
+        assert output_opt.ndim == 1
+        np.testing.assert_array_equal(output_opt, output["total_uncertainty"].to_numpy(dtype=float))
 
     def test_hyperparameter_space_regressor(self):
         trial = FixedTrial({"reg__outlier_threshold": 3.2})

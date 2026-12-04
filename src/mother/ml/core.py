@@ -11,7 +11,17 @@ from sklearn import pipeline as skl_pipe
 module_logger = logging.getLogger(__name__)
 
 # Fields produced by predict_uncertainty for every target. Order mirrors the single-target schema.
+# SCHEMA CONTRACT:
+# - Regressors: (pred, mean_predictions, knowledge_uncertainty, data_uncertainty, total_uncertainty)
+# - Classifiers: (pred, proba_0...proba_N, knowledge_uncertainty, data_uncertainty, total_uncertainty)
+#
+# Design choice: Classifiers explicitly do NOT include mean_predictions because:
+# 1. "mean_predictions" implies an ensemble average of a continuous target, which is meaningless for discrete classes
+# 2. Classifiers report class probabilities via proba_* columns instead, which serve as the prediction distribution
+# 3. This divergence is intentional and documented to avoid confusion about classifier output semantics
+# 4. Code that processes classifier outputs should check for predict_proba method to distinguish behavior
 _UNCERTAINTY_SCHEMA = ("pred", "mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
+_UNCERTAINTY_SCHEMA_CLASSIFIER = ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 
 
 class AbstractMotherPipeline(ABC):
@@ -46,7 +56,7 @@ class AbstractMotherPipeline(ABC):
             "get_params method is not implemented. Please implement this method in the derived class."
         )
 
-    def predict_uncertainty(self, X: pd.DataFrame, **kwargs):
+    def predict_uncertainty(self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs):
         """
         Coordinating method for uncertainty prediction. This is a simple fallback for models
         without a specialized predict_uncertainty implementation.
@@ -54,8 +64,25 @@ class AbstractMotherPipeline(ABC):
         Models with specialized uncertainty estimation (e.g., CatBoost, TabPFN, RandomForest)
         should override this method with their own implementations.
 
+        For single-target classifiers with ``predict_proba``, the entropy of the predicted
+        class probabilities (in nats) is reported as ``total_uncertainty``. A single model
+        yields one probability vector, so the entropy cannot be split into data and knowledge
+        uncertainty, which requires several ensemble members (trees, virtual ensembles,
+        dropout samples) to compare. Both components are therefore left empty instead of
+        reporting a knowledge uncertainty of 0, which would wrongly suggest the model is
+        certain wherever it lacks data. The entropy is still a practical active-learning
+        signal: uncertainty sampling by entropy is a well-established baseline that often
+        performs close to knowledge-based selection, for example with CatBoost. Its main
+        limitation is that it mostly targets samples near the decision boundary. Models whose
+        confidence grows away from the training data, such as logistic regression, can
+        assign low entropy to unexplored regions.
+
         Args:
             X (pd.DataFrame): Input features to predict target values
+            uncertainty_for_opt (bool): If True, return a single uncertainty as a one-dimensional
+                numpy array, preferring ``knowledge_uncertainty`` when available and otherwise
+                ``total_uncertainty``. Raises ``NotImplementedError`` when neither
+                uncertainty estimate is available.
             **kwargs: Additional keyword arguments
 
         """
@@ -97,11 +124,13 @@ class AbstractMotherPipeline(ABC):
             # Ensemble means and uncertainty fields remain unset to match the single-target contract.
             pred_array = np.asarray(pred_res)
             n_targets = pred_array.shape[1]
+            # Same classifier test as for the probabilities below
+            schema = _UNCERTAINTY_SCHEMA_CLASSIFIER if hasattr(self, "predict_proba") else _UNCERTAINTY_SCHEMA
             pred_res = pd.DataFrame(
                 {
                     f"target_{i}_{field}": (pred_array[:, i] if field == "pred" else None)
                     for i in range(n_targets)
-                    for field in _UNCERTAINTY_SCHEMA
+                    for field in schema
                 }
             )
 
@@ -113,8 +142,8 @@ class AbstractMotherPipeline(ABC):
             )
             model_predictions_proba = self.predict_proba(X)  # type: ignore[attr-defined]
             if hasattr(model_predictions_proba, "shape") and len(model_predictions_proba.shape) == 2:
-                # For classifiers, mean_predictions is intentionally unset in the uncertainty output.
-                pred_res["mean_predictions"] = None
+                # Classifiers have no mean_predictions; the class probabilities follow in proba_* columns
+                pred_res = pred_res.drop(columns=["mean_predictions"], errors="ignore")
 
                 n_classes = model_predictions_proba.shape[1]
                 prediction_columns_proba = [f"proba_{i}" for i in range(n_classes)]
@@ -135,6 +164,33 @@ class AbstractMotherPipeline(ABC):
 
         if isinstance(X, pd.DataFrame) and isinstance(pred_res, pd.DataFrame):
             pred_res.set_index(X.index, inplace=True)
+
+        if uncertainty_for_opt:
+            if isinstance(pred_res, pd.DataFrame):
+                # For optimization, return only uncertainty. Prioritize knowledge_uncertainty.
+                uncertainty_cols = []
+                for col in ["knowledge_uncertainty", "total_uncertainty"]:
+                    if col in pred_res.columns and pred_res[col].notna().any():
+                        uncertainty_cols.append(col)
+
+                if not uncertainty_cols:
+                    # No uncertainty available: raise error instead of silently returning full table
+                    raise NotImplementedError(
+                        f"Uncertainty quantification is not implemented for {self.__class__.__name__}. "
+                        f"Cannot use uncertainty_for_opt=True as a fallback, since it requires a "
+                        f"single uncertainty column for optimization/active learning. "
+                        f"Please use a model with explicit uncertainty support "
+                        f"(e.g., CatBoost, RandomForest, TabPFN, NODE)."
+                    )
+
+                # Prefer knowledge_uncertainty (epistemic, used for active learning)
+                preferred_col = (
+                    "knowledge_uncertainty" if "knowledge_uncertainty" in uncertainty_cols else "total_uncertainty"
+                )
+                return pred_res[preferred_col].to_numpy(dtype=float)
+            else:
+                # Non-DataFrame output not supported for uncertainty_for_opt
+                return pred_res
 
         return pred_res
 

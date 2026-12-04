@@ -4,11 +4,21 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+from scipy.special import expit, softmax
+from scipy.stats import entropy
 from sklearn.datasets import make_classification
+from sklearn.model_selection import KFold
 
 from mother.ml.models.m_catboost import (
     CatboostClassifierMother,
 )
+from mother.pipeline_utils import mother_cv
+
+
+def _virtual_ensemble_probabilities(model, X, multi_label=False):
+    """Probabilities of the virtual ensembles: (n_samples, n_ensembles, n_classes or n_labels)."""
+    raw = np.asarray(model.virtual_ensembles_predict(X, prediction_type="VirtEnsembles", virtual_ensembles_count=10))
+    return expit(raw) if multi_label else softmax(raw, axis=-1)
 
 
 class TestCatboostClassifierModels(unittest.TestCase):
@@ -66,12 +76,11 @@ class TestCatboostClassifierModels(unittest.TestCase):
 
         # Check standard uncertainty columns
         self.assertIn("knowledge_uncertainty", uncertainty_df.columns)
-        self.assertIn("mean_predictions", uncertainty_df.columns)
         self.assertIn("pred", uncertainty_df.columns)
         np.testing.assert_array_equal(uncertainty_df["pred"].to_numpy(), y_pred.ravel())
         self.assertTrue((uncertainty_df["knowledge_uncertainty"] >= 0).all())
-        # For classifiers, mean_predictions is intentionally None
-        self.assertTrue(uncertainty_df["mean_predictions"].isna().all())
+        # Classifiers report no mean_predictions; the probabilities are in proba_*
+        self.assertNotIn("mean_predictions", uncertainty_df.columns)
 
         # Check probability columns (2 classes for binary)
         self.assertIn("proba_0", uncertainty_df.columns)
@@ -88,12 +97,9 @@ class TestCatboostClassifierModels(unittest.TestCase):
         result_full = model.predict_uncertainty(self.X_binary, uncertainty_for_opt=False)
         result_opt = model.predict_uncertainty(self.X_binary, uncertainty_for_opt=True)
 
-        self.assertIsInstance(result_opt, pd.DataFrame)
-        self.assertIn("knowledge_uncertainty", result_opt.columns)
-        self.assertEqual(len(result_opt.columns), 1)
-        pd.testing.assert_series_equal(
-            result_full["knowledge_uncertainty"], result_opt["knowledge_uncertainty"], check_exact=True
-        )
+        self.assertIsInstance(result_opt, np.ndarray)
+        self.assertEqual(result_opt.ndim, 1)
+        np.testing.assert_array_equal(result_opt, result_full["knowledge_uncertainty"].to_numpy(dtype=float))
 
     def test_CatboostBinaryClassifier_predict_uncertainty_single_row_proba(self) -> None:
         """Test single-row predict_proba output is normalized from 1D to 2D."""
@@ -168,6 +174,26 @@ class TestCatboostClassifierModels(unittest.TestCase):
         self.assertEqual(len(y_pred), len(self.y_multiclass))
         self.assertEqual(proba.shape, (len(self.y_multiclass), 3))
 
+    def test_CatboostMulticlassClassifier_predict_uncertainty(self) -> None:
+        """Multiclass uncertainties are the entropies of the virtual ensembles (CatBoost's TotalUncertainty)."""
+        model = CatboostClassifierMother(
+            model_type="classification_multiclass", iterations=50, learning_rate=0.1, verbose=0
+        ).fit(self.X_multiclass, self.y_multiclass)
+
+        result = model.predict_uncertainty(self.X_multiclass)
+
+        expected_columns = ["pred", "proba_0", "proba_1", "proba_2"]
+        expected_columns += ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+        self.assertEqual(list(result.columns), expected_columns)
+        np.testing.assert_array_equal(result["pred"], np.asarray(model.predict(self.X_multiclass)).ravel())
+        np.testing.assert_allclose(result[["proba_0", "proba_1", "proba_2"]], model.predict_proba(self.X_multiclass))
+        probabilities = _virtual_ensemble_probabilities(model, self.X_multiclass)
+        np.testing.assert_allclose(result["data_uncertainty"], entropy(probabilities, axis=-1).mean(axis=1), atol=1e-6)
+        np.testing.assert_allclose(result["total_uncertainty"], entropy(probabilities.mean(axis=1), axis=-1), atol=1e-6)
+        np.testing.assert_allclose(
+            result["knowledge_uncertainty"], result["total_uncertainty"] - result["data_uncertainty"]
+        )
+
     # ========== Multi-target Classification Tests ==========
 
     def test_CatboostMultiTargetBinaryClassifier_predict(self) -> None:
@@ -180,6 +206,78 @@ class TestCatboostClassifierModels(unittest.TestCase):
 
         self.assertEqual(y_pred.shape[0], len(self.X_multi_target))
         self.assertEqual(y_pred.shape[1], 2)  # 2 targets
+
+    def test_CatboostMultiTargetBinaryClassifier_predict_uncertainty(self) -> None:
+        """Multi-label uncertainties are binary entropies per label, not a softmax across the labels."""
+        model = CatboostClassifierMother(target_type="multi_target", iterations=50, learning_rate=0.1, verbose=0).fit(
+            self.X_multi_target, self.y_multi_target
+        )
+
+        result = model.predict_uncertainty(self.X_multi_target)
+
+        names = ["pred", "proba_0", "proba_1", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+        self.assertEqual(list(result.columns), [f"target_{i}_{name}" for i in range(2) for name in names])
+        self.assertTrue(result.index.equals(self.X_multi_target.index))
+        np.testing.assert_array_equal(
+            result[["target_0_pred", "target_1_pred"]], np.asarray(model.predict(self.X_multi_target))
+        )
+        np.testing.assert_allclose(
+            result[["target_0_proba_1", "target_1_proba_1"]], model.predict_proba(self.X_multi_target)
+        )
+        np.testing.assert_allclose(result["target_0_proba_0"] + result["target_0_proba_1"], 1.0)
+
+        probabilities = _virtual_ensemble_probabilities(model, self.X_multi_target, multi_label=True)
+        bernoulli = np.stack([probabilities, 1.0 - probabilities], axis=-1)
+        expected_data = entropy(bernoulli, axis=-1).mean(axis=1)
+        expected_total = entropy(bernoulli.mean(axis=1), axis=-1)
+        for i in range(2):
+            np.testing.assert_allclose(result[f"target_{i}_data_uncertainty"], expected_data[:, i], atol=1e-9)
+            np.testing.assert_allclose(result[f"target_{i}_total_uncertainty"], expected_total[:, i], atol=1e-9)
+            self.assertTrue((result[f"target_{i}_knowledge_uncertainty"] >= 0).all())
+            # The entropy of a single label is at most ln 2
+            self.assertTrue((result[f"target_{i}_total_uncertainty"] <= np.log(2) + 1e-12).all())
+
+    def test_CatboostMultiTargetBinaryClassifier_predict_uncertainty_single_label(self) -> None:
+        """A single label column: CatBoost returns [P(0), P(1)], which must not be read as two labels."""
+        y_single = self.y_multi_target[["target_1"]]
+        model = CatboostClassifierMother(target_type="multi_target", iterations=50, learning_rate=0.1, verbose=0).fit(
+            self.X_multi_target, y_single
+        )
+
+        result = model.predict_uncertainty(self.X_multi_target)
+
+        names = ["pred", "proba_0", "proba_1", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+        self.assertEqual(list(result.columns), [f"target_0_{name}" for name in names])
+        np.testing.assert_array_equal(result["target_0_pred"], np.asarray(model.predict(self.X_multi_target)).ravel())
+        np.testing.assert_allclose(result["target_0_proba_1"], model.predict_proba(self.X_multi_target)[:, 1])
+        np.testing.assert_allclose(result["target_0_proba_0"] + result["target_0_proba_1"], 1.0)
+        self.assertTrue(result["target_0_total_uncertainty"].notna().all())
+
+    def test_CatboostMultiTargetBinaryClassifier_predict_uncertainty_for_opt(self) -> None:
+        """For several labels the optimization score is the highest knowledge uncertainty over the labels."""
+        model = CatboostClassifierMother(target_type="multi_target", iterations=50, learning_rate=0.1, verbose=0).fit(
+            self.X_multi_target, self.y_multi_target
+        )
+
+        full = model.predict_uncertainty(self.X_multi_target)
+        opt = model.predict_uncertainty(self.X_multi_target, uncertainty_for_opt=True)
+
+        self.assertIsInstance(opt, np.ndarray)
+        np.testing.assert_allclose(
+            opt,
+            full[["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]].max(axis=1),
+        )
+
+    def test_CatboostMultiTargetBinaryClassifier_mother_cv(self) -> None:
+        """mother_cv keeps the per-label prediction, probability and uncertainty columns."""
+        model = CatboostClassifierMother(target_type="multi_target", iterations=50, learning_rate=0.1, verbose=0)
+
+        cv_table = mother_cv(model, X=self.X_multi_target, y=self.y_multi_target, cv=KFold(n_splits=2))
+
+        self.assertEqual(len(cv_table), len(self.X_multi_target))
+        for i in range(2):
+            for name in ("pred", "proba_1", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty"):
+                self.assertTrue(cv_table[f"pred_target_{i}_{name}"].notna().all(), name)
 
     def test_CatboostClassifier_get_set_params(self) -> None:
         """Test parameter getting and setting."""

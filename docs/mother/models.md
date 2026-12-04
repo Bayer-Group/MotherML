@@ -181,14 +181,52 @@ Starting with the 1.0.1 release line, model wrappers expose a more consistent pr
 - `predict(...)` returns aligned outputs across model backends.
 - `predict_uncertainty(...)` provides uncertainty outputs for models that support it.
 
-For regression models with uncertainty support, output columns follow a common naming pattern:
+`predict_uncertainty(X)` returns a DataFrame with the same index as `X` and these columns:
 
-- `prediction`
-- `uncertainty_data`
-- `uncertainty_knowledge`
-- `uncertainty_total`
+| Model type | Columns |
+|---|---|
+| Regressors | `pred`, `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
+| Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 
-Depending on model capabilities, one or more uncertainty columns can be present. The returned DataFrame keeps index alignment with the input rows to make downstream merging and analysis robust.
+Classifiers report no `mean_predictions`; their class probabilities are in the `proba_<i>` columns, positional in
+`classes_`. For several targets every column gets the prefix `target_<idx>_`. Uncertainty columns a model does not
+estimate are left empty.
+
+For classifiers the uncertainties are entropies in nats: `data_uncertainty` is the mean entropy of the ensemble members
+(trees, virtual ensembles or dropout passes), `total_uncertainty` the entropy of their mean prediction, and
+`knowledge_uncertainty` the difference. `CatboostClassifierMother` supports binary, multiclass and multi-label
+(`target_type="multi_target"`) classification. CatBoost multi-label models report `target_<idx>_pred`,
+`target_<idx>_proba_0`, `target_<idx>_proba_1` and the three uncertainties per label, calculated with the binary entropy
+of each label; CatBoost's own `TotalUncertainty` would apply a softmax across the labels
+([catboost#2926](https://github.com/catboost/catboost/discussions/2926)).
+
+NODE follows a different layout in two cases, because of how its models describe several targets:
+
+- **Multi-label classifiers** treat the labels as independent Bernoulli outputs of one network. They report
+  `target_<idx>_pred` and `proba_target_<idx>` (the probability of label `idx` being 1), and single unprefixed
+  `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty` columns that sum the binary entropies and mutual
+  information of all labels. Under the independence assumption, these sums are the uncertainties of the whole label
+  vector of a sample.
+- **Multi-target flow regressors** model one joint density over all targets. Its entropies describe all targets together
+  and cannot be split into per-target values, so `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`
+  are single unprefixed columns, while `target_<idx>_pred` and `target_<idx>_mean_predictions` are reported per target.
+
+Select these columns without the `target_<idx>_` prefix, e.g. `result["knowledge_uncertainty"]`. NODE multi-target
+regressors with other heads follow the per-target layout above. With `uncertainty_for_opt=True`, NODE multi-label
+classifiers return the highest per-label knowledge uncertainty, and multi-target flow regressors the joint knowledge
+uncertainty (the joint total uncertainty without dropout).
+
+With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
+active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
+packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
+`total_uncertainty`; for several targets the maximum over the targets, except for the NODE cases above. The fallback of
+`AbstractMotherPipeline` raises `NotImplementedError` when no uncertainty is available, e.g. for
+`LassoRegressorMother(uncertainty=False)`, ensuring that optimization workflows fail visibly rather than silently
+receiving an unusable full-table output.
+
+`mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
+trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that
+output contains no predictions.
 
 !!! note
 
@@ -214,6 +252,61 @@ Depending on model capabilities, one or more uncertainty columns can be present.
         from mother import ml
         print(ml.describe_model("RandomForestClassifierMother"))
         ```
+
+## Breaking Changes in v3.8.0+
+
+### Classifier schema: `mean_predictions` column removed
+Classifier `predict_uncertainty()` outputs no longer include `mean_predictions` (for several targets
+`target_<idx>_mean_predictions`), because an ensemble mean has no meaning for discrete classes; the class probabilities
+are in the `proba_<i>` columns. This applies to the CatBoost, Random Forest and NODE classifiers and to the generic
+fallback. Regressors keep the column.
+
+**Migration:** Read the class probabilities from `proba_<i>`. Code that drops the column with
+`df.drop(columns=["mean_predictions"], errors="ignore")` works with both the old and the new output.
+
+### `uncertainty_for_opt` return type: numpy array for all models
+`predict_uncertainty(uncertainty_for_opt=True)` now returns a one-dimensional float numpy array for every model and
+ensemble. Previously CatBoost, Random Forest, NODE, Lasso, the CV ensembles and the generic fallback returned a
+one-column DataFrame, while TabICL and TabPFN returned a Series. The array has no index or column name; it follows the
+row order of `X`. `uncertainty_for_opt=True` also takes precedence over `return_quantiles=True` for Random Forest,
+TabICL and TabPFN, so the result is always a single array.
+
+**Migration:** Use the result directly as an array. Wrap it as `pd.Series(result, index=X.index)` if an index is needed.
+
+### Lasso (ARD) optimization score
+`LassoRegressorMother(uncertainty=True)` now returns the epistemic `knowledge_uncertainty` instead of the total
+predictive standard deviation for `uncertainty_for_opt=True`. Multi-target CatBoost regressors return the same values
+as before, the maximum per-target knowledge uncertainty.
+
+**Migration:** Use `predict_uncertainty(X)["total_uncertainty"]` if the previous score is needed.
+
+### Optimization output of models without their own uncertainty
+`uncertainty_for_opt=True` used to be ignored by the generic fallback of `AbstractMotherPipeline`, which returned the
+full prediction table. Now:
+
+- Single-target classifiers without their own implementation (e.g. `LassoClassifierMother`) return the entropy of
+  `predict_proba` (`total_uncertainty`).
+- `RandomForestClassifierMother` has its own implementation and returns `knowledge_uncertainty` (for several targets
+  its maximum over the targets).
+- Models without any uncertainty estimate, e.g. `LassoRegressorMother(uncertainty=False)`, raise
+  `NotImplementedError`.
+
+**Migration:** Use a model with uncertainty support, or catch `NotImplementedError`.
+
+### NODE flow heads: optimization score follows `knowledge_method`
+For flow heads with dropout, `uncertainty_for_opt=True` used to always return the BALSA-EMD score. It now returns the
+score selected by `knowledge_method`, the same as in the full output: BALD mutual information in nats by default. BALD
+is more expensive (see the `num_mc_samples` and `num_flow_samples` docs of `NODERegressor.predict_uncertainty`).
+
+**Migration:** Pass `knowledge_method="balsa_emd"` to keep the previous score.
+
+### `mother_cv`: optimization output rejected, probabilities aligned across folds
+`mother_cv` raises `ValueError` for `uncertainty_for_opt=True` (also as a pipeline step parameter such as
+`ml_model__uncertainty_for_opt`), because that output contains no predictions. Its `proba_<i>` columns now refer to the
+classes of the complete target in every fold; a class a fold was not trained on gets probability 0.
+
+**Migration:** Call `predict_uncertainty(X, uncertainty_for_opt=True)` on the fitted estimators, e.g. from
+`mother_cv(..., return_estimators=True)`.
 
 ## Using Lasso with Hyperparameter Tuning
 

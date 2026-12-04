@@ -113,21 +113,16 @@ class TestCatboostModels(unittest.TestCase):
     def test_CatboostRegressorMother_single_target_predict_with_uncertainty_for_opt(self) -> None:
         model: CatboostRegressorMother = CatboostRegressorMother(target_type="single_target")
         model.fit(self.X, self.y_regression, verbose=False)
-        result: pd.DataFrame = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
+        result: np.ndarray = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
         # Get results from predict_with_uncertainty
         result_with_uncertainty: pd.DataFrame = model.predict_uncertainty(self.X)
 
-        self.assertIsInstance(result, pd.DataFrame)
-        self.assertIn("knowledge_uncertainty", result.columns)
-        self.assertTrue(np.issubdtype(result["knowledge_uncertainty"].dtype, np.number))
-        self.assertTrue((result["knowledge_uncertainty"] >= 0).all(), "model uncertainty contains negative values.")
+        self.assertIsInstance(result, np.ndarray)
+        self.assertEqual(result.ndim, 1)
+        self.assertTrue(np.issubdtype(result.dtype, np.number))
+        self.assertTrue((result >= 0).all(), "model uncertainty contains negative values.")
         # Check if the values of "knowledge_uncertainty" are equal
-        pd.testing.assert_series_equal(
-            result["knowledge_uncertainty"],
-            result_with_uncertainty["knowledge_uncertainty"],
-            check_exact=True,
-            obj="Model Uncertainty",
-        )
+        np.testing.assert_array_equal(result, result_with_uncertainty["knowledge_uncertainty"].to_numpy(dtype=float))
 
     def test_CatboostRegressorMother_single_target_predict_uncertainty_passes_new_parameters(self) -> None:
         model: CatboostRegressorMother = CatboostRegressorMother(target_type="single_target")
@@ -196,22 +191,18 @@ class TestCatboostModels(unittest.TestCase):
         model.fit(self.X, self.y_multitarget_regression, verbose=False)
 
         full_result: pd.DataFrame = model.predict_uncertainty(self.X)
-        result_for_opt: pd.DataFrame = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
+        result_for_opt: np.ndarray = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
 
         ku_columns = [
             column
             for column in full_result.columns
             if column.startswith("target_") and column.endswith("_knowledge_uncertainty")
         ]
-        expected_total = full_result[ku_columns].astype(float).max(axis=1)
+        expected_knowledge = full_result[ku_columns].astype(float).max(axis=1)
 
-        self.assertEqual(list(result_for_opt.columns), ["total_uncertainty"])
-        self.assertEqual(len(result_for_opt), len(self.X))
-        pd.testing.assert_series_equal(
-            result_for_opt["total_uncertainty"],
-            expected_total,
-            check_names=False,
-        )
+        self.assertIsInstance(result_for_opt, np.ndarray)
+        self.assertEqual(result_for_opt.shape, (len(self.X),))
+        np.testing.assert_array_equal(result_for_opt, expected_knowledge.to_numpy())
 
     def test_CatboostRMSEWithUncertaintyRegression_predict(self):
         model: CatboostRegressorMother = CatboostRegressorMother(
@@ -249,17 +240,13 @@ class TestCatboostModels(unittest.TestCase):
             target_type="single_target", loss_function="RMSEWithUncertainty"
         )
         model.fit(self.X, self.y_regression, verbose=False)
-        knowledge_uncertainty_df: pd.DataFrame = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
-        self.assertIsInstance(knowledge_uncertainty_df, pd.DataFrame)
-        self.assertIn("knowledge_uncertainty", knowledge_uncertainty_df.columns)
-        self.assertEqual(knowledge_uncertainty_df.shape[0], self.X.shape[0])
+        knowledge_uncertainty: np.ndarray = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
+        self.assertIsInstance(knowledge_uncertainty, np.ndarray)
+        self.assertEqual(knowledge_uncertainty.shape, (self.X.shape[0],))
 
-        self.assertTrue(np.issubdtype(knowledge_uncertainty_df["knowledge_uncertainty"].dtype, np.number))
+        self.assertTrue(np.issubdtype(knowledge_uncertainty.dtype, np.number))
 
-        self.assertTrue(
-            (knowledge_uncertainty_df["knowledge_uncertainty"] >= 0).all(),
-            "model uncertainty contains negative values.",
-        )
+        self.assertTrue((knowledge_uncertainty >= 0).all(), "model uncertainty contains negative values.")
 
     def test_CatboostMultiQuantileRegression_predict(self) -> None:
         model: CatboostRegressorMother = CatboostRegressorMother(quantiles=self.quantiles.copy())
@@ -302,12 +289,12 @@ class TestCatboostModels(unittest.TestCase):
             quantiles=self.quantiles.copy(),
         )
         model.fit(self.X, self.y_regression, verbose=False)
-        result: pd.DataFrame = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
+        result: np.ndarray = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
 
-        self.assertIsInstance(result, pd.DataFrame)
-        self.assertIn("total_uncertainty", result.columns)
-        self.assertTrue(np.issubdtype(result["total_uncertainty"].dtype, np.number))
-        self.assertTrue((result["total_uncertainty"] >= 0).all(), "total_uncertainty contains negative values.")
+        self.assertIsInstance(result, np.ndarray)
+        self.assertEqual(result.ndim, 1)
+        self.assertTrue(np.issubdtype(result.dtype, np.number))
+        self.assertTrue((result >= 0).all(), "total_uncertainty contains negative values.")
 
     def test_CatboostGaussianProcessRegressorMother_initialization(self) -> None:
         """Test model initialization and default parameters."""
@@ -550,17 +537,12 @@ class TestCatboostModels(unittest.TestCase):
 
         # Test uncertainty_for_opt=True
         opt_uncertainty = model.predict_uncertainty(self.X, uncertainty_for_opt=True)
-        self.assertIsInstance(opt_uncertainty, pd.DataFrame)
-        self.assertIn("knowledge_uncertainty", opt_uncertainty.columns)
-        self.assertFalse(np.any(np.isnan(opt_uncertainty["knowledge_uncertainty"])))
+        self.assertIsInstance(opt_uncertainty, np.ndarray)
+        self.assertEqual(opt_uncertainty.ndim, 1)
+        self.assertFalse(np.any(np.isnan(opt_uncertainty)))
 
         # Test that knowledge_uncertainty values are the same
-        pd.testing.assert_series_equal(
-            results["knowledge_uncertainty"],
-            opt_uncertainty["knowledge_uncertainty"],
-            check_exact=True,
-            obj="Knowledge Uncertainty",
-        )
+        np.testing.assert_array_equal(opt_uncertainty, results["knowledge_uncertainty"].to_numpy(dtype=float))
 
     def test_CatboostGaussianProcessRegressorMother_predict_uncertainty_forwards_new_predict_parameters(self) -> None:
         """Test forwarding kwargs from predict_uncertainty into the per-sample tree-range predictions."""

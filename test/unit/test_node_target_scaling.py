@@ -170,10 +170,12 @@ def test_flow_uncertainty_dataframe_quantiles_and_acquisition_units(fitted_pair,
         _seed()
         acquisition = scaled.predict_uncertainty(features, uncertainty_for_opt=True, **kwargs)
         _seed()
-        frame = scaled.predict_uncertainty(features, **{**kwargs, "knowledge_method": "balsa_emd"})
+        # The acquisition score uses the same knowledge_method as the full output
+        frame = scaled.predict_uncertainty(features, **kwargs)
         column = "knowledge_uncertainty" if frame["knowledge_uncertainty"].notna().any() else "total_uncertainty"
-        assert list(acquisition.columns) == [column]
-        np.testing.assert_allclose(acquisition[column], frame[column])
+        assert isinstance(acquisition, np.ndarray)
+        assert acquisition.ndim == 1
+        np.testing.assert_allclose(acquisition, frame[column])
 
 
 def test_flow_scaler_uses_only_internal_training_partition_and_refits():
@@ -344,8 +346,10 @@ def test_float64_default_dtype_does_not_break_models_or_leak():
         options = dict(num_samples=5, num_mc_samples=3, num_flow_samples=4)
         scores = flow.predict_uncertainty(multi_features[:3], knowledge_method="balsa_emd", **options)
         assert np.isfinite(scores["knowledge_uncertainty"].to_numpy(dtype=float)).all()
-        acquisition = flow.predict_uncertainty(multi_features[:3], uncertainty_for_opt=True, **options)
-        assert np.isfinite(acquisition["knowledge_uncertainty"].to_numpy(dtype=float)).all()
+        acquisition = flow.predict_uncertainty(
+            multi_features[:3], uncertainty_for_opt=True, knowledge_method="balsa_emd", **options
+        )
+        assert np.isfinite(acquisition).all()
         assert torch.get_default_dtype() == torch.float64
     finally:
         torch.set_default_dtype(previous)
@@ -382,10 +386,9 @@ def test_nonflow_multitarget_uncertainty_layout():
     acquisition = model.predict_uncertainty(X.iloc[:5], num_samples=10, uncertainty_for_opt=True)
     knowledge_columns = ["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]
     expected = reference[knowledge_columns].to_numpy(dtype=float).max(axis=1)
-    assert isinstance(acquisition, pd.DataFrame)
-    assert list(acquisition.columns) == ["knowledge_uncertainty"]
-    assert acquisition.index.equals(X.index[:5])
-    np.testing.assert_allclose(acquisition["knowledge_uncertainty"].to_numpy(dtype=float), expected)
+    assert isinstance(acquisition, np.ndarray)
+    assert acquisition.shape == (5,)
+    np.testing.assert_allclose(acquisition, expected)
 
 
 @pytest.mark.parametrize("dropout", [0.0, 0.15])

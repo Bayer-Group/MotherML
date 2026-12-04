@@ -23,6 +23,8 @@ REQUIRED_UNCERTAINTY_COLS = {
     "data_uncertainty",
     "total_uncertainty",
 }
+# Classifiers report no mean_predictions; their class probabilities are in proba_* columns
+REQUIRED_CLASSIFICATION_UNCERTAINTY_COLS = REQUIRED_UNCERTAINTY_COLS - {"mean_predictions"}
 
 
 def _classification_data():
@@ -50,8 +52,9 @@ def test_predict_uncertainty_classification_node():
 
     assert isinstance(pred, pd.DataFrame)
     assert len(pred) == len(X_test)
-    missing_cols = REQUIRED_UNCERTAINTY_COLS - set(pred.columns)
+    missing_cols = REQUIRED_CLASSIFICATION_UNCERTAINTY_COLS - set(pred.columns)
     assert not missing_cols, f"Missing classification uncertainty columns: {sorted(missing_cols)}"
+    assert "mean_predictions" not in pred.columns
     assert pred["total_uncertainty"].notna().all(), "total_uncertainty should be populated for classifiers"
 
 
@@ -295,8 +298,8 @@ def test_node_flow_balsa_emd_opt_signal_and_total_nan():
         knowledge_method="balsa_emd",
         uncertainty_for_opt=True,
     )
-    assert list(opt_signal.columns) == ["knowledge_uncertainty"]
-    opt_vals = opt_signal["knowledge_uncertainty"].to_numpy(dtype=float)
+    assert isinstance(opt_signal, np.ndarray)
+    opt_vals = opt_signal
     pred_vals = pred["knowledge_uncertainty"].to_numpy(dtype=float)
     assert opt_vals.shape == pred_vals.shape
     assert np.isfinite(opt_vals).all()
@@ -377,7 +380,6 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
     labels = range(deterministic_probabilities.shape[1])
     expected_columns = (
         [f"target_{i}_pred" for i in labels]
-        + [f"target_{i}_mean_predictions" for i in labels]
         + [f"proba_target_{i}" for i in labels]
         + ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
     )
@@ -386,7 +388,6 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
     np.testing.assert_array_equal(
         result[[f"target_{i}_pred" for i in labels]].to_numpy(), deterministic_probabilities > 0.5
     )
-    assert result[[f"target_{i}_mean_predictions" for i in labels]].isna().all().all()
     np.testing.assert_array_equal(result[[f"proba_target_{i}" for i in labels]], deterministic_probabilities)
     np.testing.assert_allclose(result["data_uncertainty"], expected_data)
     np.testing.assert_allclose(result["total_uncertainty"], expected_total)
@@ -399,8 +400,8 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
         bernoulli_entropy(mean_probabilities) - bernoulli_entropy(probabilities).mean(axis=0), 0.0
     )
     acquisition = model.predict_uncertainty(np.zeros((2, 3), dtype=np.float32), num_samples=2, uncertainty_for_opt=True)
-    assert list(acquisition.columns) == ["knowledge_uncertainty"]
-    np.testing.assert_allclose(acquisition["knowledge_uncertainty"], per_label_knowledge.max(axis=1), atol=1e-12)
+    assert isinstance(acquisition, np.ndarray)
+    np.testing.assert_allclose(acquisition, per_label_knowledge.max(axis=1), atol=1e-12)
 
 
 @pytest.mark.parametrize("model_class", [NODERegressor, NODEClassifier])
@@ -1015,7 +1016,7 @@ def test_mc_passes_keep_rows_aligned_with_changing_batch_sizes(tiny_regression_d
         if task == "classification"
         else inputs[:, 0]
     )
-    # Classifiers leave mean_predictions unset; the probability is in proba_1.
+    # Classifiers report no mean_predictions; the probability is in proba_1.
     column = "proba_1" if task == "classification" else "mean_predictions"
     np.testing.assert_allclose(result[column], expected, atol=1e-4)
     if task == "flow":
@@ -1064,7 +1065,7 @@ def test_binary_classifier_uncertainty_layout_in_mother_cv():
         "pred_data_uncertainty",
         "pred_total_uncertainty",
     ]
-    assert "pred_mean_predictions" not in node_columns  # unset for classifiers, so mother_cv drops it
+    assert "pred_mean_predictions" not in node_columns  # classifiers report no mean_predictions
     np.testing.assert_allclose(node[["pred_proba_0", "pred_proba_1"]].sum(axis=1), 1.0, atol=1e-5)
     assert (node["pred_y"] == (node["pred_proba_1"] > 0.5).astype(int)).all()
 
@@ -1120,7 +1121,7 @@ def test_classifier_probability_columns_are_positional_in_mother_cv(negative, po
     direct = model.predict_uncertainty(X.iloc[:5], num_samples=5)
     ordered = np.asarray(model.classes_)  # sorted labels: the class order of proba_0, proba_1, ...
     assert list(direct.columns[:3]) == ["pred", "proba_0", "proba_1"]
-    assert direct["mean_predictions"].isna().all()  # unset for classifiers; probabilities are in proba_*
+    assert "mean_predictions" not in direct.columns  # classifiers report probabilities in proba_* instead
     np.testing.assert_allclose(direct[["proba_0", "proba_1"]].sum(axis=1), 1.0, atol=1e-5)
 
     result = mother_cv(NODEClassifier(**_NODE_CV_PARAMS), X=X, y=y, cv=cv)

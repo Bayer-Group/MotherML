@@ -1,16 +1,21 @@
 import logging
 import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 from optuna.trial import FixedTrial
 from sklearn.base import clone
+from sklearn.datasets import make_classification
+from sklearn.model_selection import KFold
 
+from mother.ml.core import PipelineWithHyperparameterRooting
 from mother.ml.models.m_randomForest import (
     RandomForestClassifierMother,
     RandomForestRegressorMother,
 )
+from mother.pipeline_utils import _align_proba_columns_to_classes, mother_cv
 
 SEED = 42
 
@@ -51,10 +56,10 @@ def test_classifier_mother_predict_uncertainty_includes_probabilities(clf_sample
     assert isinstance(preds_with_uncertainty, pd.DataFrame)
     assert preds_with_uncertainty.shape[0] == X.shape[0]
     assert "pred" in preds_with_uncertainty.columns
-    assert "mean_predictions" in preds_with_uncertainty.columns
+    # mean_predictions is NOT included for classifiers
+    assert "mean_predictions" not in preds_with_uncertainty.columns
     assert "proba_0" in preds_with_uncertainty.columns
     assert "proba_1" in preds_with_uncertainty.columns
-    assert preds_with_uncertainty["mean_predictions"].isna().all()
     assert np.allclose(preds_with_uncertainty["proba_0"] + preds_with_uncertainty["proba_1"], 1.0)
     np.testing.assert_array_equal(preds_with_uncertainty["pred"].to_numpy(), preds)
 
@@ -86,18 +91,20 @@ def test_regressor_mother_init_and_fit_predict_uncertainty_for_opt(reg_sample_da
     reg = RandomForestRegressorMother(n_estimators=10)
     reg.fit(X, y)
     preds_2 = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9], uncertainty_for_opt=True)
-    assert isinstance(preds_2, pd.DataFrame)
-    assert preds_2.shape == (20, 1)
-    assert preds_2.columns.equals(pd.Index(["total_uncertainty"]))
+    assert isinstance(preds_2, np.ndarray)
+    assert preds_2.shape == (20,)
+    full = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9])
+    np.testing.assert_array_equal(preds_2, full["total_uncertainty"].to_numpy(dtype=float))
+    # uncertainty_for_opt takes precedence over return_quantiles
+    preds_3 = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9], uncertainty_for_opt=True, return_quantiles=True)
+    np.testing.assert_array_equal(preds_3, preds_2)
 
 
 def test_regressor_mother_init_and_fit_predict_return_quantiles(reg_sample_data):
     X, y = reg_sample_data
     reg = RandomForestRegressorMother(n_estimators=10)
     reg.fit(X, y)
-    _, quantiles = reg.predict_uncertainty(
-        X, quantiles=[0.10, 0.5, 0.9], uncertainty_for_opt=True, return_quantiles=True
-    )
+    _, quantiles = reg.predict_uncertainty(X, quantiles=[0.10, 0.5, 0.9], return_quantiles=True)
     assert isinstance(quantiles, pd.DataFrame)
     # DEFAULT_QUANTILES [0.25, 0.5, 0.75] are automatically added
     assert quantiles.shape == (20, 5)
@@ -154,9 +161,10 @@ def test_regressor_mother_predict_uncertainty_multitarget():
     )
 
     preds_opt = reg.predict_uncertainty(X, uncertainty_for_opt=True)
-    assert preds_opt.columns.equals(pd.Index(["total_uncertainty"]))
-    assert len(preds_opt) == len(X)
-    assert preds_opt.index.equals(X.index)
+    assert isinstance(preds_opt, np.ndarray)
+    assert preds_opt.shape == (len(X),)
+    total_columns = ["target_0_total_uncertainty", "target_1_total_uncertainty", "target_2_total_uncertainty"]
+    np.testing.assert_allclose(preds_opt, preds[total_columns].to_numpy(dtype=float).max(axis=1))
 
 
 def test_classifier_mother_default_parameters():
@@ -251,11 +259,9 @@ def test_uncertainty_for_opt_multitask_regression(multitask_sample_data):
     model = RandomForestRegressorMother()
     model.fit(X, y)
     output = model.predict_uncertainty(X, uncertainty_for_opt=True)
-    assert isinstance(output, pd.DataFrame)
-    assert output.shape == (X.shape[0], 1)
-    assert list(output.columns) == ["total_uncertainty"]
-    assert all(output.index == X.index)
-    assert (output >= 0).all().all()
+    assert isinstance(output, np.ndarray)
+    assert output.shape == (X.shape[0],)
+    assert (output >= 0).all()
 
 
 def test_regressor_pickle_clone(reg_sample_data):
@@ -520,6 +526,220 @@ def test_rf_regressor_uncertainty_for_opt_multitarget_warns(caplog):
     assert any("max of per-target" in m for m in caplog.messages), (
         f"Expected a 'max of per-target' warning; got: {caplog.messages}"
     )
-    assert isinstance(result, pd.DataFrame)
-    assert list(result.columns) == ["total_uncertainty"]
-    assert len(result) == len(X_test)
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(X_test),)
+
+
+def _classification_data(n_classes: int):
+    X, y = make_classification(
+        n_samples=240, n_features=6, n_informative=4, n_redundant=0, n_classes=n_classes, flip_y=0.1, random_state=SEED
+    )
+    return pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])]), y
+
+
+def _entropy(proba: np.ndarray) -> np.ndarray:
+    return -np.sum(proba * np.log(np.where(proba > 0, proba, 1.0)), axis=1)
+
+
+@pytest.mark.parametrize("n_classes", [2, 3])
+@pytest.mark.parametrize("min_samples_leaf", [1, 5])
+def test_classifier_predict_uncertainty_entropy_decomposition(n_classes, min_samples_leaf, caplog):
+    X, y = _classification_data(n_classes)
+    clf = RandomForestClassifierMother(n_estimators=30, min_samples_leaf=min_samples_leaf, random_state=SEED)
+    clf.fit(X.iloc[:160], y[:160])
+    X_test = X.iloc[160:]
+
+    with caplog.at_level(logging.WARNING):
+        result = clf.predict_uncertainty(X_test)
+
+    assert "Uncertainty quantification is not implemented" not in caplog.text
+    proba_columns = [f"proba_{i}" for i in range(n_classes)]
+    # mean_predictions is NOT included for classifiers
+    assert list(result.columns) == [
+        "pred",
+        *proba_columns,
+        "knowledge_uncertainty",
+        "data_uncertainty",
+        "total_uncertainty",
+    ]
+    assert result.index.equals(X_test.index)
+    np.testing.assert_array_equal(result["pred"].to_numpy(), clf.predict(X_test))
+    np.testing.assert_allclose(result[proba_columns].to_numpy(), clf.predict_proba(X_test))
+
+    tree_proba = np.stack([tree.predict_proba(X_test.to_numpy()) for tree in clf.estimators_])
+    np.testing.assert_allclose(result["total_uncertainty"], _entropy(clf.predict_proba(X_test)))
+    np.testing.assert_allclose(result["data_uncertainty"], np.mean([_entropy(p) for p in tree_proba], axis=0))
+    np.testing.assert_allclose(
+        result["knowledge_uncertainty"] + result["data_uncertainty"], result["total_uncertainty"], atol=1e-12
+    )
+    assert (result["knowledge_uncertainty"] >= 0).all()
+
+
+def test_classifier_predict_uncertainty_pure_leaves_is_all_knowledge():
+    """With min_samples_leaf=1 every tree predicts 0 or 1, so all uncertainty is tree disagreement."""
+    X, y = _classification_data(n_classes=2)
+    clf = RandomForestClassifierMother(n_estimators=30, min_samples_leaf=1, random_state=SEED).fit(X, y)
+
+    result = clf.predict_uncertainty(X)
+
+    np.testing.assert_allclose(result["data_uncertainty"], 0.0, atol=1e-12)
+    np.testing.assert_allclose(result["knowledge_uncertainty"], result["total_uncertainty"])
+    assert (result["total_uncertainty"] > 0).any()
+
+
+def test_classifier_predict_uncertainty_mixed_leaves_has_data_uncertainty():
+    X, y = _classification_data(n_classes=2)
+    clf = RandomForestClassifierMother(n_estimators=30, min_samples_leaf=10, random_state=SEED).fit(X, y)
+
+    result = clf.predict_uncertainty(X)
+
+    assert (result["data_uncertainty"] > 0).any()
+    assert (result["knowledge_uncertainty"] < result["total_uncertainty"]).any()
+
+
+def test_classifier_predict_uncertainty_for_opt_returns_knowledge():
+    X, y = _classification_data(n_classes=3)
+    clf = RandomForestClassifierMother(n_estimators=20, min_samples_leaf=3, random_state=SEED).fit(X, y)
+
+    result = clf.predict_uncertainty(X, uncertainty_for_opt=True)
+
+    assert isinstance(result, np.ndarray)
+    assert result.ndim == 1
+    np.testing.assert_array_equal(result, clf.predict_uncertainty(X)["knowledge_uncertainty"].to_numpy(dtype=float))
+
+
+def test_classifier_predict_uncertainty_multi_output():
+    X, y = _classification_data(n_classes=3)
+    y_multi = np.column_stack([y, (y == 1).astype(int)])
+    clf = RandomForestClassifierMother(n_estimators=20, min_samples_leaf=3, random_state=SEED).fit(X, y_multi)
+
+    result = clf.predict_uncertainty(X)
+    opt = clf.predict_uncertainty(X, uncertainty_for_opt=True)
+
+    # mean_predictions is NOT included for classifiers
+    fields = ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+    assert list(result.columns) == [
+        "target_0_pred",
+        *[f"target_0_proba_{i}" for i in range(3)],
+        *[f"target_0_{field}" for field in fields],
+        "target_1_pred",
+        *[f"target_1_proba_{i}" for i in range(2)],
+        *[f"target_1_{field}" for field in fields],
+    ]
+    np.testing.assert_array_equal(result[["target_0_pred", "target_1_pred"]].to_numpy(), clf.predict(X))
+    for target_idx, proba in enumerate(clf.predict_proba(X)):
+        np.testing.assert_allclose(result[f"target_{target_idx}_total_uncertainty"], _entropy(proba))
+    assert isinstance(opt, np.ndarray)
+    np.testing.assert_allclose(
+        opt, result[["target_0_knowledge_uncertainty", "target_1_knowledge_uncertainty"]].max(axis=1)
+    )
+
+
+def test_classifier_predict_uncertainty_through_pipeline_and_mother_cv():
+    X, y = _classification_data(n_classes=2)
+    pipeline = PipelineWithHyperparameterRooting(
+        [("ml_model", RandomForestClassifierMother(n_estimators=20, min_samples_leaf=3, random_state=SEED))]
+    )
+
+    pipeline.fit(X, y)
+    result = pipeline.predict_uncertainty(X)
+    assert {"knowledge_uncertainty", "data_uncertainty", "total_uncertainty"} <= set(result.columns)
+    assert result["knowledge_uncertainty"].notna().all()
+
+    cv_table = mother_cv(
+        pipeline, X=X, y=pd.Series(y, index=X.index), cv=KFold(n_splits=2, shuffle=True, random_state=0)
+    )
+    assert cv_table.shape[0] == X.shape[0]
+    assert "pred_knowledge_uncertainty" in cv_table.columns
+    assert cv_table["pred_knowledge_uncertainty"].notna().all()
+
+
+def test_classifier_predict_uncertainty_uses_a_single_forest_pass(monkeypatch):
+    X, y = _classification_data(n_classes=3)
+    clf = RandomForestClassifierMother(n_estimators=10, min_samples_leaf=3, random_state=SEED).fit(X, y)
+    expected = clf.predict_proba(X)
+    # The probabilities come from the same pass over the trees as the tree entropies
+    monkeypatch.setattr(clf, "predict_proba", lambda *args, **kwargs: pytest.fail("second forest pass"))
+
+    result = clf.predict_uncertainty(X)
+
+    np.testing.assert_allclose(result[[f"proba_{i}" for i in range(3)]], expected)
+
+
+def test_classifier_predict_uncertainty_parallel_matches_serial():
+    X, y = _classification_data(n_classes=3)
+    serial = RandomForestClassifierMother(n_estimators=10, min_samples_leaf=3, random_state=SEED).fit(X, y)
+    parallel = clone(serial).set_params(n_jobs=2).fit(X, y)
+
+    pd.testing.assert_frame_equal(serial.predict_uncertainty(X), parallel.predict_uncertainty(X), atol=1e-12)
+
+
+def _data_with_class_missing_in_second_half():
+    """Labels 5, 7, 9; label 7 only occurs in the first half, so KFold(2) trains one fold without it."""
+    rng = np.random.default_rng(SEED)
+    X = pd.DataFrame(rng.normal(size=(40, 3)), columns=["a", "b", "c"])
+    y = pd.Series(np.r_[np.tile([5, 7, 9], 7)[:20], np.tile([5, 9], 10)], index=X.index, name="y")
+    return X, y
+
+
+def test_mother_cv_aligns_proba_columns_to_all_classes():
+    X, y = _data_with_class_missing_in_second_half()
+    clf = RandomForestClassifierMother(n_estimators=10, random_state=SEED)
+
+    cv_table = mother_cv(clf, X=X, y=y, cv=KFold(n_splits=2))
+
+    # The fold tested on the first half was trained on the second half, which lacks label 7 (position 1)
+    fold_model = clone(clf).fit(X.iloc[20:], y.iloc[20:])
+    first_half = cv_table.set_index("test_index").loc[range(20)]
+    expected = fold_model.predict_proba(X.iloc[:20])
+    np.testing.assert_allclose(first_half["pred_proba_0"].astype(float), expected[:, 0])
+    np.testing.assert_allclose(first_half["pred_proba_1"].astype(float), 0.0)
+    np.testing.assert_allclose(first_half["pred_proba_2"].astype(float), expected[:, 1])
+    proba = cv_table[["pred_proba_0", "pred_proba_1", "pred_proba_2"]].astype(float)
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0)
+
+
+def test_mother_cv_aligns_proba_columns_per_target():
+    X, y_first = _data_with_class_missing_in_second_half()
+    y = pd.DataFrame({"y": y_first, "z": np.arange(len(X)) % 2}, index=X.index)
+    clf = RandomForestClassifierMother(n_estimators=10, random_state=SEED)
+
+    cv_table = mother_cv(clf, X=X, y=y, cv=KFold(n_splits=2))
+
+    first_half = cv_table.set_index("test_index").loc[range(20)]
+    np.testing.assert_allclose(first_half["pred_target_0_proba_1"].astype(float), 0.0)
+    assert {"pred_target_0_proba_2", "pred_target_1_proba_0", "pred_target_1_proba_1"} <= set(cv_table.columns)
+    assert "pred_target_1_proba_2" not in cv_table.columns
+
+
+def test_align_proba_columns_follows_the_class_order_of_the_fold_model():
+    # All classes are present, but classes_ follows encounter order instead of the sorted target classes
+    estimator = SimpleNamespace(classes_=np.array([9, 7, 5]))
+    predictions = pd.DataFrame(
+        {
+            "pred": [9, 7],
+            "proba_0": [0.6, 0.1],
+            "proba_1": [0.3, 0.7],
+            "proba_2": [0.1, 0.2],
+            "total_uncertainty": [0.5, 0.4],
+        }
+    )
+
+    aligned = _align_proba_columns_to_classes(predictions, estimator, pd.Series([5, 7, 9, 9]))
+
+    # proba_<j> refers to the j-th of the sorted target classes 5, 7, 9
+    assert list(aligned.columns) == ["pred", "proba_0", "proba_1", "proba_2", "total_uncertainty"]
+    np.testing.assert_allclose(aligned[["proba_0", "proba_1", "proba_2"]], [[0.1, 0.3, 0.6], [0.2, 0.7, 0.1]])
+
+
+@pytest.mark.parametrize("pipeline", [False, True])
+def test_mother_cv_rejects_uncertainty_for_opt(pipeline):
+    X, y = _classification_data(n_classes=2)
+    estimator = RandomForestClassifierMother(n_estimators=5, random_state=SEED)
+    kwargs = {"uncertainty_for_opt": True}
+    if pipeline:
+        estimator = PipelineWithHyperparameterRooting([("ml_model", estimator)])
+        kwargs = {"ml_model__uncertainty_for_opt": True}
+
+    with pytest.raises(ValueError, match="uncertainty_for_opt=True"):
+        mother_cv(estimator, X=X, y=pd.Series(y, index=X.index), cv=KFold(n_splits=2), **kwargs)

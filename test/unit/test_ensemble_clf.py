@@ -463,11 +463,12 @@ class TestEnsembleClassifierPredictions:
             "pred",
             "proba_0",
             "proba_1",
-            "mean_predictions",
             "knowledge_uncertainty",
             "data_uncertainty",
             "total_uncertainty",
         }.issubset(result.columns)
+        # Classifiers report no mean_predictions; the probabilities are in proba_*
+        assert "mean_predictions" not in result.columns
         assert len(result) == len(X)
         assert result.index.equals(X.index)
         np.testing.assert_allclose(
@@ -476,8 +477,8 @@ class TestEnsembleClassifierPredictions:
 
     def test_uncertainty_for_optimization_returns_only_knowledge(self, binary_ensemble, X):
         result = binary_ensemble.predict_uncertainty(X, uncertainty_for_opt=True)
-        assert list(result.columns) == ["knowledge_uncertainty"]
-        assert result.index.equals(X.index)
+        assert isinstance(result, np.ndarray)
+        assert result.shape == (len(X),)
 
     def test_entropy_kl_div_method_agreement(self, binary_ensemble, X):
         entropy_result = binary_ensemble.predict_uncertainty(
@@ -650,9 +651,8 @@ class TestEnsembleClassifierErrorHandling:
 
         result = ensemble.predict_uncertainty(indexed_X, uncertainty_for_opt=True)
 
-        assert list(result.columns) == ["knowledge_uncertainty"]
-        np.testing.assert_allclose(result["knowledge_uncertainty"], (first_knowledge + second_knowledge) / 2)
-        pd.testing.assert_index_equal(result.index, indexed_X.index)
+        assert isinstance(result, np.ndarray)
+        np.testing.assert_allclose(result, (first_knowledge + second_knowledge) / 2)
 
     def test_averaging_optimization_uncertainty_falls_back_to_total(self, binary_probas, X):
         first_proba, second_proba = binary_probas
@@ -668,9 +668,8 @@ class TestEnsembleClassifierErrorHandling:
 
         result = ensemble.predict_uncertainty(indexed_X, uncertainty_for_opt=True)
 
-        assert list(result.columns) == ["total_uncertainty"]
-        np.testing.assert_allclose(result["total_uncertainty"], (first_total + second_total) / 2)
-        pd.testing.assert_index_equal(result.index, indexed_X.index)
+        assert isinstance(result, np.ndarray)
+        np.testing.assert_allclose(result, (first_total + second_total) / 2)
 
     def test_averaging_optimization_uncertainty_rejects_data_only_members(self, binary_probas, X):
         first_proba, second_proba = binary_probas
