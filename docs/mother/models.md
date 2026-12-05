@@ -226,12 +226,23 @@ you enable the flags below, raise `n_startup_trials` by `len(model.additional_de
 ### What is tuned by default
 
 With every `tune_*` flag left at `False`, the estimator keeps its own tree structure, boosting type, bootstrap and
-loss. Optuna samples the remaining parameters. `learning_rate` is drawn on a log scale from `0.001` to `0.3`.
+loss. Optuna samples the remaining parameters. `learning_rate` is drawn on a log scale around the rate
+CatBoost would choose for this number of rows and trees. That automatic rate is
+`min(exp(A·ln(n) + B) · (iterations / 1000)^C, 0.5)`, the CPU fit CatBoost uses when `learning_rate` is left
+unset and there is no validation set (Logloss for binary classification, MultiClass for multiclass, RMSE for
+regression and ranking). The lower end of the search is that rate divided by 10, and never below `0.0001`.
+On at most 200 rows it is held down to a floor that equals `0.0001` at 1,000 trees and rises when there are
+fewer trees, so a small table can try a slower rate than CatBoost's point estimate. The upper end stays `0.5`,
+the cap CatBoost puts on its automatic learning rate.
+Mother's default `0.03` is always inside the interval. A data set of a few thousand rows at the default 1,000
+trees keeps the lower end above `0.001`.
+
 `max_depth` follows the number of rows: the upper end is the depth whose `2**depth` is closest to that number, and
 the lower end is `1`. On 32 rows the depth range is `[1, 5]`.
 
 `CatboostGaussianProcessRegressorMother` does not use the flags. Posterior sampling fixes the tree structure,
-boosting type, loss and bootstrap. It tunes `learning_rate` (log scale, `0.01` to `0.3`), `max_depth`,
+boosting type, loss and bootstrap. It tunes `learning_rate` on the same log-scale range as the other CatBoost
+models. The constructor and the first tuning trial still use `learning_rate=0.1`. It also tunes `max_depth`,
 `prior_iterations`, `sigma`, `delta` and `random_score_type`. Its depth uses the same row-count rule, capped at 10,
 because each tree stores `2**max_depth` leaves for every posterior sample.
 

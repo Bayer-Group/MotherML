@@ -34,6 +34,8 @@ from mother.ml.models.m_catboost import (
     CatboostClassifierMother,
     CatboostGaussianProcessRegressorMother,
     CatboostRegressorMother,
+    _catboost_automatic_learning_rate,
+    _catboost_learning_rate_bounds,
     _parse_loss_function_with_settings,
     _validate_loss_function_tuning,
 )
@@ -221,11 +223,52 @@ class TestTuningFlagDefaults:
 class TestSearchSpaceRanges:
     """Ranges without settings that are bad by construction."""
 
-    def test_learning_rate_range(self, X, y_binary):
+    def test_learning_rate_range_follows_rows_and_trees(self, X, y_binary):
         trial = optuna.create_study().ask()
         CatboostClassifierMother().get_hyperparameter_space(X, y_binary, trial)
         distribution = trial.distributions["learning_rate"]
-        assert (distribution.low, distribution.high, distribution.log) == (0.001, 0.3, True)
+        expected_low, expected_high = _catboost_learning_rate_bounds(len(X), 1000, "classification_binary")
+
+        assert distribution.log is True
+        assert distribution.low == pytest.approx(expected_low)
+        assert distribution.high == pytest.approx(expected_high)
+        assert distribution.low <= 0.03 <= distribution.high
+        assert 1e-4 <= distribution.low and distribution.high == 0.5
+
+    def test_more_trees_lower_the_learning_rate_range(self, X, y_binary):
+        def bounds(iterations: int) -> tuple[float, float]:
+            trial = optuna.create_study().ask()
+            CatboostClassifierMother(iterations=iterations).get_hyperparameter_space(X, y_binary, trial)
+            distribution = trial.distributions["learning_rate"]
+            return distribution.low, distribution.high
+
+        low_few, high_few = bounds(100)
+        low_many, high_many = bounds(5000)
+        assert low_many < low_few
+        assert high_few == high_many == 0.5
+        assert low_few <= 0.03 <= high_few
+        assert low_many <= 0.03 <= high_many
+
+    def test_automatic_learning_rate_matches_catboost_formula(self):
+        # options_helper.cpp: Logloss, CPU, no validation set, boost_from_average off.
+        n_rows, n_iterations = 80, 1000
+        expected = min(np.exp(0.427 * np.log(n_rows) - 7.525), 0.5)
+        assert _catboost_automatic_learning_rate(n_rows, n_iterations, "classification_binary") == pytest.approx(
+            expected
+        )
+        # More trees scale the same rate by (iterations / 1000) ** C.
+        scaled = expected * (4000 / 1000) ** -0.917
+        assert _catboost_automatic_learning_rate(n_rows, 4000, "classification_binary") == pytest.approx(scaled)
+
+    def test_small_data_reaches_1e_4_and_larger_data_stays_above_1e_3(self):
+        small_low, small_high = _catboost_learning_rate_bounds(20, 1000, "regression")
+        large_low, large_high = _catboost_learning_rate_bounds(2000, 1000, "classification_binary")
+
+        assert small_low == pytest.approx(1e-4)
+        assert small_low <= 0.03 <= small_high
+        assert large_low > 1e-3
+        assert large_low <= 0.03 <= large_high
+        assert large_high == 0.5
 
     def test_focal_ranges_are_narrow_and_gamma_strictly_positive(self, X, y_binary):
         trial = _enqueued_trial({**_BASE_TRIAL_PARAMS, "loss_function": "Focal"})

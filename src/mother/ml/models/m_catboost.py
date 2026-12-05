@@ -300,6 +300,80 @@ class _CatboostModelMotherBase(AbstractMotherPipeline):
         return new_obj
 
 
+# CatBoost's own default when ``iterations`` is left unset. Python's get_params() omits it.
+_CATBOOST_DEFAULT_ITERATIONS: int = 1000
+# Mother's CatBoost constructors enqueue this learning rate. The search range always contains it.
+_CATBOOST_DEFAULT_LEARNING_RATE: float = 0.03
+_MIN_TUNED_LEARNING_RATE: float = 1e-4
+# CatBoost caps the automatic learning rate at 0.5.
+_MAX_TUNED_LEARNING_RATE: float = 0.5
+# One order of magnitude on either side of the rate CatBoost would pick.
+_LEARNING_RATE_WINDOW: float = 10.0
+# Tables no larger than this are the ones that need a learning rate near 1e-4. CatBoost's RMSE
+# estimate stays near 0.02 there at 1,000 trees, so the floor is taken from the tree count.
+_SMALL_DATASET_ROWS: int = 200
+
+# CPU fits with no validation set, from catboost/libs/train_lib/options_helper.cpp (1.2.10):
+# learning_rate = min(exp(A * ln(n_rows) + B) * (iterations / 1000) ** C, 0.5)
+# Logloss and MultiClass leave boost_from_average off. RMSE turns it on when it is unset.
+# Ranking has no fit and uses the RMSE coefficients.
+_AUTO_LEARNING_RATE_COEFFICIENTS: dict[str, tuple[float, float, float]] = {
+    "classification_binary": (0.427, -7.525, -0.917),
+    "classification_multiclass": (0.051, -2.889, -0.845),
+    "regression": (0.158, -4.287, -0.813),
+}
+
+
+def _iteration_count(params: dict) -> int:
+    """Number of trees, accepting CatBoost's aliases and its default of 1,000."""
+    for key in ("iterations", "n_estimators", "num_boost_round", "num_trees"):
+        value = params.get(key)
+        if value:
+            return int(value)
+    return _CATBOOST_DEFAULT_ITERATIONS
+
+
+def _catboost_automatic_learning_rate(n_rows: int, n_iterations: int, model_type: str) -> float:
+    """Learning rate CatBoost selects from the dataset size and the number of trees.
+
+    Used only to place the Optuna range. A Mother fit sets ``learning_rate`` itself, so
+    CatBoost's automatic selection does not run.
+    """
+    dataset_size_coeff, dataset_size_const, iteration_coeff = _AUTO_LEARNING_RATE_COEFFICIENTS.get(
+        model_type, _AUTO_LEARNING_RATE_COEFFICIENTS["regression"]
+    )
+    n_rows = max(int(n_rows), 1)
+    n_iterations = max(int(n_iterations), 1)
+    at_default_iterations = np.exp(dataset_size_coeff * np.log(n_rows) + dataset_size_const)
+    iteration_scale = (n_iterations / _CATBOOST_DEFAULT_ITERATIONS) ** iteration_coeff
+    return float(min(at_default_iterations * iteration_scale, 0.5))
+
+
+def _catboost_learning_rate_bounds(n_rows: int, n_iterations: int, model_type: str) -> tuple[float, float]:
+    """Log-uniform learning-rate bounds for one CatBoost tuning trial.
+
+    The lower end is one order of magnitude below :func:`_catboost_automatic_learning_rate`
+    and never below ``1e-4``. On at most 200 rows it is also held down to an iteration-scaled
+    floor that equals ``1e-4`` at 1,000 trees and rises when there are fewer trees, because a
+    small table can need a slower rate than CatBoost's point estimate. The upper end stays
+    ``0.5``, the cap CatBoost puts on its automatic learning rate. ``0.03`` is always inside
+    the interval.
+    """
+    n_rows = max(int(n_rows), 1)
+    n_iterations = max(int(n_iterations), 1)
+    automatic = _catboost_automatic_learning_rate(n_rows, n_iterations, model_type)
+    low = max(_MIN_TUNED_LEARNING_RATE, automatic / _LEARNING_RATE_WINDOW)
+    if n_rows <= _SMALL_DATASET_ROWS:
+        _, _, iteration_coeff = _AUTO_LEARNING_RATE_COEFFICIENTS.get(
+            model_type, _AUTO_LEARNING_RATE_COEFFICIENTS["regression"]
+        )
+        iteration_scale = (n_iterations / _CATBOOST_DEFAULT_ITERATIONS) ** iteration_coeff
+        small_data_floor = max(_MIN_TUNED_LEARNING_RATE, _MIN_TUNED_LEARNING_RATE * iteration_scale)
+        low = min(low, small_data_floor)
+    low = min(low, _CATBOOST_DEFAULT_LEARNING_RATE)
+    return float(low), _MAX_TUNED_LEARNING_RATE
+
+
 class _CatboostHyperParams(AbstractMotherPipeline):
     """
     A utility class for managing and defining hyperparameter spaces for CatBoost models.
@@ -389,8 +463,9 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         Define hyperparameter search space for CatBoost models.
 
         Parameters are selected to avoid wasting trials on bad configurations:
-        - Learning rate: log-uniform in 1e-3 - 0.3 (instead of 1e-6 - 0.5); lower values underfit with typical
-          iteration counts
+        - Learning rate: log-uniform. The lower end follows the rate CatBoost would choose for this many
+          rows and trees, down to 1e-4 on small data, and the upper end stays 0.5. The default 0.03 is
+          always inside the interval; see ``_catboost_learning_rate_bounds``
         - Tree structure: Only tuned if explicitly enabled (tune_tree_structure_type=True)
         - Boosting type: Only tuned if explicitly enabled (tune_boosting_type=True)
         - Loss function: Only tuned if explicitly enabled (tune_loss_function=True), see suggested_params_loss
@@ -418,9 +493,15 @@ class _CatboostHyperParams(AbstractMotherPipeline):
             prefix + "bootstrap_type": trial.suggest_categorical(
                 prefix + "bootstrap_type", ("Bayesian", "MVS", "Bernoulli")
             ),
-            # Below 1e-3 models underfit with typical iteration counts: in the Focal-loss analysis, trials with
-            # smaller learning rates were clearly worse for Logloss and Focal alike
-            prefix + "learning_rate": trial.suggest_float(prefix + "learning_rate", 0.001, 0.3, log=True),
+            # Follows CatBoost's automatic learning rate (rows and tree count). Small tables can go to
+            # 1e-4; 0.03, the value default_parameters enqueues, is always inside the interval.
+            prefix + "learning_rate": trial.suggest_float(
+                prefix + "learning_rate",
+                *_catboost_learning_rate_bounds(
+                    X.shape[0], _iteration_count(current_params), getattr(self, "model_type", "regression")
+                ),
+                log=True,
+            ),
             prefix + "random_strength": trial.suggest_float(prefix + "random_strength", 0, 2, log=False),
         }
 
@@ -1713,8 +1794,15 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         # max_depth sets the GP kernel, so it is tuned in the same data-size dependent range as the other
         # CatBoost models, but capped: the merged model stores 2**max_depth leaves per tree and posterior sample
         min_depth, max_depth = utils.calc_range_tree_depth(X, max_depth=self._MAX_TUNED_DEPTH)
+        # Same learning-rate range as the other CatBoost models: CatBoost's automatic rate for this
+        # many rows and trees, down to 1e-4 on small data, up to 0.5, and always including 0.03.
+        learning_rate_low, learning_rate_high = _catboost_learning_rate_bounds(
+            X.shape[0], self._total_iterations(), self.model_type
+        )
         suggested_params: dict[str, Any] = {
-            prefix + "learning_rate": trial.suggest_float(prefix + "learning_rate", 0.01, 0.3, log=True),
+            prefix + "learning_rate": trial.suggest_float(
+                prefix + "learning_rate", learning_rate_low, learning_rate_high, log=True
+            ),
             prefix + "max_depth": trial.suggest_int(prefix + "max_depth", min_depth, max_depth),
             # Stay below the number of trees so that every sample keeps posterior trees
             prefix + "prior_iterations": trial.suggest_int(

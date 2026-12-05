@@ -26,6 +26,7 @@ import mother.optimization as opt
 from mother.ml.models.m_catboost import (
     CatboostGaussianProcessRegressorMother,
     CatboostRegressorMother,
+    _catboost_learning_rate_bounds,
 )
 
 
@@ -464,9 +465,14 @@ class TestCatboostModels(unittest.TestCase):
         tuned_parameters = {"learning_rate", "max_depth", "prior_iterations", "sigma", "delta", "random_score_type"}
         self.assertEqual(set(trial.params), tuned_parameters)
         self.assertEqual(set(space), tuned_parameters)
-        self.assertEqual(
-            (trial.distributions["learning_rate"].low, trial.distributions["learning_rate"].high), (0.01, 0.3)
-        )
+        learning_rate_low, learning_rate_high = _catboost_learning_rate_bounds(len(self.X), 1000, "regression")
+        learning_rate = trial.distributions["learning_rate"]
+        self.assertTrue(learning_rate.log)
+        self.assertAlmostEqual(learning_rate.low, learning_rate_low)
+        self.assertAlmostEqual(learning_rate.high, learning_rate_high)
+        # The GP default of 0.1 and Mother's CatBoost default of 0.03 both have to be valid trials
+        self.assertLessEqual(learning_rate.low, 0.03)
+        self.assertGreaterEqual(learning_rate.high, 0.1)
         self.assertEqual((trial.distributions["sigma"].low, trial.distributions["sigma"].high), (0.02, 0.5))
         self.assertEqual(
             set(trial.distributions["random_score_type"].choices), {"Gumbel", "NormalWithModelSizeDecrease"}
