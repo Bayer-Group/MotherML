@@ -30,6 +30,14 @@ from sklearn.utils.validation import check_is_fitted
 from mother.errors import ExtrasDependencyImportError
 from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils
+from mother.ml.models._epicl import (
+    make_kumo_epi,
+    row_index,
+    select_batch,
+    uncertainty_frame,
+    validate_epicl_size,
+    validate_rff,
+)
 
 try:
     import sdm
@@ -103,8 +111,11 @@ class _KumoHyperParams(AbstractMotherPipeline):
         self._init_params = {key: value for key, value in self.__dict__.items() if key not in non_optimised}
 
     def get_hyperparameter_space(self, X, y, trial: Union[Trial, FixedTrial], prefix: str = "") -> dict:
+        # EpICL has small and large checkpoints only. medium stays available when the
+        # estimator is plain Kumo.
+        sizes = ["small", "large"] if getattr(self, "epistemic", False) else ["small", "medium", "large"]
         suggested_params: dict[str, object] = {
-            "size": trial.suggest_categorical(prefix + "size", ["small", "medium", "large"]),
+            "size": trial.suggest_categorical(prefix + "size", sizes),
         }
         if isinstance(trial, Trial):
             module_logger.info(
@@ -296,8 +307,16 @@ class KumoClassifierMother(ClassifierMixin, _KumoHyperParams, BaseEstimator):
 class KumoRegressorMother(RegressorMixin, _KumoHyperParams, BaseEstimator):
     """Sklearn / Mother wrapper around :class:`sdm.models.KumoTabular` for regression.
 
-    Predictions use the median quantile (``q500``). Uncertainty uses the
-    interquartile range ``q750 - q250`` from Kumo's 999-quantile output.
+    Predictions use the median quantile (``q500``). Uncertainty has the same
+    two choices as CatBoost. The default is the quantile path: the
+    interquartile range, and ``return_quantiles=True`` still returns the
+    quantile matrix. ``epistemic=True`` is the other choice, the way
+    ``data_uncertainty=True`` selects ``RMSEWithUncertainty``. It keeps the
+    median and the quantile matrix, and fills the knowledge / data split
+    from EpICL's copula on the same trunk (``KumoEpiRegressor``,
+    ``shared_trunk=True``). That needs the ``epicl`` extra.
+
+    ``size="medium"`` is a Kumo checkpoint only. EpICL rejects it.
     """
 
     def __init__(
@@ -307,6 +326,12 @@ class KumoRegressorMother(RegressorMixin, _KumoHyperParams, BaseEstimator):
         device: Optional[str] = None,
         pretrained: bool = True,
         random_state: Optional[int] = None,
+        epistemic: bool = False,
+        latent: bool = False,
+        n_draws: int = 32,
+        rff: Optional[int] = None,
+        shared_trunk: bool = True,
+        kv_cache: bool = False,
     ) -> None:
         _KumoHyperParams.__init__(self)
         self.size = size
@@ -314,6 +339,12 @@ class KumoRegressorMother(RegressorMixin, _KumoHyperParams, BaseEstimator):
         self.device = device
         self.pretrained = pretrained
         self.random_state = random_state
+        self.epistemic = epistemic
+        self.latent = latent
+        self.n_draws = n_draws
+        self.rff = rff
+        self.shared_trunk = shared_trunk
+        self.kv_cache = kv_cache
         self._store_initial_params()
 
     def get_params(self, deep: bool = True) -> dict:
@@ -333,8 +364,46 @@ class KumoRegressorMother(RegressorMixin, _KumoHyperParams, BaseEstimator):
             prefix=prefix,
         )
 
+    def _check_epistemic_settings(self) -> None:
+        if not self.pretrained:
+            raise ValueError("epistemic=True uses the released EpICL weights, so pretrained must stay True.")
+        validate_epicl_size(self.size)
+        validate_rff(self.rff)
+
+    def _prepare_xy(self, X, y):
+        if isinstance(X, list):
+            X = np.asarray(X)
+            if X.ndim == 1:
+                X = X.reshape(-1, 1)
+        if isinstance(y, list):
+            y = np.asarray(y)
+        self._check_input_type(X, y)
+        return X, y
+
     def fit(self, X, y) -> "KumoRegressorMother":
-        self._fit_kumo(X, y, task="regression")
+        if not self.epistemic:
+            self._fit_kumo(X, y, task="regression")
+            return self
+        self._check_epistemic_settings()
+        X, y = self._prepare_xy(X, y)
+        model = make_kumo_epi(
+            {
+                "size": self.size,
+                "latent": bool(self.latent),
+                "n_estimators": int(self.num_estimators),
+                "n_draws": int(self.n_draws),
+                "rff": None if self.rff is None else int(self.rff),
+                "kv_cache": bool(self.kv_cache),
+                "device": self.device,
+                "random_state": 0 if self.random_state is None else int(self.random_state),
+                "shared_trunk": bool(self.shared_trunk),
+            }
+        )
+        model.fit(X, y)
+        self.model_ = model
+        self.feature_names_in_ = np.asarray(list(X.columns), dtype=object) if isinstance(X, pd.DataFrame) else None
+        self.n_features_in_ = int(np.asarray(X).shape[1]) if not isinstance(X, pd.DataFrame) else int(X.shape[1])
+        self._is_fitted = True
         return self
 
     def _quantile_matrix(self, X, quantiles: Sequence[float]) -> np.ndarray:
@@ -346,7 +415,62 @@ class KumoRegressorMother(RegressorMixin, _KumoHyperParams, BaseEstimator):
         return out[cols].to_numpy(dtype=np.float64)
 
     def predict(self, X) -> np.ndarray:
+        if getattr(self, "epistemic", False) and getattr(self, "_is_fitted", False):
+            check_is_fitted(self, attributes=["model_"])
+            return np.asarray(self.model_.predict_quantiles(X, alphas=[0.5]), dtype=float).reshape(-1)
         return self._quantile_matrix(X, [0.5]).ravel()
+
+    def predict_mean_quantiles(self, X, alphas: Optional[List[float]] = None) -> np.ndarray:
+        """Quantiles of the posterior of E[y | x]. Requires ``epistemic=True``."""
+        if not self.epistemic:
+            raise ValueError("predict_mean_quantiles requires epistemic=True.")
+        check_is_fitted(self, attributes=["model_"])
+        levels = alphas if alphas is not None else [0.05, 0.5, 0.95]
+        return np.asarray(self.model_.predict_mean_quantiles(X, alphas=levels), dtype=float)
+
+    def acquisition_batch(self, X_pool, batch_size: int, X_score=None) -> np.ndarray:
+        """Positions into ``X_pool`` chosen by integrated variance reduction.
+
+        Requires ``epistemic=True``. ``X_score`` is where the variance should
+        fall. When it is omitted, the pool is scored against itself.
+        """
+        if not self.epistemic:
+            raise ValueError("acquisition_batch requires epistemic=True.")
+        check_is_fitted(self, attributes=["model_"])
+        return select_batch(
+            self.model_,
+            X_pool,
+            batch_size,
+            X_score,
+            size=self.size,
+            n_estimators=int(self.num_estimators),
+            latent=bool(self.latent),
+            n_draws=int(self.n_draws),
+        )
+
+    def _predict_uncertainty_epistemic(
+        self,
+        X,
+        return_quantiles: bool,
+        quantiles: Optional[List[float]],
+        uncertainty_for_opt: bool,
+    ) -> Union[pd.DataFrame, pd.Series, tuple]:
+        quantiles_list: list[float] = list(quantiles) if quantiles is not None else []
+        for level in DEFAULT_QUANTILES:
+            if level not in quantiles_list:
+                quantiles_list.append(level)
+        quantiles_list = sorted(quantiles_list)
+        median_at = quantiles_list.index(0.5)
+        matrix = np.asarray(self.model_.predict_quantiles(X, alphas=quantiles_list), dtype=float)
+        knowledge = np.asarray(self.model_.predict_epistemic(X), dtype=float).reshape(-1)
+        data = np.asarray(self.model_.predict_aleatoric(X), dtype=float).reshape(-1)
+        total = np.asarray(self.model_.predict_std(X), dtype=float).reshape(-1)
+        output = uncertainty_frame(matrix[:, median_at], knowledge, data, total, index=row_index(X))
+        if uncertainty_for_opt:
+            return output["knowledge_uncertainty"]
+        if return_quantiles:
+            return output, matrix
+        return output
 
     def predict_uncertainty(
         self,
@@ -356,8 +480,29 @@ class KumoRegressorMother(RegressorMixin, _KumoHyperParams, BaseEstimator):
         uncertainty_for_opt: bool = False,
         **kwargs: Any,
     ) -> Union[pd.DataFrame, pd.Series, tuple]:
-        """Return median predictions plus IQR uncertainty from Kumo quantiles."""
+        """Return the median plus uncertainty.
+
+        Two choices, as on CatBoost (quantile regression or ``RMSEWithUncertainty``):
+
+        - ``epistemic=False`` (the default): ``total_uncertainty`` is the
+          interquartile range. The split columns stay empty.
+        - ``epistemic=True``: the median stays, and EpICL fills
+          ``knowledge_uncertainty`` (sigma_e), ``data_uncertainty`` (sigma_a)
+          and ``total_uncertainty`` (sigma_t).
+
+        ``return_quantiles=True`` returns ``(frame, quantile_matrix)`` in
+        either mode. ``uncertainty_for_opt=True`` returns one column and does
+        not also return that matrix: the interquartile range by default,
+        sigma_e when ``epistemic=True``.
+        """
         check_is_fitted(self)
+        if self.epistemic:
+            return self._predict_uncertainty_epistemic(
+                X,
+                return_quantiles=return_quantiles,
+                quantiles=quantiles,
+                uncertainty_for_opt=uncertainty_for_opt,
+            )
 
         quantiles_list: list[float] = list(quantiles) if quantiles is not None else []
         for q in DEFAULT_QUANTILES:

@@ -54,6 +54,7 @@ To keep the package size small, some dependencies are added as optional extras. 
 | `tabpfn` | TabPFN models | tabpfn, torch | Tabular foundation model; downloads a checkpoint on first use |
 | `tabicl` | TabICL models and SHAP explainability | tabicl[shap], torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
 | `kumo` | NVIDIA Kumo Tabular models | structured-data-models, torch | In-context tabular FM; downloads weights from Hugging Face on first use |
+| `epicl` | EpICL epistemic split for Kumo and TabICL | epicl, structured-data-models, torch | Joint law and a knowledge/data split. Weights download on first use (OpenMDW-1.1). TabICL's path also needs the `tabicl` extra |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
 | `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
 
@@ -275,8 +276,9 @@ preprocessing step is added to the model, can be found in the
 | `randomforest` | `RandomForestClassifierMother` | Robust, low-variance classification baseline with balanced class weights; hard to overfit on small datasets | — |
 | `lasso` | `LassoRegressorMother`, `LassoClassifierMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
 | `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
-| `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
-| `kumo` | `KumoRegressorMother`, `KumoClassifierMother` | NVIDIA Kumo Tabular pretrained ICL model (`sdm.models.KumoTabular`); median + IQR uncertainty from 999 quantiles; Mother default size is `small` (NVIDIA library default is `large`) | `kumo` |
+| `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles (`return_quantiles=True` still returns them); `epistemic=True` keeps those quantiles and adds EpICL's knowledge/data split; embeddings via `TabICLEmbeddingTransformer` | `tabicl` (+ `epicl` for the split) |
+| `kumo` | `KumoRegressorMother`, `KumoClassifierMother` | NVIDIA Kumo Tabular pretrained ICL model (`sdm.models.KumoTabular`); median + IQR uncertainty from 999 quantiles by default, with `return_quantiles=True` still returning that matrix; `epistemic=True` keeps the median and the quantiles and fills the knowledge/data split from EpICL, the way CatBoost chooses `RMSEWithUncertainty` instead of quantile loss. Mother default size is `small` | `kumo` (+ `epicl` for the split) |
+| `epicl` | `EpICLRegressorMother` | EpICL's own marginals and joint law. `predict_uncertainty` always has the sigma_e / sigma_a split, and `return_quantiles=True` still returns the label quantiles. `acquisition_batch` picks a batch by integrated variance reduction | `epicl` |
 | `node` | `NODERegressor`, `NODEClassifier` | Differentiable decision-tree ensembles (neural oblivious decision ensembles); full predictive distributions with normalising-flow heads; data and knowledge uncertainty via MC dropout (BALD or BALSA-EMD); multi-target, categorical features and learned embeddings | `node` |
 
 The model registry lists what is available in your environment and returns model classes by algorithm and task:
@@ -466,7 +468,7 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
 | [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
-| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings |
+| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, EpICL batch active learning |
 
 ## Contributing
 

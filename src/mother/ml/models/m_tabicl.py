@@ -51,6 +51,18 @@ from tabicl.shap import get_shap_values, plot_shap
 
 from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils
+from mother.ml.models._epicl import (
+    TabICLQuantileMarginals,
+    make_tabicl_copula,
+    row_index,
+    select_batch,
+    uncertainty_frame,
+    validate_epicl_size,
+    validate_rff,
+)
+
+# Constructor keys that belong to Mother, not to tabicl.TabICLRegressor.
+_TABICL_EPISTEMIC_KEYS = ("epistemic", "epicl_size", "latent", "rff", "n_draws", "n_quantiles")
 
 module_logger = logging.getLogger(__name__)
 
@@ -627,13 +639,33 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
     ['mean_predictions', 'knowledge_uncertainty', 'data_uncertainty', 'total_uncertainty']
     """
 
-    def __init__(self, **kwargs):
+    def __init__(
+        self,
+        *,
+        epistemic: bool = False,
+        epicl_size: Literal["small", "large"] = "small",
+        latent: bool = False,
+        rff: Optional[int] = None,
+        n_draws: int = 32,
+        n_quantiles: int = 999,
+        **kwargs,
+    ):
+        # Mother-only switches. They must not reach TabICLRegressor.__init__.
+        self.epistemic = epistemic
+        self.epicl_size = epicl_size
+        self.latent = latent
+        self.rff = rff
+        self.n_draws = n_draws
+        self.n_quantiles = n_quantiles
+
         # Initialize empty hyperparameter dictionary
         _TabICLHyperParams.__init__(self)
 
         # Update the kwargs with hyperparameters with the defaults parameters
         for key, value in self.default_parameters().items():
             kwargs.setdefault(key, value)
+        for key in _TABICL_EPISTEMIC_KEYS:
+            kwargs.pop(key, None)
 
         # Set up the TabICLRegressor original class with the hyperparameters
         super().__init__(**kwargs)
@@ -672,15 +704,19 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
             module_logger.error("The model is already fitted. You cannot change the parameters in the fitted model.")
             return self
 
-        # Update the mother wrapper class
+        # Update the mother wrapper class. EpICL keys stay here: TabICL rejects them.
+        forward: dict = {}
         for key, value in iteritems(params):
             if key in self._init_params.keys():
                 self._init_params[key] = value
+                setattr(self, key, value)
             else:
                 raise ValueError(f"Unknown parameter '{key}'")
+            if key not in _TABICL_EPISTEMIC_KEYS:
+                forward[key] = value
 
-        # Update the original tabicl regressor class
-        super().set_params(**params)
+        if forward:
+            super().set_params(**forward)
 
         return self
 
@@ -747,7 +783,60 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
         # to be consistent with the sklearn input type
         super().fit(np.array(X), np.array(y))
         self._is_fitted = True
+        if self.epistemic:
+            self._fit_epistemic(X, y)
         return self
+
+    def _fit_epistemic(self, X, y) -> None:
+        validate_epicl_size(self.epicl_size)
+        validate_rff(self.rff)
+        if int(self.n_quantiles) < 9:
+            raise ValueError(f"n_quantiles must be at least 9, got {self.n_quantiles}.")
+        # fit_marginals stays False: TabICL is already fitted, and passing self
+        # would call this method again.
+        model = make_tabicl_copula(
+            TabICLQuantileMarginals(self),
+            {
+                "fit_marginals": False,
+                "n_quantiles": int(self.n_quantiles),
+                "size": self.epicl_size,
+                "latent": bool(self.latent),
+                "n_estimators": int(self.n_estimators),
+                "n_draws": int(self.n_draws),
+                "rff": None if self.rff is None else int(self.rff),
+                "random_state": 0,
+            },
+        )
+        model.fit(X, y)
+        self.epicl_model_ = model
+
+    def predict_mean_quantiles(self, X, alphas: Optional[List[float]] = None) -> np.ndarray:
+        """Quantiles of the posterior of E[y | x]. Requires ``epistemic=True``."""
+        if not self.epistemic:
+            raise ValueError("predict_mean_quantiles requires epistemic=True.")
+        check_is_fitted(self, attributes=["epicl_model_"])
+        levels = alphas if alphas is not None else [0.05, 0.5, 0.95]
+        return np.asarray(self.epicl_model_.predict_mean_quantiles(X, alphas=levels), dtype=float)
+
+    def acquisition_batch(self, X_pool, batch_size: int, X_score=None) -> np.ndarray:
+        """Positions into ``X_pool`` chosen by integrated variance reduction.
+
+        Requires ``epistemic=True``. ``X_score`` is where the variance should
+        fall. When it is omitted, the pool is scored against itself.
+        """
+        if not self.epistemic:
+            raise ValueError("acquisition_batch requires epistemic=True.")
+        check_is_fitted(self, attributes=["epicl_model_"])
+        return select_batch(
+            self.epicl_model_,
+            X_pool,
+            batch_size,
+            X_score,
+            size=self.epicl_size,
+            n_estimators=int(self.n_estimators),
+            latent=bool(self.latent),
+            n_draws=int(self.n_draws),
+        )
 
     def predict_uncertainty(
         self,
@@ -758,8 +847,22 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
         **kwargs,
     ) -> Union[pd.DataFrame, pd.Series, tuple[pd.DataFrame, np.ndarray]]:
         """
-        Predict the target values and estimate uncertainty of given input.
-        The uncertainty is measured by interquartile range for each sample.
+        Predict the target values and estimate uncertainty.
+
+        Two choices, as on CatBoost (quantile regression or ``RMSEWithUncertainty``):
+
+        - ``epistemic=False`` (the default): uncertainty is the interquartile
+          range of TabICL's quantiles. ``knowledge_uncertainty`` and
+          ``data_uncertainty`` stay empty.
+        - ``epistemic=True``: the same quantiles, with EpICL's split in
+          ``knowledge_uncertainty`` (sigma_e), ``data_uncertainty`` (sigma_a)
+          and ``total_uncertainty`` (sigma_t).
+
+        ``return_quantiles=True`` returns ``(frame, quantile_matrix)`` in
+        either mode. The matrix is TabICL's quantiles at the requested
+        levels. ``uncertainty_for_opt=True`` returns one column and does not
+        also return that matrix: the interquartile range by default, sigma_e
+        when ``epistemic=True``.
 
         Args:
             X : Union[np.ndarray, pd.DataFrame]
@@ -770,19 +873,20 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
                 If True, return quantile values (default is False).
 
         Returns:
-            Union[pd.DataFrame, tuple[pd.DataFrame, np.array]]:
-                - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
-                    - 'knowledge_uncertainty': None,
-                    currently not supported for this method (included just for compatibility)
-                    - 'data_uncertainty': None,
-                    currently not supported for this method (included just for compatibility)
-                    - 'total_uncertainty': The uncertainty quantified for each sample (interquartile range).
-                - If `return_quantiles=True`: A tuple containing:
-                    - The DataFrame described above.
-                    - np.array of quantile values whose shape is (# samples, # quantiles).
+            Union[pd.DataFrame, pd.Series, tuple[pd.DataFrame, np.ndarray]]:
+                The uncertainty frame. With ``return_quantiles=True`` and
+                ``uncertainty_for_opt=False``, a tuple of that frame and the
+                quantile matrix of shape ``(n_samples, n_quantiles)``.
         """
         check_is_fitted(self)
+        if self.epistemic:
+            return self._predict_uncertainty_epistemic(
+                X,
+                return_quantiles=return_quantiles,
+                quantiles=quantiles,
+                uncertainty_for_opt=uncertainty_for_opt,
+                **kwargs,
+            )
 
         # Build a local, sorted quantile list without mutating caller input
         quantiles_list: list[float] = list(quantiles) if quantiles is not None else []
@@ -824,6 +928,41 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
         if return_quantiles:
             return output, pred_res
 
+        return output
+
+    def _predict_uncertainty_epistemic(
+        self,
+        X: Union[np.ndarray, pd.DataFrame],
+        return_quantiles: bool,
+        quantiles: Optional[List[float]],
+        uncertainty_for_opt: bool,
+        **kwargs,
+    ) -> Union[pd.DataFrame, pd.Series, tuple[pd.DataFrame, np.ndarray]]:
+        """EpICL split, with the same quantile matrix the default mode returns."""
+        check_is_fitted(self, attributes=["epicl_model_"])
+        quantiles_list: list[float] = list(quantiles) if quantiles is not None else []
+        for level in DEFAULT_QUANTILES:
+            if level not in quantiles_list:
+                quantiles_list.append(level)
+        quantiles_list.sort()
+
+        pred_res = self.predict(np.array(X), output_type="quantiles", alphas=quantiles_list, **kwargs)
+        if not isinstance(pred_res, np.ndarray):
+            raise TypeError(
+                "Expected TabICLRegressor.predict with output_type='quantiles' to return an array, "
+                f"got {type(pred_res)}."
+            )
+
+        # The point prediction stays the quantile-mode definition (mean of the
+        # requested levels). The split replaces the interquartile range.
+        knowledge = np.asarray(self.epicl_model_.predict_epistemic(X), dtype=float).reshape(-1)
+        data = np.asarray(self.epicl_model_.predict_aleatoric(X), dtype=float).reshape(-1)
+        total = np.asarray(self.epicl_model_.predict_std(X), dtype=float).reshape(-1)
+        output = uncertainty_frame(pred_res.mean(axis=1), knowledge, data, total, index=row_index(X))
+        if uncertainty_for_opt:
+            return output["knowledge_uncertainty"]
+        if return_quantiles:
+            return output, pred_res
         return output
 
 

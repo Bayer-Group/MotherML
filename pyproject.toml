@@ -111,6 +111,16 @@ kumo = [
   "torch>=2.7.0,<3",
 ]
 
+### EpICL epistemic split on Kumo and TabICL
+# Code is BSD-3-Clause. Weights include Kumo-Tabular weights (OpenMDW-1.1)
+# and are downloaded from Hugging Face, not vendored here.
+# The TabICL copula path also needs the tabicl extra.
+epicl = [
+  "epicl>=0.1.0,<0.2",
+  "structured-data-models>=0.2.1,<1",
+  "torch>=2.7.0,<3",
+]
+
 [dependency-groups]
 dev = [
   "ipykernel",

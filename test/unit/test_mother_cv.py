@@ -30,7 +30,7 @@ from mother.pipeline_utils import get_feature_selection_pipeline, mother_cv
 # are covered by the dedicated NODE suites (test_node_unit.py, test_node_uncertainty.py,
 # test_node_target_scaling.py). Exclude it from the sweeps here.
 # NODE and Kumo need their own setup (heavy checkpoints / dedicated suites).
-_ALGORITHMS_WITH_OWN_TEST_SUITES = {"node", "kumo"}
+_ALGORITHMS_WITH_OWN_TEST_SUITES = {"node", "kumo", "epicl"}
 STANDARD_ALGORITHMS = [a for a in get_available_algorithms() if a not in _ALGORITHMS_WITH_OWN_TEST_SUITES]
 
 
