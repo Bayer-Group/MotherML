@@ -89,6 +89,7 @@ Dive into sophisticated methods and specialized algorithms:
 | `04_ranking_model.ipynb` | Learning-to-Rank using CatboostRanker | 🔴 Advanced | 5 min* |
 | `05_NODE.ipynb` | NODE architecture, prediction heads, uncertainty, and tuning | 🔴 Advanced | 45 min |
 | `06_chemeleon.ipynb` | Generate CheMeleon fingerprints for CatBoost regression | 🔴 Advanced | 30 min |
+| `06_tabm_skorch_integration.ipynb` | TabM regression/classification, categories, skorch history, pipelines, CV, tuning, and serialization | 🟡 Intermediate | 10 min |
 | `07_tabicl_embedding_transformer.ipynb` | Extract and visualize TabICL molecular embeddings | 🔴 Advanced | 30 min |
 | `08_cv_ensemble_classification.ipynb` | Ensembling with CV-fitted estimators | 🔴 Advanced | 10 min |
 

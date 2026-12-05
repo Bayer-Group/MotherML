@@ -120,6 +120,36 @@ def get_categorical_column_names(data: pd.DataFrame) -> typing.List[str]:
     return data.select_dtypes(include=["object", "bool", "category"]).columns.tolist()
 
 
+def uses_own_search_space(
+    hyperparameter_space_function: typing.Optional[typing.Callable],
+    estimator: typing.Union[Pipeline, ml.PipelineWithHyperparameterRooting, ml.AbstractMotherPipeline],
+) -> bool:
+    """Return True if tuning uses the estimator's own search space and not a custom one."""
+    return hyperparameter_space_function is None or hyperparameter_space_function == getattr(
+        estimator, "get_hyperparameter_space", None
+    )
+
+
+def get_additional_default_parameters(
+    params: typing.Optional[typing.List[typing.Dict]],
+    default_parameters: typing.Optional[typing.Dict],
+    hyperparameter_space_function: typing.Optional[typing.Callable],
+    estimator: typing.Union[Pipeline, ml.PipelineWithHyperparameterRooting, ml.AbstractMotherPipeline],
+) -> typing.List[typing.Dict]:
+    """Return the extra starting configurations MotherTuner enqueues after the default trial.
+
+    Caller-provided configurations are used as given. Otherwise they come from the estimator, and only when the
+    caller also left the defaults and the search space to the estimator: the starts extend that estimator's own
+    defaults and may not fit another space.
+    """
+    if params is not None:
+        return params
+    own_space = uses_own_search_space(hyperparameter_space_function, estimator)
+    if default_parameters is None and own_space and hasattr(estimator, "additional_default_parameters"):
+        return estimator.additional_default_parameters()  # type: ignore
+    return []
+
+
 def get_default_parameters(
     params: typing.Optional[typing.Dict],
     estimator: typing.Union[Pipeline, ml.PipelineWithHyperparameterRooting, ml.AbstractMotherPipeline],
