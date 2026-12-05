@@ -1,6 +1,6 @@
 import logging
 from abc import abstractmethod
-from typing import Iterable, List, Optional, Tuple, final
+from typing import Any, Iterable, List, Optional, Tuple, final
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -118,35 +118,103 @@ class FingerprintsGeneric(BaseEstimator, TransformerMixin, _TransformOnlyValidMo
         return compound
 
 
+def _resolve_include_chirality(include_chirality: bool, include_chirality_alias: Optional[bool]) -> bool:
+    """Map ``include_chirality`` and the RDKit name ``includeChirality`` onto one value.
+
+    ``MorganFingerprintsParams.model_dump()`` always sends ``includeChirality``. ``False`` is also
+    the default of ``include_chirality``, so a lone ``includeChirality`` value is used in that case.
+    Passing both names with different values, when ``include_chirality`` is ``True``, is an error.
+    """
+    if include_chirality_alias is None or include_chirality_alias == include_chirality:
+        return include_chirality
+    if not include_chirality:
+        return include_chirality_alias
+    raise ValueError(
+        "include_chirality and includeChirality disagree "
+        f"({include_chirality} vs {include_chirality_alias}). Pass only one."
+    )
+
+
 class MorganFingerprints(FingerprintsGeneric):
+    """Morgan fingerprints, including the generator options of ``GetMorganGenerator``.
+
+    ``radius``, ``fpSize``, ``include_chirality``, and ``use_counts`` keep their previous
+    defaults. The remaining arguments are RDKit Morgan generator options and use RDKit's names,
+    matching ``MorganFingerprintsParams``. ``includeChirality`` is the RDKit spelling of
+    ``include_chirality``. ``use_counts`` chooses a count vector or a bit vector and is separate
+    from ``countSimulation``.
+
+    An unknown keyword raises ``TypeError``. These options are constructor parameters, so
+    ``set_params``, ``get_params``, and ``sklearn.base.clone`` keep them.
+    """
+
     def __init__(
         self,
         radius: int = 2,
         fpSize: int = 2048,
         include_chirality: bool = False,
         use_counts: bool = True,
-        **kwargs,
+        countSimulation: bool = False,
+        useBondTypes: bool = True,
+        includeRedundantEnvironments: bool = False,
+        includeRingMembership: bool = True,
+        onlyNonzeroInvariants: bool = False,
+        countBounds: Optional[Any] = None,
+        atomInvariantsGenerator: Optional[Any] = None,
+        bondInvariantsGenerator: Optional[Any] = None,
+        includeChirality: Optional[bool] = None,
     ) -> None:
-        super().__init__(
-            "MorganFP",
-            {
-                "radius": radius,
-                "fpSize": fpSize,
-                "includeChirality": include_chirality,
-            },
-            use_counts=use_counts,
-        )
-
+        resolved_chirality = _resolve_include_chirality(include_chirality, includeChirality)
         self.radius = radius
         self.fpSize = fpSize
-        self.include_chirality = include_chirality
+        self.include_chirality = resolved_chirality
+        self.includeChirality = resolved_chirality
+        self.use_counts = use_counts
+        self.countSimulation = countSimulation
+        self.useBondTypes = useBondTypes
+        self.includeRedundantEnvironments = includeRedundantEnvironments
+        self.includeRingMembership = includeRingMembership
+        self.onlyNonzeroInvariants = onlyNonzeroInvariants
+        self.countBounds = countBounds
+        self.atomInvariantsGenerator = atomInvariantsGenerator
+        self.bondInvariantsGenerator = bondInvariantsGenerator
+        super().__init__("MorganFP", self._generator_parameters(), use_counts=use_counts)
 
-    def fit(self, *args, **kwargs) -> BaseEstimator:
-        self.parameters = {
+    def _generator_parameters(self) -> dict:
+        return {
             "radius": self.radius,
             "fpSize": self.fpSize,
             "includeChirality": self.include_chirality,
+            "countSimulation": self.countSimulation,
+            "useBondTypes": self.useBondTypes,
+            "includeRedundantEnvironments": self.includeRedundantEnvironments,
+            "includeRingMembership": self.includeRingMembership,
+            "onlyNonzeroInvariants": self.onlyNonzeroInvariants,
+            "countBounds": self.countBounds,
+            "atomInvariantsGenerator": self.atomInvariantsGenerator,
+            "bondInvariantsGenerator": self.bondInvariantsGenerator,
         }
+
+    def set_params(self, **params):
+        if "includeChirality" in params and "include_chirality" in params:
+            if params["includeChirality"] != params["include_chirality"]:
+                raise ValueError(
+                    "include_chirality and includeChirality disagree "
+                    f"({params['include_chirality']} vs {params['includeChirality']}). Pass only one."
+                )
+        elif "includeChirality" in params:
+            params["include_chirality"] = params["includeChirality"]
+        elif "include_chirality" in params:
+            params["includeChirality"] = params["include_chirality"]
+        return super().set_params(**params)
+
+    def fit(self, *args, **kwargs) -> BaseEstimator:
+        if self.includeChirality != self.include_chirality:
+            raise ValueError(
+                "include_chirality and includeChirality disagree "
+                f"({self.include_chirality} vs {self.includeChirality}). Pass only one."
+            )
+        self.parameters = self._generator_parameters()
         return super().fit(*args, **kwargs)
 
 
