@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.13 (2026-12-04)
+
+### Bug Fixes
+
+- **deps**: Require setuptools 84.1.0 or newer (#NNN)
+  ([#179](https://github.com/Bayer-Group/MotherML/pull/179),
+  [`437f764`](https://github.com/Bayer-Group/MotherML/commit/437f76400e6c917528e17e828e8ea9e081dd15e4))
+
+
+## v3.7.12 (2026-12-04)
+
+### Chores
+
+- **deps-dev**: Bump pytest from 9.1.1 to 9.2.0
+  ([#176](https://github.com/Bayer-Group/MotherML/pull/176),
+  [`8772071`](https://github.com/Bayer-Group/MotherML/commit/8772071e8f246efc19866e3f52216d867840b438))
+
+
+## v3.7.11 (2026-12-04)
+
+### Chores
+
+- **deps-dev**: Bump types-pyyaml ([#177](https://github.com/Bayer-Group/MotherML/pull/177),
+  [`5bb74eb`](https://github.com/Bayer-Group/MotherML/commit/5bb74eb0f85a0810de3321b36a2168739a4e0a95))
+
+
 ## v3.7.10 (2026-12-02)
 
 ### Chores
