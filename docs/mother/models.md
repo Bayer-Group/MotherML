@@ -13,6 +13,8 @@ At the moment, the built-in algorithm groups are:
 - `tabpfn`
 - `node`
 - `tabicl`
+- `kumo`
+- `epicl`
 
 `node` and `tabicl` (like `tabpfn`) are optional extras and require their dependencies to be
 installed before they show up in the registry, e.g.:
@@ -41,11 +43,23 @@ print(ml.get_supported_models())
 | `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` |
 | `node` | `NODERegressor`, `NODEClassifier` |
 | `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` |
+| `kumo` | `KumoRegressorMother`, `KumoClassifierMother` |
+| `epicl` | `EpICLRegressorMother` |
 
 `node` wraps Neural Oblivious Decision Ensembles (NODE), a neural network architecture for tabular
 data with differentiable oblivious decision trees, optionally paired with a probabilistic "flow"
 head (NodeFlow) for uncertainty-aware regression. `tabicl` wraps
 [TabICL](https://github.com/soda-inria/tabicl), an in-context tabular foundation model.
+`kumo` wraps NVIDIA Kumo Tabular. On `KumoRegressorMother` and `TabICLRegressorMother`
+the default uncertainty is the interquartile range, and `return_quantiles=True` still
+returns the quantile matrix. `epistemic=True` is the other choice, the way CatBoost's
+`data_uncertainty=True` selects `RMSEWithUncertainty`: the quantiles stay, and EpICL
+fills the knowledge and data columns. That needs the `epicl` extra. `epicl` is
+`EpICLRegressorMother`, EpICL's own marginals, which always has that split and still
+returns label quantiles when asked. `acquisition_batch` is the batch rule from
+EpICL's active-learning notebook: positions into a pool, chosen so the labels
+shrink the variance of the function at `X_score`. The worked example is
+[09_epicl_batch_active_learning.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_epicl_batch_active_learning.ipynb).
 
 ### Easy usage patterns
 

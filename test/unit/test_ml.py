@@ -22,7 +22,8 @@ from mother.ml.models.m_catboost import (
 # the dedicated NODE suites (test_node_unit.py, test_node_uncertainty.py, test_node_target_scaling.py).
 # Exclude it from the fixture sweep; test_model_class_from_config only resolves classes, so it still covers NODE.
 # "mlp" and "flow" are NODE head types, not registry algorithms.
-_ALGORITHMS_WITH_OWN_TEST_SUITES = {"node"}
+# NODE and Kumo need their own setup (heavy checkpoints / dedicated suites).
+_ALGORITHMS_WITH_OWN_TEST_SUITES = {"node", "kumo", "epicl"}
 STANDARD_ALGORITHMS = [a for a in ml.get_available_algorithms() if a not in _ALGORITHMS_WITH_OWN_TEST_SUITES]
 
 
@@ -162,6 +163,8 @@ def test_model_class_from_config(algorithm, model_type) -> None:
     # Ensure the model class can be instantiated from the config
     if (model_type == "ranking") and (algorithm != "catboost"):
         pytest.skip("ranking is only available in catboost")
+    if algorithm == "epicl" and model_type != "regression":
+        pytest.skip("EpICL is regression only")
     model_class = ml.get_model_class_by_algorithm_and_type(algorithm, model_type)
     assert model_class is not None
     assert issubclass(model_class, ml.AbstractMotherPipeline)  # type: ignore
