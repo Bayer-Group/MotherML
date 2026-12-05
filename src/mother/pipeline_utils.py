@@ -1,5 +1,6 @@
 import json
 import logging
+from functools import partial
 from typing import (
     Any,
     Callable,
@@ -41,7 +42,11 @@ from mother.ml import (
     properties,
     utils,
 )
-from mother.ml.estimators import MotherBorutaPy, MotherSelectFromModel
+from mother.ml.estimators import (
+    MotherBorutaPy,
+    MotherGreedyBorutaPy,
+    MotherSelectFromModel,
+)
 from mother.optimization import MotherTuner
 from mother.settings import MotherSettings
 
@@ -236,14 +241,50 @@ def get_importance_selector(
     model_settings: Dict,
     cv: Optional[skl_model_sel.BaseCrossValidator],
     use_boruta: bool = False,
-) -> Union[skl_feature_sel.SelectFromModel, MotherBorutaPy]:
+    greedy_boruta: bool = True,
+) -> Union[skl_feature_sel.SelectFromModel, MotherBorutaPy, MotherGreedyBorutaPy]:
     """
     Creates and returns a feature selector based on the provided settings and cross-validator.
+
+    ``feature_selection_type`` in the model settings decides where the importances come from
+    (``"catboost"`` or ``"permutation"``); ``use_boruta`` and ``greedy_boruta`` decide how
+    features are selected from them:
+
+    - ``use_boruta=False`` (default): ``MotherSelectFromModel`` keeps features above
+      ``feature_selection_threshold`` and at most ``feature_selection_max_features``. The
+      threshold is a hyperparameter, so it is re-tuned in every Optuna trial and the
+      selector has to be refitted each time. ``greedy_boruta`` is ignored.
+    - ``use_boruta=True, greedy_boruta=True`` (default when Boruta is used):
+      ``MotherGreedyBorutaPy``. Like standard Boruta it compares each feature with shuffled
+      shadow copies, but confirms a feature as soon as it beats the best shadow once and runs
+      a fixed number of iterations derived from ``alpha`` and the number of features (for
+      example 9 for 20 features) instead of up to 100. It keeps all relevant features
+      reliably but, because a single hit is enough, also lets some noise features through
+      (roughly a third of them for 20 features). This is usually a good default: the
+      downstream model still weights the remaining features itself, so a few extra noise
+      features cost little, while the selection is much faster.
+    - ``use_boruta=True, greedy_boruta=False``: ``MotherBorutaPy`` (standard Boruta).
+      It confirms or rejects each feature with a statistical test over up to 100 iterations
+      and rejects noise features reliably, but is considerably slower. Use it when a
+      statistically sound selection matters, for example when the selected features
+      themselves are interpreted or reported.
+
+    Both Boruta variants determine the number of selected features themselves and have no
+    hyperparameters to tune, so ``feature_selection_threshold`` and
+    ``feature_selection_max_features`` are not used and Optuna does not change the selection
+    step between trials. With ``settings.pipeline.memory`` set, the fitted selector can
+    therefore be cached and reused across trials.
+
+    All three options support single- and multi-target data, including missing target
+    values for multi-target regression.
 
     Args:
         settings (Dict): The settings dictionary containing model configuration.
         cv (skl_model_sel.BaseCrossValidator): The cross-validator to be used for feature selection.
-        use_boruta (bool): Whether to use the Boruta feature selection algorithm.
+        use_boruta (bool): Whether to select features with Boruta instead of an importance
+            threshold. Defaults to False.
+        greedy_boruta (bool): Only used with ``use_boruta=True``. If True (default), use
+            Greedy Boruta; if False, use standard Boruta.
 
     Returns:
         BaseEstimator: An instance of a feature selector configured according to the provided settings.
@@ -252,7 +293,8 @@ def get_importance_selector(
         ValueError: If the algorithm specified in the model settings is not supported.
     """
     selector_model: Union[catboost.CatBoostClassifier, catboost.CatBoostRegressor]
-    importance_selector: Union[skl_feature_sel.SelectFromModel, MotherBorutaPy]
+    importance_selector: Union[skl_feature_sel.SelectFromModel, MotherBorutaPy, MotherGreedyBorutaPy]
+    boruta_class = MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy
     if not ml.algo_is_supported(algorithm=model_settings["algorithm"]):
         raise ValueError(f"Unsupported algorithm: {model_settings['algorithm']}")
 
@@ -277,7 +319,7 @@ def get_importance_selector(
 
         estimator = estimators.MotherCatboostImportance(selector_model)
         if use_boruta:
-            importance_selector = MotherBorutaPy(estimator, n_estimators="auto", random_state=42)
+            importance_selector = boruta_class(estimator, n_estimators="auto", random_state=42)
         else:
             importance_selector = MotherSelectFromModel(
                 estimator=estimator,
@@ -290,7 +332,7 @@ def get_importance_selector(
         module_logger.info("Setting up permutation importance feature selection")
         estimator = estimators.MotherPermutationImportance(selector_model, cv=cv)
         if use_boruta:
-            importance_selector = MotherBorutaPy(estimator, n_estimators="auto", random_state=42)
+            importance_selector = boruta_class(estimator, n_estimators="auto", random_state=42)
         else:
             importance_selector = MotherSelectFromModel(
                 estimator=estimator,
@@ -299,6 +341,10 @@ def get_importance_selector(
             )
 
     return importance_selector
+
+
+def _get_numeric_selection_columns(data: pd.DataFrame, categorical_features: Sequence[str]) -> List[str]:
+    return [column for column in mother_utils.get_numeric_columns(data) if column not in categorical_features]
 
 
 @overload
@@ -329,6 +375,23 @@ def get_feature_selection_pipeline(
     cv: Optional[skl_model_sel.BaseCrossValidator] = None,
     **kwargs,
 ) -> ml.ColumnTransformerWithHyperparameterRooting:
+    """Build numeric feature selection, leaving declared native features to the remainder.
+
+    Use ``remainder="passthrough"`` and pandas output with original column names
+    to retain categorical, text, and embedding columns for native CatBoost input.
+
+    With the ``DROP_UNIMPORTANT`` flag, the importance selector is configured by the
+    keyword arguments ``use_boruta`` (default False) and ``greedy_boruta`` (default True,
+    only used with ``use_boruta=True``):
+
+    - ``use_boruta=False``: select features by an importance threshold tuned by Optuna.
+    - ``use_boruta=True``: Greedy Boruta, fast and without tuning; keeps all relevant
+      features plus some noise features, which the downstream model can handle.
+    - ``use_boruta=True, greedy_boruta=False``: standard Boruta, slower but statistically
+      sound; use it when the selected features themselves matter.
+
+    See ``get_importance_selector`` for when to prefer which.
+    """
     model_settings: Dict = settings if isinstance(settings, dict) else settings.model.model_dump()
     pipeline_settings: Dict = (
         settings.pipeline.model_dump() if isinstance(settings, MotherSettings) else pipeline_settings
@@ -344,13 +407,24 @@ def get_feature_selection_pipeline(
         ]
     ] = []
     numeric_columns_list: Sequence[Tuple[str, Union[TransformerMixin, ml.PipelineWithHyperparameterRooting]]] = []
+    numeric_selector = partial(
+        _get_numeric_selection_columns, categorical_features=tuple(model_settings.get("categorical_features", []))
+    )
 
     if data is not None:
-        module_logger.info("Determine categorical and numerical features. Categorical features are skipped")
-        numerical_ix: List[str] = mother_utils.get_numeric_columns(data=data)
+        module_logger.info("Determine numerical features. Categorical, text, and embedding features are skipped")
+        numerical_ix = numeric_selector(data)
         categorical_ix: List[str] = mother_utils.get_categorical_column_names(data=data)
-        if set(categorical_ix).difference(set(model_settings["categorical_features"])):
-            raise ValueError("Categorical features are not matching the provided categorical features list")
+        declared_features = (
+            model_settings.get("categorical_features", [])
+            + model_settings.get("text_features", [])
+            + model_settings.get("embedding_features", [])
+        )
+        if set(categorical_ix).difference(declared_features):
+            raise ValueError(
+                "Categorical features are not matching the provided categorical features list; "
+                "declare text and embedding columns in text_features and embedding_features"
+            )
         module_logger.debug("Numerical features: %s", numerical_ix)
 
     from mother.ml import config as feature_config
@@ -426,11 +500,12 @@ def get_feature_selection_pipeline(
         module_logger.debug("Adding DropUnimportant feature selection to the pipeline")
 
         use_boruta: bool = kwargs.get("use_boruta", False)
-        module_logger.info("Boruta usage: %s", str(use_boruta))
+        greedy_boruta: bool = kwargs.get("greedy_boruta", True)
+        module_logger.info("Boruta usage: %s (greedy: %s)", str(use_boruta), str(greedy_boruta))
         numeric_columns_list.append(
             (
                 "importance_selector",
-                get_importance_selector(model_settings, cv, use_boruta=use_boruta),
+                get_importance_selector(model_settings, cv, use_boruta=use_boruta, greedy_boruta=greedy_boruta),
             )
         )
     if len(numeric_columns_list) != 0:
@@ -443,7 +518,7 @@ def get_feature_selection_pipeline(
                     verbose=pipeline_settings.get("verbose", False),
                     memory=pipeline_settings.get("memory", None),
                 ),
-                mother_utils.get_numeric_columns,
+                numeric_selector,
             )
         )
     assert pipeline_settings is not None
@@ -518,6 +593,9 @@ def get_model(settings: Union[MotherSettings, Dict]) -> ml.AbstractMotherPipelin
 
     Args:
         settings (MotherSettings): Configuration settings for the model, including algorithm type and parameters.
+            CatBoost uses ``categorical_features``, ``text_features``, and
+            ``embedding_features`` as native feature declarations. Explicit
+            CatBoost declarations in ``parameters`` take precedence.
 
     Returns:
         ml.AbstractMotherPipeline: An instance of a machine learning model pipeline.
@@ -548,14 +626,31 @@ def get_model(settings: Union[MotherSettings, Dict]) -> ml.AbstractMotherPipelin
         parameters = dict(model_settings["parameters"])
         if model_settings["algorithm"] == "tabm":
             parameters.setdefault("model_type", model_settings["model_type"])
+        # Text and embedding feature lists are CatBoost parameters. TabM accepts
+        # categorical columns under the same cat_features name.
+        feature_map = (
+            (("categorical_features", "cat_features"),)
+            if model_settings["algorithm"] == "tabm"
+            else (
+                ("categorical_features", "cat_features"),
+                ("text_features", "text_features"),
+                ("embedding_features", "embedding_features"),
+            )
+        )
+        for setting, parameter in feature_map:
+            if model_settings.get(setting) and parameters.get(parameter) is None:
+                parameters[parameter] = model_settings[setting]
         estimator = model_class(target_type=model_settings["target_type"], **parameters)
     else:
+        parameters = dict(model_settings["parameters"])
+        if model_settings["algorithm"] == "lasso":
+            parameters.setdefault("target_type", model_settings["target_type"])
         try:
             estimator = ml.get_model_class_by_algorithm_and_type(
                 algorithm=model_settings["algorithm"],
                 model_type=model_settings["model_type"],
             )(
-                **model_settings["parameters"],
+                **parameters,
             )
         except TypeError as e:
             if "__init__() got an unexpected keyword argument" in str(e):
@@ -919,6 +1014,8 @@ def mother_cv(
         }
         module_logger.info("Returning performance_data with estimators as tuple")
         return performance_data, estimator_output
+    else:
+        module_logger.info("Returning performance_data only")
 
     return performance_data
 

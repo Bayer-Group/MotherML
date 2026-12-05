@@ -28,6 +28,9 @@ Dive into sophisticated methods and specialized algorithms:
 10. **🧬 TabPFN Integration** → `05_advanced/02_tabpfn_integration.ipynb`
 11. **📈 Ordinal Classification** → `03_classification/03_ordinal_classification.ipynb`
 12. **🧪 Multi-task Learning** → `02_regression/04_multitask_random_forest.ipynb`
+13. **🌳 NODE** → `05_advanced/05_NODE.ipynb`
+14. **🧬 CheMeleon Fingerprints** → `05_advanced/06_chemeleon.ipynb`
+15. **📊 TabICL Embeddings** → `05_advanced/07_tabicl_embedding_transformer.ipynb`
 
 ## 📂 Tutorial Categories
 
@@ -49,7 +52,7 @@ Dive into sophisticated methods and specialized algorithms:
 |----------|-------------|------------|----------|
 | `01_basic_regression.ipynb` | Standard regression workflow | 🟢 Beginner | 20 min |
 | `02_random_forest_regression.ipynb` | Random Forest for molecular properties | 🟡 Intermediate | 15 min |
-| `03_regression_with_uncertainty.ipynb` | Uncertainty quantification in regression | 🔴 Advanced | 30 min |
+| `03_regression_with_uncertainty.ipynb` | Uncertainty: GP CatBoost, virtual ensembles, RMSEWithUncertainty, MultiQuantile, bootstrap | 🔴 Advanced | 90 min |
 | `04_multitask_random_forest.ipynb` | Multi-task learning with Random Forest | 🔴 Advanced | 30 min |
 | `05_tabicl_regression.ipynb` | Regression using TabICL model with built-in SHAP explainability | 🔴 Advanced | 20 min |
 
@@ -62,6 +65,8 @@ Dive into sophisticated methods and specialized algorithms:
 | `02_binary_classification_uncertainty.ipynb` | Binary classification + uncertainty | 🟡 Intermediate | 25 min |
 | `03_ordinal_classification.ipynb` | Ranked categorical predictions | 🔴 Advanced | 35 min |
 | `04_tabicl_classification.ipynb` | Classification using tabicl with build-in SHAP explainability | 🔴 Advanced | 20 min |
+| `05_logloss_tuning_for_calibrated_outputs.ipynb` | Hyperparameter tuning with different scorers | 🟡 Intermediate | 10 min* |
+**Estimate for view-only tutorial. If tuning is performed with new parameters, total execution including optimization takes substantially longer*
 
 ### 04_feature_engineering/ - Molecular Descriptors & Selection 🔬
 **Master molecular feature generation and selection techniques**
@@ -71,6 +76,7 @@ Dive into sophisticated methods and specialized algorithms:
 | `01_feature_selection.ipynb` | Automated feature selection strategies | 🟡 Intermediate | 25 min |
 | `02_boruta_feature_selection.ipynb` | Boruta algorithm for feature importance | 🔴 Advanced | 30 min |
 | `03_rna_preprocessing.ipynb` | RNA data preprocessing | 🔴 Advanced | 25 min |
+| `04_chemeleon_fingerprints.ipynb` | Quick start: pretrained CheMeleon embeddings from SMILES | 🟢 Beginner | 5 min |
 
 ### 05_advanced/
 **Cutting-edge techniques and specialized algorithms**
@@ -81,7 +87,10 @@ Dive into sophisticated methods and specialized algorithms:
 | `02_tabpfn_integration.ipynb` | TabPFN for small datasets | 🔴 Advanced | 25 min |
 | `03_uncertainty_prediction_tabpfn.ipynb` | Uncertainty quantification with TabPFN | 🔴 Advanced | 35 min |
 | `04_ranking_model.ipynb` | Learning-to-Rank using CatboostRanker | 🔴 Advanced | 5 min* |
-| `05_tabicl_embedding_transformer.ipynb` | Embedding extraction using TabICL | 🔴 Advanced | 5 min |
+| `05_NODE.ipynb` | NODE architecture, prediction heads, uncertainty, and tuning | 🔴 Advanced | 45 min |
+| `06_chemeleon.ipynb` | Generate CheMeleon fingerprints for CatBoost regression | 🔴 Advanced | 30 min |
 | `06_tabm_skorch_integration.ipynb` | TabM regression/classification, categories, skorch history, pipelines, CV, tuning, and serialization | 🟡 Intermediate | 10 min |
+| `07_tabicl_embedding_transformer.ipynb` | Extract and visualize TabICL molecular embeddings | 🔴 Advanced | 30 min |
+| `08_cv_ensemble_classification.ipynb` | Ensembling with CV-fitted estimators | 🔴 Advanced | 10 min |
 
 **w/o the last optimization section. > 1h to run the optimization section*

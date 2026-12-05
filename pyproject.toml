@@ -1,6 +1,6 @@
 [project]
 name = "mother-ml"
-version = "2.1.9"
+version = "3.7.13"
 readme = "README.md"
 description = "A ML framework that takes care"
 requires-python = ">=3.11, <3.15"
@@ -26,15 +26,19 @@ dependencies = [
   "catboost>=1.2.9,<=1.2.10",
   "feature-engine>=1.8.0,<2",
   "numpy>=2.2,<2.5",
-  "optuna>=4.2.0,<5",
+  "optuna>=5.0.0,<6",
   "pandas>=2.2,<3.0",
   "pydantic-settings>=2.4.0,<3",
-  "rdkit>=2024.9.1",
+  # Capped for every install, not just the chemprop extra, so fingerprints and descriptors come from the same
+  # rdkit release everywhere: chemprop imports cuik-molmaker, whose wheels link one exact rdkit release.
+  # Raise this cap only once cuik-molmaker-pin publishes a matching build.
+  "rdkit>=2024.9.1,<2026.9",
   "scikit-learn>=1.9.0,<1.10",
   "scipy>=1.11.1,<2",
   "colorama>=0.4.6,<0.5",
   "boruta>=0.4.3,<0.5",
-  "quantile-forest>=1.4.2,<2"
+  "quantile-forest>=1.4.2,<2",
+  "greedyboruta>=1.0,<2",
 ]
 
 [project.urls]
@@ -59,7 +63,7 @@ report = [
   "matplotlib>3.7.0",
   "seaborn>=0.13.2,<0.14",
   "umap-learn>=0.5.12,<0.6",
-  "plotly>=6.0.1,<7",
+  "plotly>=6.0.1,<8",
   "ipywidgets>=8.1.5,<9",
   "igraph>=0.11.8,<0.12",
   "leidenalg>=0.10.2,<0.11",
@@ -78,15 +82,27 @@ clustering = [
 
 ### TabPFN
 tabpfn = [
-  "tabpfn==8.2.0",
+  "tabpfn==10.1.0",
   "torch>=2.3.0,<3",
+]
+
+### NODE (neural oblivious decision trees)
+node = [
+  "skorch>=1.4.0,<2",
+  "zuko>=1.6.0,<2",
+  "torch>=2.3.0,<3",
+]
+
+### Chemprop-based fingerprints (CheMeleon/GNN)
+chemprop = [
+  "chemprop>=2.2,<3",
 ]
 
 ### TabICL
 tabicl = [
-    "tabicl[shap]>=2.1.1",
-    "torch>=2.11.0,<3",
-    "matplotlib>3.7.0"
+  "tabicl[shap]>=2.1.1",
+  "torch>=2.11.0,<3",
+  "matplotlib>3.7.0",
 ]
 
 [dependency-groups]
@@ -344,7 +360,7 @@ check-sort-imports = { cmd = "isort . --sg=old --check-only --profile black", he
 check-static-analysis = ["check-lint", "check-types"]
 check-style = ["check-sort-imports", "check-format"]
 check-types = { cmd = "mypy -p src --ignore-missing-imports", help = "check type hint annotations" }
-coverage = { shell = "pytest test -m 'not slow and not serial' -n auto --cov-report xml --cov=mother test --junit-xml=xunit-test.xml", help = "Generate coverage report (xml)" }
+coverage = { shell = "pytest test -m 'not slow and not serial' -n logical --cov-report xml --cov=mother test --junit-xml=xunit-test.xml", help = "Generate coverage report (xml)" }
 dist-test = [
   "build",
   { shell = "cd dist && ../test/test-dist.bash `uv run --with tomli python -c \"import tomli; print('mother_ml-' + tomli.load(open('../pyproject.toml','rb'))['project']['version'] + '-py3-none-any.whl')\"`", help = "check build package in its own environment" },
@@ -361,13 +377,19 @@ serve-coverage = [
 serve-docs = { cmd = "zensical serve", help = "Serve project html documentation" }
 sort-imports = { cmd = "isort . --sg=old --profile black", help = "apply import sort ordering" }
 style = ["sort-imports", "format"]
-test-unit = { shell = "pytest test -m 'not slow and not serial' -n auto && pytest test -m 'serial and not slow' -n 0" }
-test-slow = { shell = "pytest test -m 'slow' -n auto" }
+test-unit = { shell = "pytest test -m 'not slow and not serial' -n logical && pytest test -m 'serial and not slow' -n 0" }
+test-slow = { shell = "pytest test/unit/test_node_unit.py test/unit/test_node_uncertainty.py test/unit/test_node_target_scaling.py -m 'slow' -n 0 && pytest test -m 'slow' -n logical --ignore=test/unit/test_node_unit.py --ignore=test/unit/test_node_uncertainty.py --ignore=test/unit/test_node_target_scaling.py" }
 
+
+[tool.uv]
+# Torch depends on setuptools with no upper bound, and the resolver otherwise keeps 84.0.0.
+# Versions before 84.1.0 can write an __init__.py outside the install directory on Windows
+# when a wheel's namespace_packages.txt contains a crafted path.
+constraint-dependencies = ["setuptools>=84.1.0"]
 
 [tool.uv.build-backend]
 module-name = "mother"
 
 [build-system]
-requires = ["uv_build>=0.11.1,<0.14.0","setuptools>=76.0.0"]
+requires = ["uv_build>=0.11.1,<0.14.0","setuptools>=84.1.0"]
 build-backend = "uv_build"

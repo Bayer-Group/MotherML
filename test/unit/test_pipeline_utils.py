@@ -1,6 +1,7 @@
 import logging
 import typing
 
+import numpy as np
 import pandas as pd
 import pandas.testing as pdt
 import pytest
@@ -8,15 +9,16 @@ import sklearn.feature_selection as skl_feature_sel
 from feature_engine.selection import DropConstantFeatures, SmartCorrelatedSelection
 from rdkit import Chem
 from scipy.stats import pearsonr
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from mother import ml
 from mother.ml import estimators as mother_estimators
-from mother.ml.estimators import MotherBorutaPy
+from mother.ml.estimators import MotherBorutaPy, MotherGreedyBorutaPy
 from mother.pipeline_utils import (
     get_cv_folds,
     get_feature_generation_pipeline,
@@ -45,6 +47,22 @@ def test_get_groups_tanimoto_grouping(settings: MotherSettings) -> None:
 
     assert isinstance(result, pd.DataFrame)
     assert len(result[result.columns[0]].value_counts()) == len(mol_data)
+
+
+def test_get_groups_timeseries_grouping(settings: MotherSettings) -> None:
+    assert settings is not None
+    settings.cv = {"cv_type": "time_series", "n_splits": 2, "parameters": {"datetime_fmt": "%Y-%m-%d"}}
+
+    time_col = "date"
+
+    mol_data = pd.DataFrame({"smiles": ["CCO", "CCN", "CC(=O)C"]})
+    mol_data[time_col] = pd.Series(["2023-01-01", "2023-01-02", "2023-01-02"])
+
+    result = get_groups(settings, mol_data[time_col])
+
+    assert isinstance(result, pd.DataFrame)
+    assert len(result) == len(mol_data)
+    assert result[result.columns[0]].nunique() == mol_data[time_col].nunique()
 
 
 def test_get_feature_selection_pipeline_no_feature_selection(
@@ -200,6 +218,192 @@ def test_get_model_raises_invalid_parameters(settings: MotherSettings) -> None:
         get_model(settings)
 
 
+@pytest.mark.parametrize("target_type", ["single_target", "multi_target"])
+def test_get_model_passes_target_type_to_lasso_regressor(settings: MotherSettings, target_type: str) -> None:
+    settings.model.algorithm = "lasso"
+    settings.model.model_type = "regression"  # type: ignore
+    settings.model.target_type = target_type  # type: ignore
+    settings.model.parameters = {}
+    assert get_model(settings).target_type == target_type
+
+
+@pytest.mark.parametrize("model_type", ["classification_binary", "classification_multiclass"])
+def test_get_model_passes_single_target_to_lasso_classifier(settings: MotherSettings, model_type: str) -> None:
+    settings.model.algorithm = "lasso"
+    settings.model.model_type = model_type  # type: ignore
+    settings.model.target_type = "single_target"  # type: ignore
+    settings.model.parameters = {}
+    assert get_model(settings).target_type == "single_target"
+
+    settings.model.target_type = "multi_target"  # type: ignore
+    with pytest.raises(ValueError, match="must be 'single_target'"):
+        get_model(settings)
+
+
+@pytest.mark.parametrize("clear_categorical_features", [False, True])
+def test_default_settings_numeric_pipeline_fit(clear_categorical_features: bool) -> None:
+    settings = MotherSettings.create()
+    if clear_categorical_features:
+        settings.model.categorical_features = []
+    settings.model.parameters.update(
+        iterations=3,
+        max_depth=2,
+        verbose=False,
+        thread_count=1,
+        allow_writing_files=False,
+    )
+    rng = np.random.default_rng(42)
+    data = pd.DataFrame(rng.normal(size=(30, 3)), columns=["A", "B", "C"])
+    targets = data["A"].to_numpy() + data["B"].to_numpy()
+    selector = get_feature_selection_pipeline(settings, data=data).set_output(transform="pandas")
+    pipeline = Pipeline([("features", selector), ("model", get_model(settings))])
+
+    pipeline.fit(data, targets)
+    predictions = pipeline.predict(data.iloc[:5])
+
+    assert predictions.shape == (5,)
+    assert np.isfinite(predictions).all()
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+@pytest.mark.parametrize("model_type", ["regression", "classification_binary", "classification_multiclass", "ranking"])
+def test_get_model_native_feature_declarations(settings, as_dict, model_type):
+    settings.model.model_type = model_type
+    settings.model.categorical_features = ["category"]
+    settings.model.text_features = ["description"]
+    settings.model.embedding_features = ["embedding"]
+    settings.model.parameters = {"iterations": 2, "verbose": False, "thread_count": 1}
+    original = settings.model.model_dump()
+
+    model = get_model(original if as_dict else settings)
+    cloned = clone(model)
+
+    for parameter, expected in (
+        ("cat_features", ["category"]),
+        ("text_features", ["description"]),
+        ("embedding_features", ["embedding"]),
+    ):
+        assert model.get_params()[parameter] == expected
+        assert cloned.get_params()[parameter] == expected
+    assert settings.model.model_dump() == original
+
+
+@pytest.mark.parametrize(
+    "setting, parameter",
+    [
+        ("categorical_features", "cat_features"),
+        ("text_features", "text_features"),
+        ("embedding_features", "embedding_features"),
+    ],
+)
+def test_get_model_native_feature_parameter_compatibility(settings, setting, parameter):
+    settings.model.categorical_features = []
+    settings.model.parameters = {parameter: ["native"]}
+    assert get_model(settings).get_params()[parameter] == ["native"]
+    setattr(settings.model, setting, ["native"])
+    assert get_model(settings).get_params()[parameter] == ["native"]
+    settings.model.parameters[parameter] = ["other"]
+    assert get_model(settings).get_params()[parameter] == ["other"]
+
+
+@pytest.fixture
+def native_feature_data():
+    rng = np.random.default_rng(42)
+    data = pd.DataFrame(
+        {
+            "numeric": rng.normal(size=120),
+            "constant": np.ones(120),
+            "category": ["red", "blue", "green"] * 40,
+            "description": ["red apple sweet fruit", "blue berry fresh fruit", "green pear ripe fruit"] * 40,
+            "embedding": list(rng.normal(size=(120, 4))),
+        }
+    )
+    return data, data["numeric"].to_numpy() + np.tile([0, 1, 2], 40)
+
+
+@pytest.mark.parametrize("provide_data", [False, True])
+@pytest.mark.parametrize("classification", [False, True])
+def test_native_feature_selection_and_catboost_fit(settings, native_feature_data, provide_data, classification):
+    data, targets = native_feature_data
+    if classification:
+        settings.model.model_type = "classification_binary"
+        targets = (targets > np.median(targets)).astype(int)
+    settings.model.categorical_features = ["category"]
+    settings.model.text_features = ["description"]
+    settings.model.embedding_features = ["embedding"]
+    settings.model.feature_selection_flags = ["DROP_CONSTANT", "DROP_DUPLICATES"]
+    settings.model.parameters = {
+        "iterations": 3,
+        "max_depth": 2,
+        "verbose": False,
+        "thread_count": 1,
+        "allow_writing_files": False,
+        "feature_calcers": ["BoW"],
+    }
+    settings.pipeline.remainder = "passthrough"
+    settings.pipeline.verbose_feature_names_out = False
+    selector = get_feature_selection_pipeline(settings, data=data if provide_data else None).set_output(
+        transform="pandas"
+    )
+    selected = selector.fit_transform(data, targets)
+
+    assert "constant" not in selected
+    pdt.assert_frame_equal(
+        selected[["category", "description", "embedding"]], data[["category", "description", "embedding"]]
+    )
+    assert list(selector.named_transformers_["feature_selector"].feature_names_in_) == ["numeric", "constant"]
+    pipeline = Pipeline([("features", clone(selector)), ("model", get_model(settings))])
+    pipeline.fit(data, targets)
+    predictions = pipeline.predict(data.iloc[:5])
+    assert predictions.shape == (5,)
+    assert np.isfinite(predictions).all()
+
+
+@pytest.mark.parametrize("provide_data", [False, True])
+def test_integer_categorical_feature_survives_numeric_selection(settings, provide_data):
+    settings.model.categorical_features = ["category"]
+    settings.model.feature_selection_flags = ["DROP_CONSTANT"]
+    settings.model.parameters = {
+        "iterations": 3,
+        "max_depth": 2,
+        "verbose": False,
+        "thread_count": 1,
+        "allow_writing_files": False,
+    }
+    data = pd.DataFrame(
+        {"numeric": np.arange(30, dtype=float), "constant": np.ones(30), "category": np.ones(30, dtype=np.int64)}
+    )
+    targets = data["numeric"].to_numpy()
+    selector = get_feature_selection_pipeline(settings, data=data if provide_data else None).set_output(
+        transform="pandas"
+    )
+    pipeline = Pipeline([("features", selector), ("model", get_model(settings))])
+
+    pipeline.fit(data, targets)
+
+    selected = selector.transform(data)
+    assert "constant" not in selected
+    pdt.assert_series_equal(selected["category"], data["category"])
+    assert list(selector.named_transformers_["feature_selector"].feature_names_in_) == ["numeric", "constant"]
+    predictions = pipeline.predict(data.iloc[:5])
+    assert predictions.shape == (5,)
+    assert np.isfinite(predictions).all()
+
+
+def test_native_features_with_categorical_imputation(settings, native_feature_data):
+    data, targets = native_feature_data
+    data["category"] = data["category"].astype(str)
+    data.loc[0, "category"] = None
+    settings.model.categorical_features = ["category"]
+    settings.model.text_features = ["description"]
+    settings.model.embedding_features = ["embedding"]
+    settings.model.feature_selection_flags = ["IMPUTE_CATEGORICAL", "DROP_CONSTANT"]
+    selector = get_feature_selection_pipeline(settings, data=data).set_output(transform="pandas")
+    selected = selector.fit_transform(data, targets)
+    assert selected["category"].notna().all()
+    pdt.assert_frame_equal(selected[["description", "embedding"]], data[["description", "embedding"]])
+
+
 def test_get_feature_selection_pipeline_drop_correlated(
     settings: MotherSettings,
     pearson_correlation_callable,
@@ -348,8 +552,16 @@ def use_boruta(request):
     return request.param
 
 
+@pytest.fixture(params=[True, False])
+def greedy_boruta(request):
+    """
+    Fixture that provides True and False values for choosing Greedy or standard Boruta.
+    """
+    return request.param
+
+
 def test_get_importance_selector_catboost(
-    settings: MotherSettings, features: pd.DataFrame, data: pd.DataFrame, use_boruta
+    settings: MotherSettings, features: pd.DataFrame, data: pd.DataFrame, use_boruta, greedy_boruta
 ) -> None:
     settings.model.algorithm = "catboost"
     settings.model.model_type = "regression"
@@ -358,13 +570,13 @@ def test_get_importance_selector_catboost(
     settings.model.feature_selection_max_features = 10
 
     if use_boruta:
-        selector_boruta: MotherBorutaPy = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta
+        selector_boruta = get_importance_selector(
+            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
-        assert isinstance(selector_boruta, MotherBorutaPy)
+        assert isinstance(selector_boruta, MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy)
     else:
         selector: skl_feature_sel.SelectFromModel = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta
+            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
         assert selector.threshold == 0.01
         assert selector.max_features == 10
@@ -373,7 +585,9 @@ def test_get_importance_selector_catboost(
         # selector.fit_transform(features, data[settings.target_columns])
 
 
-def test_get_importance_selector_permutation(settings: MotherSettings, features: pd.DataFrame, cv, use_boruta) -> None:
+def test_get_importance_selector_permutation(
+    settings: MotherSettings, features: pd.DataFrame, cv, use_boruta, greedy_boruta
+) -> None:
     settings.model.algorithm = "catboost"
     settings.model.model_type = "classification_binary"
     settings.model.feature_selection_type = "permutation"
@@ -381,18 +595,96 @@ def test_get_importance_selector_permutation(settings: MotherSettings, features:
     settings.model.feature_selection_max_features = 10
 
     if use_boruta:
-        selector_boruta: MotherBorutaPy = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta
+        selector_boruta = get_importance_selector(
+            model_settings=settings.model.model_dump(), cv=None, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
-        assert isinstance(selector_boruta, MotherBorutaPy)
+        assert isinstance(selector_boruta, MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy)
     else:
         selector: skl_feature_sel.SelectFromModel = get_importance_selector(
-            model_settings=settings.model.model_dump(), cv=cv, use_boruta=use_boruta
+            model_settings=settings.model.model_dump(), cv=cv, use_boruta=use_boruta, greedy_boruta=greedy_boruta
         )
         assert selector is not None
         assert isinstance(selector.estimator, mother_estimators.MotherPermutationImportance)
         assert selector.threshold == 0.01
         assert selector.max_features == 10
+
+
+def test_get_importance_selector_boruta_defaults_to_greedy(settings: MotherSettings) -> None:
+    settings.model.algorithm = "catboost"
+    settings.model.model_type = "regression"
+    settings.model.feature_selection_type = "catboost"
+
+    selector = get_importance_selector(model_settings=settings.model.model_dump(), cv=None, use_boruta=True)
+    assert isinstance(selector, MotherGreedyBorutaPy)
+
+
+def _multi_target_data(case: str) -> typing.Tuple[pd.DataFrame, np.ndarray, str]:
+    """Target 0 depends only on feature_0 and target 1 only on feature_1; the rest is noise.
+
+    Selecting both features therefore requires that both targets enter the importances.
+    Returns X, y and the model type.
+    """
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(150, 6)), columns=[f"feature_{i}" for i in range(6)])
+    signal = np.column_stack([3 * X["feature_0"], 2 * X["feature_1"]])
+    if case == "classification_binary":
+        return X, (signal > 0).astype(int), "classification_binary"
+    y = signal + rng.normal(scale=0.1, size=signal.shape)
+    if case == "regression_with_missing":
+        y[::7, 0] = np.nan
+        y[3::11, 1] = np.nan
+    return X, y, "regression"
+
+
+@pytest.mark.parametrize("case", ["regression", "regression_with_missing", "classification_binary"])
+@pytest.mark.parametrize("greedy_boruta", [True, False])
+def test_get_importance_selector_boruta_multi_target(settings: MotherSettings, case, greedy_boruta) -> None:
+    X, y, model_type = _multi_target_data(case)
+    settings.model.algorithm = "catboost"
+    settings.model.model_type = model_type
+    settings.model.target_type = "multi_target"
+    settings.model.feature_selection_type = "catboost"
+
+    selector = get_importance_selector(
+        model_settings=settings.model.model_dump(), cv=None, use_boruta=True, greedy_boruta=greedy_boruta
+    )
+    if not greedy_boruta:
+        selector.set_params(max_iter=10)
+    X_selected = selector.set_output(transform="pandas").fit_transform(X, y)
+
+    assert isinstance(selector, MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy)
+    assert X_selected.shape[0] == X.shape[0]
+    if greedy_boruta:
+        # Greedy Boruta confirms a feature after a single hit, so it keeps both relevant
+        # features but may also keep some noise features.
+        assert {"feature_0", "feature_1"} <= set(X_selected.columns)
+    else:
+        assert list(X_selected.columns) == ["feature_0", "feature_1"]
+
+
+@pytest.mark.parametrize("greedy_boruta", [True, False])
+def test_get_feature_selection_pipeline_boruta_multi_target_with_missing(settings: MotherSettings, greedy_boruta):
+    X, y, model_type = _multi_target_data("regression_with_missing")
+    settings.model.algorithm = "catboost"
+    settings.model.model_type = model_type
+    settings.model.target_type = "multi_target"
+    settings.model.feature_selection_type = "catboost"
+    settings.model.feature_selection_flags = ["DROP_UNIMPORTANT"]
+
+    pipeline = get_feature_selection_pipeline(
+        settings=settings, data=X, use_boruta=True, greedy_boruta=greedy_boruta
+    ).set_output(transform="pandas")
+    if not greedy_boruta:
+        pipeline.set_params(feature_selector__importance_selector__max_iter=10)
+    X_selected = pipeline.fit_transform(X, y)
+
+    importance_selector = pipeline.named_transformers_["feature_selector"].named_steps["importance_selector"]
+    assert type(importance_selector) is (MotherGreedyBorutaPy if greedy_boruta else MotherBorutaPy)
+    assert X_selected.shape[0] == X.shape[0]
+    if greedy_boruta:
+        assert {"feature_0", "feature_1"} <= set(X_selected.columns)
+    else:
+        assert list(X_selected.columns) == ["feature_0", "feature_1"]
 
 
 def test_get_importance_selector_unsupported_algorithm(settings: MotherSettings, features: pd.DataFrame) -> None:
@@ -412,9 +704,14 @@ def test_get_ranking_pipeline(modeling_data, cv_cross_validation, preserve_metad
     pipeline, tuner = get_ranking_pipeline(
         categorical_features=categorical_features,
         k_scorer=3,
+        model_kwargs={"num_trees": 10},
         tuner_kwargs={
             "n_trials_optuna": 3,
         },
+    )
+    pipeline.set_params(
+        feature_selection__feature_selector__importance_selector__estimator__estimator__iterations=50,
+        feature_selection__feature_selector__importance_selector__estimator__cv=KFold(n_splits=2),
     )
 
     # Metadata routing must be enabled for ranking fit and optimize calls.
