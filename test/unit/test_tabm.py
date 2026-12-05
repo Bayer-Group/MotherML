@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import numpy as np
+import optuna
 import pandas as pd
 import pytest
 from optuna.trial import FixedTrial
@@ -24,6 +25,7 @@ from skorch import NeuralNet
 from torch import nn
 
 from mother import ml
+from mother import utils as mother_utils
 from mother.ml.core import PipelineWithHyperparameterRooting
 from mother.ml.models.m_tabm import TabMClassifierMother, TabMRegressorMother, _TabMNet
 from mother.ml.models.nn_losses import (
@@ -285,8 +287,22 @@ def test_tuning_overrides_depth(data, small_params, n_blocks):
     trial = FixedTrial(model.default_parameters() | {"n_blocks": 4})
     suggested = model.get_hyperparameter_space(X, y, trial)
     assert suggested["n_blocks"] == 4
-    assert trial.distributions["n_blocks"].low == 1
+    assert trial.distributions["n_blocks"].low == 2
     assert trial.distributions["n_blocks"].high == 4
+    assert (trial.distributions["lr"].low, trial.distributions["lr"].high, trial.distributions["lr"].log) == (
+        3e-5,
+        0.002,
+        True,
+    )
+    width = trial.distributions["d_block"]
+    assert (width.low, width.high, width.step) == (64, 1024, 16)
+    decay = trial.distributions["weight_decay"]
+    assert (decay.low, decay.high, decay.log) == (1e-4, 0.1, True)
+    assert "k" not in trial.distributions
+    embedding = trial.distributions["d_embedding"]
+    assert (embedding.low, embedding.high, embedding.step) == (8, 32, 4)
+    bins = trial.distributions["num_emb_n_bins"]
+    assert (bins.low, bins.high, bins.log) == (2, 128, False)
     fitted = clone(model).set_params(**suggested).fit(X, y)
     assert fitted.n_blocks_ == 4
     assert model.n_blocks == n_blocks
@@ -970,7 +986,7 @@ def test_pipeline_cross_validation_and_tuning_contract(data, small_params, num_e
     trial = FixedTrial({"model__" + name: value for name, value in model.default_parameters().items()})
     suggested = pipeline.get_hyperparameter_space(X, y, trial)
     assert suggested == pipeline.default_parameters()
-    assert clone(pipeline).set_params(**suggested).get_params()["model__k"] == 32
+    assert clone(pipeline).set_params(**suggested).get_params()["model__k"] == small_params["k"]
     if num_emb_type == "pwl":
         assert {"model__d_embedding", "model__num_emb_n_bins"} <= suggested.keys()
         assert "model__num_emb_type" not in suggested
@@ -991,17 +1007,16 @@ def test_embedding_tuning_ranges_and_nondefault_values(data, small_params, estim
     if estimator is TabMClassifierMother:
         y = (y > 0).astype(int)
     model = estimator(**small_params, num_emb_type="pwl")
-    values = model.default_parameters() | {"d_embedding": 7, "num_emb_n_bins": 13}
+    values = model.default_parameters() | {"d_embedding": 12, "num_emb_n_bins": 13}
     trial = FixedTrial(values)
     suggested = model.get_hyperparameter_space(X, y, trial)
     assert suggested == values
-    for name, low, high in [("d_embedding", 4, 64), ("num_emb_n_bins", 2, 128)]:
-        distribution = trial.distributions[name]
-        assert distribution.low == low
-        assert distribution.high == high
-        assert distribution.log
+    embedding = trial.distributions["d_embedding"]
+    assert (embedding.low, embedding.high, embedding.step) == (8, 32, 4)
+    bins = trial.distributions["num_emb_n_bins"]
+    assert (bins.low, bins.high, bins.log) == (2, 128, False)
     fitted = clone(model).set_params(**suggested).fit(X, y)
-    assert fitted.net_.module_.num_module(torch.zeros(2, 3)).shape == (2, 3, 7)
+    assert fitted.net_.module_.num_module(torch.zeros(2, 3)).shape == (2, 3, 12)
     assert all(len(edges) <= 14 for edges in fitted.bins_)
     assert fitted.predict(X[:5]).shape == (5,)
 
@@ -1027,14 +1042,14 @@ def test_auto_embedding_type_tuning(data, small_params, embedding_type, extra_pa
     X, y = data
     model = TabMRegressorMother(**small_params, num_emb_type="auto")
     defaults = model.default_parameters()
-    names = ("lr", "n_blocks", "d_block", "dropout", "k", "loss_function")
+    names = ("lr", "n_blocks", "d_block", "dropout", "weight_decay")
     values = {name: defaults[name] for name in names}
-    values.update({"num_emb_type": embedding_type, "d_embedding": 7} | extra_params)
+    values.update({"num_emb_type": embedding_type, "d_embedding": 12} | extra_params)
 
     trial = FixedTrial(values)
     suggested = model.get_hyperparameter_space(X, y, trial)
     assert suggested["num_emb_type"] == embedding_type
-    assert suggested["d_embedding"] == 7
+    assert suggested["d_embedding"] == 12
     assert trial.distributions["num_emb_type"].choices == ("none", "linear", "linear_relu", "periodic", "pwl")
     fitted = clone(model).set_params(**suggested).fit(X, y)
     assert fitted.net_.module_.num_module.__class__.__name__ == expected_module
@@ -1056,7 +1071,7 @@ def test_auto_embedding_tuning_can_select_none(data, small_params):
     X, y = data
     model = TabMRegressorMother(**small_params, num_emb_type="auto")
     defaults = model.default_parameters()
-    names = ("lr", "n_blocks", "d_block", "dropout", "k", "loss_function")
+    names = ("lr", "n_blocks", "d_block", "dropout", "weight_decay")
     values = {name: defaults[name] for name in names}
     trial = FixedTrial(values | {"num_emb_type": "none"})
     suggested = model.get_hyperparameter_space(X, y, trial)
@@ -1069,7 +1084,7 @@ def test_auto_embedding_tuning_can_select_none(data, small_params):
 
 def _base_values(model):
     defaults = model.default_parameters()
-    return {name: defaults[name] for name in ("lr", "n_blocks", "d_block", "dropout", "k")}
+    return {name: defaults[name] for name in ("lr", "n_blocks", "d_block", "dropout", "weight_decay")}
 
 
 @pytest.mark.parametrize("target_type", ["single_target", "multi_target"])
@@ -1079,7 +1094,7 @@ def test_loss_tuning_selects_tweedie(data, small_params, target_type):
     if target_type == "multi_target":
         y = np.column_stack([y, 2 * y])
         y[::4, 1] = np.nan
-    model = TabMRegressorMother(**small_params, target_type=target_type)
+    model = TabMRegressorMother(**small_params, target_type=target_type, tune_loss_function=True)
     assert model.default_parameters()["loss_function"] == "mse"
     trial = FixedTrial(_base_values(model) | {"loss_function": "tweedie", "tweedie_variance_power": 1.4})
     suggested = model.get_hyperparameter_space(X, y, trial)
@@ -1097,7 +1112,7 @@ def test_loss_tuning_selects_tweedie(data, small_params, target_type):
 
 def test_tweedie_requires_nonnegative_targets(data, small_params):
     X, y = data
-    model = TabMRegressorMother(**small_params)
+    model = TabMRegressorMother(**small_params, tune_loss_function=True)
     trial = FixedTrial(_base_values(model) | {"loss_function": "mse"})
     model.get_hyperparameter_space(X, y, trial)
     assert trial.distributions["loss_function"].choices == ("mse", "logcosh", "huber")
@@ -1119,7 +1134,7 @@ def test_loss_tuning_selects_focal(data, small_params, target_type):
     labels = (y > 0).astype(int)
     if target_type == "multi_target":
         labels = np.column_stack([labels, (X["c"] > 0).astype(int)])
-    model = TabMClassifierMother(**small_params, target_type=target_type)
+    model = TabMClassifierMother(**small_params, target_type=target_type, tune_loss_function=True)
     assert model.default_parameters()["loss_function"] == "cross_entropy"
     values = {"loss_function": "focal", "focal_gamma": 1.5, "focal_alpha_strength": -0.3}
     trial = FixedTrial(_base_values(model) | values)
@@ -1137,7 +1152,7 @@ def test_focal_loss_with_three_binary_tasks(data, small_params):
     X, y = data
     labels = np.column_stack([(y > 0), (X["a"] > 0), (X["c"] > 0)]).astype(float)
     labels[::5, 2] = np.nan
-    model = TabMClassifierMother(**small_params, target_type="multi_target")
+    model = TabMClassifierMother(**small_params, target_type="multi_target", tune_loss_function=True)
     trial = FixedTrial(
         _base_values(model) | {"loss_function": "focal", "focal_gamma": 2.0, "focal_alpha_strength": 0.5}
     )
@@ -1171,7 +1186,9 @@ def test_focal_alpha_is_computed_per_task(data, small_params, target_type):
     if target_type == "multi_target":
         labels = np.column_stack([labels, (X["c"] > -1).astype(float)])
         labels[::5, 1] = np.nan
-    model = TabMClassifierMother(**small_params, target_type=target_type, loss_function="focal").fit(X, labels)
+    model = TabMClassifierMother(
+        **small_params, target_type=target_type, loss_function="focal", tune_loss_function=True
+    ).fit(X, labels)
     assert model.default_parameters()["focal_alpha_strength"] == -0.5
     negatives = 1 - np.nanmean(labels, axis=0)
     expected = 0.5 - 0.5 * (negatives - 0.5)
@@ -1190,7 +1207,7 @@ def test_focal_alpha_is_computed_per_task(data, small_params, target_type):
 def test_focal_requires_binary_labels(data, small_params):
     X, _ = data
     labels = np.arange(len(X)) % 3
-    model = TabMClassifierMother(**small_params)
+    model = TabMClassifierMother(**small_params, tune_loss_function=True)
     trial = FixedTrial(_base_values(model))
     suggested = model.get_hyperparameter_space(X, labels, trial)
     assert suggested["loss_function"] == "cross_entropy"
@@ -1208,7 +1225,7 @@ def test_focal_requires_binary_labels(data, small_params):
 )
 def test_robust_regression_losses(data, small_params, loss_function, loss_params):
     X, y = data
-    model = TabMRegressorMother(**small_params, loss_function=loss_function)
+    model = TabMRegressorMother(**small_params, loss_function=loss_function, tune_loss_function=True)
     trial = FixedTrial(_base_values(model) | loss_params)
     suggested = model.get_hyperparameter_space(X, y, trial)
     assert {"tweedie_variance_power", "focal_alpha", "focal_gamma"}.isdisjoint(suggested)
@@ -1231,7 +1248,7 @@ def test_robust_regression_losses(data, small_params, loss_function, loss_params
 )
 def test_explicit_loss_is_fixed_but_its_parameters_are_tuned(data, small_params, estimator, loss_function, loss_params):
     X, y = data
-    model = estimator(**small_params, loss_function=loss_function)
+    model = estimator(**small_params, loss_function=loss_function, tune_loss_function=True)
     assert model.default_parameters()["loss_function"] == loss_function
     trial = FixedTrial(_base_values(model) | loss_params)
     targets = np.abs(y) if estimator is TabMRegressorMother else (y > 0).astype(int)
@@ -1448,7 +1465,8 @@ def test_mother_tuner(data, small_params, num_emb_type, arch_type):
     fitted = tuner.optimize(pipeline, X, pd.Series(y), cross_validation=KFold(2))
     assert fitted.predict(X[:5]).shape == (5,)
     assert tuner.study is not None
-    assert len(tuner.study.trials) == 1
+    completed = [trial for trial in tuner.study.trials if trial.state.name == "COMPLETE"]
+    assert len(completed) == 1
     if arch_type == "auto":
         assert tuner.study.best_params["model__arch_type"] == "tabm"
     else:
@@ -1677,3 +1695,92 @@ def test_cuda_training_and_rng_restoration(data, small_params, estimator, num_em
     torch.testing.assert_close(torch.random.get_rng_state(), cpu_state)
     estimator(**small_params).fit(X, y)
     torch.testing.assert_close(torch.cuda.get_rng_state(device), gpu_state)
+
+
+def _assert_starts_lie_in_search_space(model, X, y) -> list[dict]:
+    study = optuna.create_study()
+    sampled = []
+    for start in [model.default_parameters(), *model.additional_default_parameters()]:
+        study.enqueue_trial(start)
+        trial = study.ask()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            model.get_hyperparameter_space(X, y, trial)
+        assert all(start[name] == value for name, value in trial.params.items() if name in start), trial.params
+        sampled.append(trial.params)
+        study.tell(trial, 0.0)
+    return sampled
+
+
+def test_fixed_tabm_adds_no_starting_configurations(small_params):
+    assert TabMRegressorMother(**small_params).additional_default_parameters() == []
+    assert TabMClassifierMother(**small_params, tune_loss_function=True).additional_default_parameters() == []
+
+
+def test_optional_branches_get_one_start_each(data, small_params):
+    X, y = data
+    model = TabMRegressorMother(**small_params, arch_type="auto", num_emb_type="auto", tune_loss_function=True)
+    defaults = model.default_parameters()
+    starts = model.additional_default_parameters()
+
+    assert defaults["arch_type"] == "tabm"
+    assert defaults["num_emb_type"] == "pwl"
+    assert defaults["loss_function"] == "mse"
+    assert [start["arch_type"] for start in starts] == ["tabm-mini", *["tabm"] * 6]
+    assert [start["num_emb_type"] for start in starts] == [
+        "pwl",
+        "none",
+        "linear",
+        "linear_relu",
+        "periodic",
+        "pwl",
+        "pwl",
+    ]
+    assert [start["loss_function"] for start in starts] == [*["mse"] * 5, "logcosh", "huber"]
+    assert starts[-1]["huber_delta"] == 1.0
+    assert "num_emb_n_bins" not in starts[1]
+    assert starts[2]["d_embedding"] == 16
+    periodic = starts[4]
+    assert periodic["num_emb_n_frequencies"] == 48
+    assert "num_emb_n_bins" not in periodic
+    assert "tweedie_variance_power" not in starts[-1]
+
+    sampled = _assert_starts_lie_in_search_space(model, X, y)
+    assert sampled[0]["loss_function"] == "mse"
+    assert [params["loss_function"] for params in sampled[-2:]] == ["logcosh", "huber"]
+
+
+def test_fixed_loss_and_multiclass_add_no_loss_start(data, small_params):
+    X, y = data
+    huber = TabMRegressorMother(**small_params, loss_function="huber", tune_loss_function=True)
+    assert huber.additional_default_parameters() == []
+    assert huber.default_parameters()["huber_delta"] == 1.0
+    _assert_starts_lie_in_search_space(huber, X, np.abs(y))
+
+    binary = TabMClassifierMother(**small_params, model_type="classification_binary", tune_loss_function=True)
+    labels = (y > 0).astype(int)
+    focal = binary.additional_default_parameters()
+    assert len(focal) == 1
+    assert focal[0]["loss_function"] == "focal"
+    assert focal[0]["focal_gamma"] == 2.0
+    assert focal[0]["focal_alpha_strength"] == -0.5
+    _assert_starts_lie_in_search_space(binary, X, labels)
+
+    multiclass = TabMClassifierMother(**small_params, model_type="classification_multiclass", tune_loss_function=True)
+    assert multiclass.additional_default_parameters() == []
+
+
+def test_pipeline_completes_starts_and_custom_spaces_drop_them(data, small_params):
+    X, y = data
+    model = TabMRegressorMother(**small_params, arch_type="auto")
+    pipeline = PipelineWithHyperparameterRooting([("model", model)])
+    starts = pipeline.additional_default_parameters()
+    assert len(starts) == 1
+    assert starts[0]["model__arch_type"] == "tabm-mini"
+    assert set(starts[0]) == set(pipeline.default_parameters())
+
+    derived = mother_utils.get_additional_default_parameters(None, None, None, model)
+    assert derived == model.additional_default_parameters()
+    assert mother_utils.get_additional_default_parameters(None, model.default_parameters(), None, model) == []
+    assert mother_utils.get_additional_default_parameters(None, None, lambda trial, X, y: {}, model) == []
+    _assert_starts_lie_in_search_space(model, X, y)

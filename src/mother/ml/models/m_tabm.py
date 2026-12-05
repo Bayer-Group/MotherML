@@ -64,6 +64,27 @@ _TORCH_RNG_LOCK = threading.Lock()
 _EMBEDDING_TYPES = ("linear", "linear_relu", "periodic", "pwl")
 # Lower end of the tuned epoch range; fewer epochs badly undertrain all but the smallest datasets.
 _MIN_TUNED_MAX_EPOCHS = 10
+# Sergazinov et al., arXiv:2609.16309, Table 11. That space trains for 256 epochs and
+# stops after 16 epochs without improvement. Early stopping is not available yet, so
+# the learning-rate ceiling stays at Mother's default of 0.002 (above the paper's
+# 1e-3) and the epoch count is still searched up to max_epochs. The width step is
+# the one used for the MLP in the same appendix, so 256 remains a valid width.
+_PAPER_LEARNING_RATE = (3e-5, 1e-3)
+_DEFAULT_LEARNING_RATE = 0.002
+_PAPER_WEIGHT_DECAY = (1e-4, 1e-1)
+_DEFAULT_WEIGHT_DECAY = 3e-4
+_MIN_TUNED_BLOCKS = 2
+_MAX_TUNED_BLOCKS = 4
+_MIN_TUNED_WIDTH = 64
+_MAX_TUNED_WIDTH = 1024
+_WIDTH_STEP = 16
+_MIN_EMBEDDING_DIM = 8
+_MAX_EMBEDDING_DIM = 32
+_EMBEDDING_DIM_STEP = 4
+_MIN_PWL_BINS = 2
+_MAX_PWL_BINS = 128
+_MIN_FOCAL_GAMMA = 0.5
+_MAX_FOCAL_GAMMA = 3.0
 _EMBEDDING_DEFAULTS = {
     "d_embedding": 16,
     "num_emb_n_bins": 48,
@@ -71,6 +92,11 @@ _EMBEDDING_DEFAULTS = {
     "num_emb_frequency_init_scale": 0.01,
     "num_emb_activation": True,
 }
+
+
+def _bounds_including(low: float, high: float, included: float) -> tuple[float, float]:
+    """Widen a published interval so Mother's default trial stays inside it."""
+    return min(low, included), max(high, included)
 
 
 def _compute_bins_allowing_constant_columns(x_num: npt.NDArray[np.float32], n_bins: int) -> list[Tensor]:
@@ -139,7 +165,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         loss_function: Literal["mse", "mae", "logcosh", "huber", "tweedie", "cross_entropy", "focal"]
         | CustomLoss
         | None = None,
-        tune_loss_function: bool = True,
+        tune_loss_function: bool = False,
         tweedie_variance_power: float = 1.5,
         huber_delta: float = 1.0,
         focal_alpha: float | None = None,
@@ -241,16 +267,16 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 classification passes ``(rows * members, classes)`` logits and
                 integer class targets. Use a module-level function or
                 ``functools.partial`` so fitted models can be pickled.
-            tune_loss_function: Whether MotherTuner tunes the loss. With
-                ``True`` (default) and ``loss_function=None``, each trial picks
-                a loss type from the task's losses (Tweedie and focal only
-                when the data allow them) and then tunes that loss's own
+            tune_loss_function: Whether MotherTuner tunes the loss. ``False``
+                (default) keeps the loss and its parameters at their given
+                values. With ``True`` and ``loss_function=None``, each trial
+                picks a loss type from the task's losses (Tweedie and focal
+                only when the data allow them) and then tunes that loss's own
                 parameters. With ``True`` and an explicit loss, the loss type
                 stays fixed and only its own parameters are tuned (Tweedie
                 power, Huber delta, or focal alpha and gamma; MSE, MAE,
-                log-cosh and cross-entropy have none). ``False`` keeps the
-                loss and its parameters at their given values, so use it to
-                pin e.g. ``huber_delta``. Custom callables are never tuned.
+                log-cosh and cross-entropy have none). Custom callables are
+                never tuned.
             tweedie_variance_power: Tweedie variance power, in (1, 2).
             huber_delta: Positive residual size, in target standard
                 deviations, where Huber loss turns from quadratic to linear.
@@ -269,10 +295,14 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             focal_gamma: Positive focal loss exponent, shared by all tasks;
                 larger values down-weight well-classified samples more
                 strongly. Tuned when focal loss is used.
-            lr: AdamW learning rate.
+            lr: AdamW learning rate. MotherTuner searches a log range from
+                3e-5 up to this default of 0.002. The published TabM range
+                stops at 1e-3 because those runs use early stopping.
             weight_decay: AdamW weight decay for parameters not excluded by
-                TabM's parameter-group rules. Not tuned by MotherTuner,
-                as it had little effect in benchmarks.
+                TabM's parameter-group rules. MotherTuner searches it on a log
+                range from 1e-4 to 0.1, which contains the default 3e-4. Set
+                ``0`` on the estimator to turn decay off; that point is not
+                mixed into the log range.
             max_epochs: Number of skorch training epochs. Training always
                 runs all epochs; there is no early stopping. When
                 ``tune_max_epochs`` is true, this is also the upper bound for
@@ -785,12 +815,18 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         Returns:
             Suggested parameter values, with names prefixed when requested.
         """
+        learning_rate_low, learning_rate_high = _bounds_including(*_PAPER_LEARNING_RATE, _DEFAULT_LEARNING_RATE)
+        weight_decay_low, weight_decay_high = _bounds_including(*_PAPER_WEIGHT_DECAY, _DEFAULT_WEIGHT_DECAY)
         parameters = {
-            prefix + "lr": trial.suggest_float(prefix + "lr", 1e-4, 1e-2, log=True),
-            prefix + "n_blocks": trial.suggest_int(prefix + "n_blocks", 1, 4),
-            prefix + "d_block": trial.suggest_categorical(prefix + "d_block", [64, 128, 256, 512]),
+            prefix + "lr": trial.suggest_float(prefix + "lr", learning_rate_low, learning_rate_high, log=True),
+            prefix + "n_blocks": trial.suggest_int(prefix + "n_blocks", _MIN_TUNED_BLOCKS, _MAX_TUNED_BLOCKS),
+            prefix + "d_block": trial.suggest_int(
+                prefix + "d_block", _MIN_TUNED_WIDTH, _MAX_TUNED_WIDTH, step=_WIDTH_STEP
+            ),
             prefix + "dropout": trial.suggest_float(prefix + "dropout", 0.0, 0.5),
-            prefix + "k": trial.suggest_categorical(prefix + "k", [16, 32, 64]),
+            prefix + "weight_decay": trial.suggest_float(
+                prefix + "weight_decay", weight_decay_low, weight_decay_high, log=True
+            ),
         }
         if self._tunes_max_epochs():
             parameters[prefix + "max_epochs"] = trial.suggest_int(
@@ -803,7 +839,9 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             embedding_type = trial.suggest_categorical(prefix + "num_emb_type", ["none", *_EMBEDDING_TYPES])
             parameters[prefix + "num_emb_type"] = embedding_type
         if embedding_type in _EMBEDDING_TYPES:
-            parameters[prefix + "d_embedding"] = trial.suggest_int(prefix + "d_embedding", 4, 64, log=True)
+            parameters[prefix + "d_embedding"] = trial.suggest_int(
+                prefix + "d_embedding", _MIN_EMBEDDING_DIM, _MAX_EMBEDDING_DIM, step=_EMBEDDING_DIM_STEP
+            )
         if embedding_type == "periodic":
             parameters[prefix + "num_emb_n_frequencies"] = trial.suggest_int(
                 prefix + "num_emb_n_frequencies", 8, 128, log=True
@@ -815,7 +853,9 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 prefix + "num_emb_activation", [False, True]
             )
         elif embedding_type == "pwl":
-            parameters[prefix + "num_emb_n_bins"] = trial.suggest_int(prefix + "num_emb_n_bins", 2, 128, log=True)
+            parameters[prefix + "num_emb_n_bins"] = trial.suggest_int(
+                prefix + "num_emb_n_bins", _MIN_PWL_BINS, _MAX_PWL_BINS
+            )
         if self.tune_loss_function:
             parameters = self.suggested_params_loss(trial, parameters, y, prefix)
         return parameters
@@ -859,11 +899,11 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         parameters = {
             prefix + name: value
             for name, value in {
-                "lr": 0.002,
+                "lr": _DEFAULT_LEARNING_RATE,
                 "n_blocks": 3,
                 "d_block": 256,
                 "dropout": 0.1,
-                "k": 32,
+                "weight_decay": _DEFAULT_WEIGHT_DECAY,
             }.items()
         }
         if self._tunes_max_epochs():
@@ -886,18 +926,71 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             )
         elif embedding_type == "pwl":
             parameters[prefix + "num_emb_n_bins"] = _EMBEDDING_DEFAULTS["num_emb_n_bins"]
-        loss = self._resolved_loss()
-        if not callable(loss):
-            parameters[prefix + "loss_function"] = loss
-        if loss == "tweedie":
-            parameters[prefix + "tweedie_variance_power"] = 1.5
-        elif loss == "huber":
-            parameters[prefix + "huber_delta"] = 1.0
-        elif loss == "focal":
-            parameters[prefix + "focal_gamma"] = 2.0
-            if self.focal_alpha is None:
-                parameters[prefix + "focal_alpha_strength"] = -0.5
+        if self.tune_loss_function:
+            loss = self._resolved_loss()
+            if not callable(loss):
+                parameters[prefix + "loss_function"] = loss
+            if loss == "tweedie":
+                parameters[prefix + "tweedie_variance_power"] = 1.5
+            elif loss == "huber":
+                parameters[prefix + "huber_delta"] = 1.0
+            elif loss == "focal":
+                parameters[prefix + "focal_gamma"] = 2.0
+                if self.focal_alpha is None:
+                    parameters[prefix + "focal_alpha_strength"] = -0.5
         return parameters
+
+    def additional_default_parameters(self, prefix: str = "") -> list[dict[str, Any]]:
+        """One starting configuration per optional architecture, embedding, and loss.
+
+        Each start is ``default_parameters`` with one option switched, so TPE judges that option by a sensible
+        configuration instead of only by random samples. MotherTuner enqueues these after the default trial.
+        Each start replaces one random start-up trial, so raise ``n_startup_trials`` and ``n_trials_optuna`` by
+        ``len(additional_default_parameters())`` when these branches are on.
+
+        Tweedie has no start: it is offered only for nonnegative targets, which this method cannot see. Focal
+        has a start only when ``model_type`` is ``classification_binary``, for the same reason. A fixed loss
+        has no start; its own parameters are already in ``default_parameters``.
+        """
+        defaults = self.default_parameters(prefix)
+        starts: list[dict[str, Any]] = []
+        if self.arch_type == "auto":
+            starts.append({**defaults, prefix + "arch_type": "tabm-mini"})
+        if self.num_emb_type == "auto":
+            for embedding_type in ("none", "linear", "linear_relu", "periodic"):
+                starts.append(self._embedding_starting_parameters(defaults, embedding_type, prefix))
+        if self.tune_loss_function:
+            for override in self._loss_starting_parameters():
+                starts.append({**defaults, **{prefix + key: value for key, value in override.items()}})
+        return starts
+
+    def _loss_starting_parameters(self) -> list[dict[str, Any]]:
+        """Loss overrides, without a prefix. Empty unless a subclass offers an alternative loss."""
+        return []
+
+    def _embedding_starting_parameters(
+        self, defaults: dict[str, Any], embedding_type: str, prefix: str
+    ) -> dict[str, Any]:
+        """Default trial with one non-default embedding type and only the parameters that type samples."""
+        dropped = {
+            prefix + name
+            for name in (
+                "d_embedding",
+                "num_emb_n_bins",
+                "num_emb_n_frequencies",
+                "num_emb_frequency_init_scale",
+                "num_emb_activation",
+            )
+        }
+        start = {key: value for key, value in defaults.items() if key not in dropped}
+        start[prefix + "num_emb_type"] = embedding_type
+        if embedding_type in _EMBEDDING_TYPES:
+            start[prefix + "d_embedding"] = _EMBEDDING_DEFAULTS["d_embedding"]
+        if embedding_type == "periodic":
+            start[prefix + "num_emb_n_frequencies"] = _EMBEDDING_DEFAULTS["num_emb_n_frequencies"]
+            start[prefix + "num_emb_frequency_init_scale"] = _EMBEDDING_DEFAULTS["num_emb_frequency_init_scale"]
+            start[prefix + "num_emb_activation"] = _EMBEDDING_DEFAULTS["num_emb_activation"]
+        return start
 
 
 class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
@@ -954,6 +1047,16 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
             # is nearly MAE and 3 nearly MSE for almost all residuals.
             suggested_params[prefix + "huber_delta"] = trial.suggest_float(prefix + "huber_delta", 0.1, 3.0, log=True)
         return suggested_params
+
+    def _loss_starting_parameters(self) -> list[dict[str, Any]]:
+        """One start each for log-cosh and Huber when the loss itself is searched.
+
+        A fixed loss has no start: its own parameters, if any, are already in ``default_parameters``. Tweedie is
+        omitted because it is only offered for nonnegative targets.
+        """
+        if self.loss_function is not None:
+            return []
+        return [{"loss_function": "logcosh"}, {"loss_function": "huber", "huber_delta": 1.0}]
 
     def _regression_members(self, X: Features) -> Tensor:
         """Return float64 member predictions in scaled target units."""
@@ -1061,7 +1164,7 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         num_emb_frequency_init_scale: float = 0.01,
         num_emb_activation: bool = True,
         loss_function: Literal["cross_entropy", "focal"] | CustomLoss | None = None,
-        tune_loss_function: bool = True,
+        tune_loss_function: bool = False,
         tweedie_variance_power: float = 1.5,
         huber_delta: float = 1.0,
         focal_alpha: float | None = None,
@@ -1166,15 +1269,30 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
             if loss == "focal":
                 # CatBoost disables class weights when tuning selects focal loss.
                 suggested_params[prefix + "auto_class_weights"] = "None"
-        # Narrower than CatBoost's range: gamma above about 5 leaves too little
-        # gradient for networks, and gamma near 0 is plain cross-entropy.
+        # Lin et al. (2017) explore gamma up to 5 and recommend 2; gamma of 5
+        # is worse than 2, and gamma near 0 is plain cross-entropy.
         if loss == "focal":
-            suggested_params[prefix + "focal_gamma"] = trial.suggest_float(prefix + "focal_gamma", 0.5, 5.0)
+            suggested_params[prefix + "focal_gamma"] = trial.suggest_float(
+                prefix + "focal_gamma", _MIN_FOCAL_GAMMA, _MAX_FOCAL_GAMMA
+            )
             if self.focal_alpha is None:
                 suggested_params[prefix + "focal_alpha_strength"] = trial.suggest_float(
                     prefix + "focal_alpha_strength", -1.0, 1.0
                 )
         return suggested_params
+
+    def _loss_starting_parameters(self) -> list[dict[str, Any]]:
+        """A focal start for binary classification when the loss itself is searched.
+
+        Skipped unless ``model_type`` is ``classification_binary``: multiclass trials do not offer focal, and an
+        unset model type is only known to be binary after the labels are seen.
+        """
+        if self.loss_function is not None or self.model_type != "classification_binary":
+            return []
+        start = {"loss_function": "focal", "focal_gamma": 2.0}
+        if self.focal_alpha is None:
+            start["focal_alpha_strength"] = -0.5
+        return [start]
 
     def predict_proba(self, X: Features) -> npt.NDArray[np.float32] | list[npt.NDArray[np.float32]]:
         """Predict class probabilities by averaging member probabilities.

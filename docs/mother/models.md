@@ -483,7 +483,7 @@ small, comparable range: without it, California R² fell to about 0.
     `TabMClassifierMother` each implement. What MotherTuner tunes depends on
     `loss_function` and `tune_loss_function`:
 
-    | `loss_function` | `tune_loss_function=True` (default) | `tune_loss_function=False` |
+    | `loss_function` | `tune_loss_function=True` | `tune_loss_function=False` (default) |
     |---|---|---|
     | `None` (default) | Loss type **and** its parameters are tuned | Default loss (MSE / cross-entropy), nothing tuned |
     | Explicit, e.g. `"huber"` | Loss type fixed, only its own parameters tuned | Loss and its parameters fixed at the given values |
@@ -499,15 +499,15 @@ small, comparable range: without it, California R² fell to about 0.
     train neural networks poorly; Huber with a small delta covers that robust
     regime. The Tweedie variance power uses CatBoost's range, 1.000001 to
     1.999999. Ranges for the other losses suit neural networks: `huber_delta`
-    0.1 to 3 (log scale), `focal_gamma` 0.5 to 5, and `focal_alpha_strength`
+    0.1 to 3 (log scale), `focal_gamma` 0.5 to 3, and `focal_alpha_strength`
     -1 to 1, tuned together as in the paper. Both are shared by all tasks, so
     the search space does not grow with the task count. A fixed `focal_alpha`
     is not tuned.
     Tweedie is offered only for valid nonnegative targets and focal only when
     every task is binary (multiclass always uses cross-entropy). When tuning
-    selects focal loss, class weighting is turned off. `default_parameters()`
-    always includes `loss_function`, so the first default trial uses the default
-    loss.
+    selects focal loss, class weighting is turned off. When loss tuning is on,
+    `default_parameters()` includes `loss_function`, so the first trial uses
+    the default loss.
 - `loss_function` also accepts your own callable `loss(predictions, targets)`.
   A custom loss is used as given and is not tuned. It must return one loss per
   target element, like PyTorch losses with `reduction="none"`; Mother then
@@ -553,10 +553,22 @@ small, comparable range: without it, California R² fell to about 0.
   be bitwise deterministic.
 - Mother discovers the wrappers under `algorithm="tabm"`. They support sklearn
   cloning, serialization, pipelines, cross-validation, and MotherTuner.
-  The tuning space covers learning rate, depth, width, dropout, ensemble size
-  (`k` from 16, 32 and 64) and the epoch count up to `max_epochs`. Weight decay
-  is not tuned, because it had little effect in benchmarks; set it directly if
-  needed.
+  The tuning space follows the TabM ranges in Sergazinov et al.
+  (arXiv:2609.16309, Table 11): learning rate on a log scale from 3e-5 to the
+  default 0.002 (the paper stops at 1e-3 because those runs use early
+  stopping, which Mother does not have yet), depth from 2 to 4 blocks, width
+  from 64 to 1024 in steps of 16, dropout from 0 to 0.5, and weight decay on a
+  log scale from 1e-4 to 0.1. Ensemble size `k` stays at the value set on the
+  estimator (default 32). Piecewise-linear embeddings use 2 to 128 bins and an
+  embedding size from 8 to 32 in steps of 4. The epoch count is still searched
+  up to `max_epochs`, because training always runs every epoch until early
+  stopping is added. Loss tuning is off unless `tune_loss_function=True`.
+  With `arch_type="auto"`, `num_emb_type="auto"`, or `tune_loss_function=True`,
+  MotherTuner enqueues one extra starting trial per option after the default
+  trial (the mini architecture, each embedding other than piecewise-linear,
+  and log-cosh plus Huber, or focal for binary classification). Tweedie has
+  no starting trial, because it is only offered for nonnegative targets.
+  Each starting trial counts toward `n_trials_optuna` and `n_startup_trials`.
 - `predict_uncertainty()` reports regression member spread and the classification
   entropy decomposition described below.
 
