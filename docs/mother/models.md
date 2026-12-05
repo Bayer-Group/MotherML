@@ -242,9 +242,10 @@ the original target column names:
 | `target_i_data_uncertainty` | Unset | Mean member entropy in nats |
 | `target_i_total_uncertainty` | Unset | Entropy of mean probabilities in nats |
 
-`uncertainty_for_opt=True` returns only the per-task knowledge-uncertainty
-columns; it does not collapse tasks into one acquisition value. Single-target
-prediction shapes and unprefixed uncertainty column names are unchanged.
+`uncertainty_for_opt=True` returns a one-dimensional float array of shape
+`(n_samples,)`, the maximum of the per-task knowledge uncertainties. The full
+table still has one knowledge column per task. Single-target prediction shapes
+and unprefixed uncertainty column names are unchanged.
 
 The estimators' `.score()` methods mask missing evaluation labels. Regression
 returns the mean per-task R-squared and requires at least two observed labels
@@ -579,7 +580,8 @@ can reduce member diversity; low spread does not guarantee a correct prediction.
 
 `data_uncertainty` and `total_uncertainty` remain unset because this adapter
 does not estimate observation noise. The returned DataFrame preserves the input
-index; `uncertainty_for_opt=True` returns only `knowledge_uncertainty`.
+index. `uncertainty_for_opt=True` returns `knowledge_uncertainty` as a
+one-dimensional float array, and for several tasks the maximum across tasks.
 
 ### Classification uncertainty from TabM members
 
@@ -614,8 +616,9 @@ index and contains `pred`, `proba_i` in `classes_` order, unset
 classification are supported. Multitarget binary classification uses the
 per-task columns documented above. No target labels are
 needed; this uses predicted probabilities, not observed-label likelihood or
-negative log-likelihood. `uncertainty_for_opt=True` returns only the
-`knowledge_uncertainty` column for acquisition/optimization workflows.
+negative log-likelihood. `uncertainty_for_opt=True` returns
+`knowledge_uncertainty` as a one-dimensional float array for
+acquisition and optimization. Several tasks use the maximum across tasks.
 
 Non-shared training batches are not exposed by this adapter. Numerical
 embeddings remain opt-in as described above.

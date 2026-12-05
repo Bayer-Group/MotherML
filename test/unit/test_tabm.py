@@ -94,9 +94,10 @@ def test_regression_fit_prediction_and_serialization(data, small_params, as_fram
     assert (result["knowledge_uncertainty"] >= 0).all()
     assert result["data_uncertainty"].isna().all()
     assert result["total_uncertainty"].isna().all()
-    pd.testing.assert_frame_equal(
-        model.predict_uncertainty(X[:5], uncertainty_for_opt=True), result[["knowledge_uncertainty"]]
-    )
+    optimization = model.predict_uncertainty(X[:5], uncertainty_for_opt=True)
+    assert isinstance(optimization, np.ndarray)
+    assert optimization.shape == (5,)
+    np.testing.assert_allclose(optimization, result["knowledge_uncertainty"].to_numpy())
 
 
 @pytest.mark.parametrize("estimator", [TabMRegressorMother, TabMClassifierMother])
@@ -421,9 +422,10 @@ def test_classification_labels_probabilities_and_serialization(data, small_param
     assert np.isfinite(terms).all().all()
     assert (terms >= -1e-12).all().all()
     assert (terms <= np.log(n_classes) + 1e-6).all().all()
-    pd.testing.assert_frame_equal(
-        model.predict_uncertainty(X[:5], uncertainty_for_opt=True), result[["knowledge_uncertainty"]]
-    )
+    optimization = model.predict_uncertainty(X[:5], uncertainty_for_opt=True)
+    assert isinstance(optimization, np.ndarray)
+    assert optimization.shape == (5,)
+    np.testing.assert_allclose(optimization, result["knowledge_uncertainty"].to_numpy())
 
 
 @pytest.mark.parametrize(
@@ -615,10 +617,11 @@ def test_multitarget_missing_labels(data, small_params, estimator, as_frame, arc
     for task in range(2):
         np.testing.assert_array_equal(result[f"target_{task}_pred"], predictions[:, task])
         assert np.isfinite(result[f"target_{task}_knowledge_uncertainty"]).all()
-    assert model.predict_uncertainty(X, uncertainty_for_opt=True).columns.tolist() == [
-        "target_0_knowledge_uncertainty",
-        "target_1_knowledge_uncertainty",
-    ]
+    optimization = model.predict_uncertainty(X, uncertainty_for_opt=True)
+    assert isinstance(optimization, np.ndarray)
+    assert optimization.shape == (len(X),)
+    per_task = result[[f"target_{task}_knowledge_uncertainty" for task in range(2)]]
+    np.testing.assert_allclose(optimization, per_task.max(axis=1).to_numpy())
     if estimator is TabMRegressorMother:
         np.testing.assert_allclose(model.target_scaler_.mean_, np.nanmean(targets, axis=0), rtol=0, atol=1e-8)
         np.testing.assert_allclose(model.target_scaler_.scale_, np.nanstd(targets, axis=0), atol=1e-7)
@@ -691,7 +694,9 @@ def test_multitarget_one_column_shapes(data, small_params, estimator):
     targets = y[:, None] if estimator is TabMRegressorMother else (y[:, None] > 0).astype(float)
     model = estimator(**small_params, target_type="multi_target").fit(X, targets)
     assert model.predict(X).shape == (len(X), 1)
-    assert model.predict_uncertainty(X, uncertainty_for_opt=True).shape == (len(X), 1)
+    optimization = model.predict_uncertainty(X, uncertainty_for_opt=True)
+    assert isinstance(optimization, np.ndarray)
+    assert optimization.shape == (len(X),)
     if estimator is TabMClassifierMother:
         probabilities = model.predict_proba(X)
         assert isinstance(probabilities, list)
@@ -851,6 +856,8 @@ def test_multitarget_uncertainty_known_predictions(data, small_params, monkeypat
         assert result[f"target_{task}_knowledge_uncertainty"].iloc[0] == pytest.approx(
             spread * model.target_scaler_.scale_[task]
         )
+    expected_score = max(spread * model.target_scaler_.scale_[task] for task, spread in enumerate([1.0, 2.0]))
+    np.testing.assert_allclose(model.predict_uncertainty(X.iloc[:1], uncertainty_for_opt=True), [expected_score])
     classifier = TabMClassifierMother(**small_params, target_type="multi_target").fit(X, (targets > targets.mean(0)))
     logits = torch.tensor([[[10.0, 0.0], [-10.0, 0.0]]])
     monkeypatch.setattr(classifier, "_member_predictions", lambda inputs: logits)
@@ -859,6 +866,10 @@ def test_multitarget_uncertainty_known_predictions(data, small_params, monkeypat
     assert result["target_0_data_uncertainty"].iloc[0] < 0.001
     assert result["target_1_knowledge_uncertainty"].iloc[0] == pytest.approx(0)
     assert result["target_1_data_uncertainty"].iloc[0] == pytest.approx(np.log(2))
+    np.testing.assert_allclose(
+        classifier.predict_uncertainty(X.iloc[:1], uncertainty_for_opt=True),
+        [result["target_0_knowledge_uncertainty"].iloc[0]],
+    )
 
 
 def test_prediction_aggregation(data, small_params, monkeypatch):

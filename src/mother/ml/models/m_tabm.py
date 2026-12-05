@@ -39,6 +39,22 @@ from mother.ml.models.nn_losses import (
 from mother.ml.models.tabm_network import Model, make_parameter_groups
 from mother.ml.models.tabm_utils import compute_bins
 
+
+def _optimization_uncertainty(frame: pd.DataFrame) -> npt.NDArray[np.float64]:
+    """Return knowledge uncertainty as one float per row.
+
+    Several targets collapse to the maximum across tasks, matching the score
+    the other Mother models return for active learning.
+    """
+    columns = [
+        name for name in frame.columns if name == "knowledge_uncertainty" or name.endswith("_knowledge_uncertainty")
+    ]
+    scores = frame.loc[:, columns].to_numpy(dtype=float)
+    if scores.ndim == 1:
+        return scores
+    return scores.max(axis=1)
+
+
 Features: TypeAlias = pd.DataFrame | npt.NDArray[Any]
 module_logger = logging.getLogger(__name__)
 # Skorch draws weight initialization, dropout masks, and batch shuffling from torch's
@@ -980,7 +996,9 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
             scores.append(r2_score(targets[observed, task], predictions[observed, task], sample_weight=weights))
         return float(np.mean(scores))
 
-    def predict_uncertainty(self, X: Features, uncertainty_for_opt: bool = False) -> pd.DataFrame:
+    def predict_uncertainty(
+        self, X: Features, uncertainty_for_opt: bool = False
+    ) -> pd.DataFrame | npt.NDArray[np.float64]:
         """Return member-mean predictions and population standard deviation.
 
         Knowledge uncertainty is member spread (ddof=0) in original target units,
@@ -989,12 +1007,14 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
 
         Args:
             X: Dense features with the same schema used during fitting.
-            uncertainty_for_opt: Return only knowledge uncertainty when true.
+            uncertainty_for_opt: Return knowledge uncertainty as a one-dimensional
+                float array. Several tasks use the maximum across tasks.
 
         Returns:
-            A DataFrame containing predictions and uncertainty fields, or just
-            knowledge uncertainty when ``uncertainty_for_opt`` is true.
+            A DataFrame containing predictions and uncertainty fields.
             Multitarget columns use ``target_i_`` prefixes in task order.
+            ``uncertainty_for_opt=True`` returns a float array of shape
+            ``(n_samples,)`` instead of that table.
         """
         members = self._regression_members(X)
         predictions = self.target_scaler_.inverse_transform(members.mean(dim=1).numpy())
@@ -1003,13 +1023,13 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
         result = pd.DataFrame(index=index)
         for task in range(self.n_outputs_):
             prefix = "" if self.target_type == "single_target" else f"target_{task}_"
-            if not uncertainty_for_opt:
-                result[prefix + "pred"] = predictions[:, task]
-                result[prefix + "mean_predictions"] = predictions[:, task]
+            result[prefix + "pred"] = predictions[:, task]
+            result[prefix + "mean_predictions"] = predictions[:, task]
             result[prefix + "knowledge_uncertainty"] = knowledge[:, task]
-            if not uncertainty_for_opt:
-                result[prefix + "data_uncertainty"] = None
-                result[prefix + "total_uncertainty"] = None
+            result[prefix + "data_uncertainty"] = None
+            result[prefix + "total_uncertainty"] = None
+        if uncertainty_for_opt:
+            return _optimization_uncertainty(result)
         return result
 
 
@@ -1222,7 +1242,9 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
             scores.append(accuracy_score(actual, predicted, sample_weight=weights))
         return float(np.mean(scores))
 
-    def predict_uncertainty(self, X: Features, uncertainty_for_opt: bool = False) -> pd.DataFrame:
+    def predict_uncertainty(
+        self, X: Features, uncertainty_for_opt: bool = False
+    ) -> pd.DataFrame | npt.NDArray[np.float64]:
         """Decompose predictive entropy into expected member entropy and disagreement.
 
         All entropies use natural logarithms (nats). Data uncertainty is the mean
@@ -1238,12 +1260,14 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
 
         Args:
             X: Dense features with the same schema used during fitting.
-            uncertainty_for_opt: Return only knowledge uncertainty when true.
+            uncertainty_for_opt: Return knowledge uncertainty as a one-dimensional
+                float array. Several tasks use the maximum across tasks.
 
         Returns:
             A DataFrame containing decoded predictions, per-class
-            probabilities, and uncertainty fields, or just
-            ``knowledge_uncertainty`` when ``uncertainty_for_opt`` is true.
+            probabilities, and uncertainty fields.
+            ``uncertainty_for_opt=True`` returns a float array of shape
+            ``(n_samples,)`` instead of that table.
         """
         probabilities = self._classification_probabilities(X)
         mean_probabilities = probabilities.mean(dim=1).numpy()
@@ -1257,13 +1281,13 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         result = pd.DataFrame(index=index)
         for task, encoder in enumerate(self.label_encoders_):
             prefix = "" if self.target_type == "single_target" else f"target_{task}_"
-            if not uncertainty_for_opt:
-                result[prefix + "pred"] = encoder.inverse_transform(mean_probabilities[:, task, :].argmax(axis=1))
-                for i in range(len(encoder.classes_)):
-                    result[prefix + f"proba_{i}"] = mean_probabilities[:, task, i]
-                result[prefix + "mean_predictions"] = None
+            result[prefix + "pred"] = encoder.inverse_transform(mean_probabilities[:, task, :].argmax(axis=1))
+            for i in range(len(encoder.classes_)):
+                result[prefix + f"proba_{i}"] = mean_probabilities[:, task, i]
+            result[prefix + "mean_predictions"] = None
             result[prefix + "knowledge_uncertainty"] = knowledge[:, task].numpy()
-            if not uncertainty_for_opt:
-                result[prefix + "data_uncertainty"] = data[:, task].numpy()
-                result[prefix + "total_uncertainty"] = total[:, task].numpy()
+            result[prefix + "data_uncertainty"] = data[:, task].numpy()
+            result[prefix + "total_uncertainty"] = total[:, task].numpy()
+        if uncertainty_for_opt:
+            return _optimization_uncertainty(result)
         return result
