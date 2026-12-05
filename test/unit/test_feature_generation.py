@@ -4,6 +4,7 @@ import pytest
 import sklearn.base as skl_base
 from rdkit import Chem
 from sklearn import exceptions
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.exceptions import NotFittedError
 from sklearn.pipeline import FeatureUnion
@@ -11,6 +12,7 @@ from sklearn.pipeline import FeatureUnion
 from mother.feature_generation import config as fg_config
 from mother.feature_generation.core import (
     ChemicalDescriptors,
+    FingerprintsGeneric,
     MaccsFingerprints,
     MorganFingerprints,
 )
@@ -167,3 +169,78 @@ def test_check_descriptor_list():
         pytest.fail("_check_descriptor_list raised NotFittedError unexpectedly.")
 
     print("All tests for _check_descriptor_list passed.")
+
+
+def _finite_rows(values: np.ndarray) -> np.ndarray:
+    """Drop rows that are missing because the input molecule was invalid."""
+    return values[~np.isnan(values).any(axis=1)]
+
+
+def test_morgan_params_dump_is_applied(mols):
+    """Options from MorganFingerprintsParams must reach the RDKit generator."""
+    dumped = fg_config.MorganFingerprintsParams(
+        radius=2,
+        fpSize=128,
+        useBondTypes=False,
+        includeRedundantEnvironments=True,
+    ).model_dump()
+    fingerprint = MorganFingerprints(**dumped, use_counts=True)
+    fingerprint.fit(mols)
+
+    assert fingerprint.parameters["useBondTypes"] is False
+    assert fingerprint.parameters["includeRedundantEnvironments"] is True
+    assert fingerprint.parameters["countSimulation"] is False
+    assert fingerprint.parameters["radius"] == 2
+    generic = FingerprintsGeneric("MorganFP", fingerprint.parameters, use_counts=True)
+    assert np.array_equal(_finite_rows(fingerprint.transform(mols)), _finite_rows(generic.fit_transform(mols)))
+
+
+def test_morgan_generator_options_change_the_fingerprint(mols):
+    baseline = MorganFingerprints(radius=2, fpSize=128).fit_transform(mols)
+    without_bond_types = MorganFingerprints(radius=2, fpSize=128, useBondTypes=False).fit_transform(mols)
+    with_redundant_environments = MorganFingerprints(
+        radius=2, fpSize=128, includeRedundantEnvironments=True
+    ).fit_transform(mols)
+    binary = MorganFingerprints(radius=2, fpSize=128, use_counts=False).fit_transform(mols)
+    simulated_counts = MorganFingerprints(radius=2, fpSize=128, use_counts=False, countSimulation=True).fit_transform(
+        mols
+    )
+
+    assert not np.array_equal(_finite_rows(baseline), _finite_rows(without_bond_types))
+    assert not np.array_equal(_finite_rows(baseline), _finite_rows(with_redundant_environments))
+    assert not np.array_equal(_finite_rows(binary), _finite_rows(simulated_counts))
+
+
+def test_include_chirality_alias_changes_chiral_fingerprints():
+    molecules = np.array([Chem.MolFromSmiles("C[C@H](O)F"), Chem.MolFromSmiles("C[C@@H](O)F")])
+    without_chirality = MorganFingerprints(radius=2, fpSize=256).fit_transform(molecules)
+    from_snake_case = MorganFingerprints(radius=2, fpSize=256, include_chirality=True).fit_transform(molecules)
+    from_rdkit_name = MorganFingerprints(radius=2, fpSize=256, includeChirality=True).fit_transform(molecules)
+
+    assert not np.array_equal(without_chirality, from_rdkit_name)
+    assert np.array_equal(from_snake_case, from_rdkit_name)
+
+
+def test_unknown_morgan_keyword_raises():
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        MorganFingerprints(not_a_morgan_option=True)
+
+
+def test_disagreeing_chirality_names_raise():
+    with pytest.raises(ValueError, match="disagree"):
+        MorganFingerprints(include_chirality=True, includeChirality=False)
+
+
+def test_morgan_generator_options_survive_clone_and_set_params(mols):
+    fingerprint = MorganFingerprints(radius=2, fpSize=64, useBondTypes=False, countSimulation=True)
+    cloned = clone(fingerprint)
+    assert cloned.get_params()["useBondTypes"] is False
+    assert cloned.get_params()["countSimulation"] is True
+    assert np.array_equal(_finite_rows(fingerprint.fit_transform(mols)), _finite_rows(cloned.fit_transform(mols)))
+
+    tuned = MorganFingerprints(radius=2, fpSize=64)
+    tuned.set_params(includeRingMembership=False, include_chirality=True)
+    tuned.fit(mols)
+    assert tuned.parameters["includeRingMembership"] is False
+    assert tuned.parameters["includeChirality"] is True
+    assert tuned.includeChirality is True
