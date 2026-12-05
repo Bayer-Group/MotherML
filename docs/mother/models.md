@@ -215,6 +215,79 @@ Depending on model capabilities, one or more uncertainty columns can be present.
         print(ml.describe_model("RandomForestClassifierMother"))
         ```
 
+## Tuning CatBoost models
+
+`MotherTuner` tunes a CatBoost model through `get_hyperparameter_space`. The first trial is `default_parameters()`.
+The configurations from `additional_default_parameters()` come next, and random trials only after those. Each
+enqueued configuration counts towards `n_trials_optuna` and replaces one random start-up trial of the sampler. When
+you enable the flags below, raise `n_startup_trials` by `len(model.additional_default_parameters())` and increase
+`n_trials_optuna` by the same amount, or the random search never starts.
+
+### What is tuned by default
+
+With every `tune_*` flag left at `False`, the estimator keeps its own tree structure, boosting type, bootstrap and
+loss. Optuna samples the remaining parameters. `learning_rate` is drawn on a log scale around the rate
+CatBoost would choose for this number of rows and trees. That automatic rate is
+`min(exp(A·ln(n) + B) · (iterations / 1000)^C, 0.5)`, the CPU fit CatBoost uses when `learning_rate` is left
+unset and there is no validation set (Logloss for binary classification, MultiClass for multiclass, RMSE for
+regression and ranking). The lower end of the search is that rate divided by 10, and never below `0.0001`.
+On at most 200 rows it is held down to a floor that equals `0.0001` at 1,000 trees and rises when there are
+fewer trees, so a small table can try a slower rate than CatBoost's point estimate. The upper end stays `0.5`,
+the cap CatBoost puts on its automatic learning rate.
+Mother's default `0.03` is always inside the interval. A data set of a few thousand rows at the default 1,000
+trees keeps the lower end above `0.001`.
+
+`max_depth` follows the number of rows: the upper end is the depth whose `2**depth` is closest to that number, and
+the lower end is `1`. On 32 rows the depth range is `[1, 5]`.
+
+`CatboostGaussianProcessRegressorMother` does not use the flags. Posterior sampling fixes the tree structure,
+boosting type, loss and bootstrap. It tunes `learning_rate` on the same log-scale range as the other CatBoost
+models. The constructor and the first tuning trial still use `learning_rate=0.1`. It also tunes `max_depth`,
+`prior_iterations`, `sigma`, `delta` and `random_score_type`. Its depth uses the same row-count rule, capped at 10,
+because each tree stores `2**max_depth` leaves for every posterior sample.
+
+### Opt-in branches
+
+The flags add branches to the search space. All of them default to `False`.
+
+| Flag | Adds to the search space | Starting configurations |
+|---|---|---|
+| `tune_tree_structure_type` | `grow_policy` (SymmetricTree, Depthwise, Lossguide) | Depthwise; Lossguide with `max_leaves=31` |
+| `tune_boosting_type` | `boosting_type` (Plain, Ordered), for symmetric trees | Ordered, with `grow_policy="SymmetricTree"` |
+| `tune_bootstrap_level` | `subsample` (Bernoulli), `bagging_temperature` (Bayesian) | Bayesian, `bagging_temperature=1`; Bernoulli, `subsample=0.66` |
+| `tune_loss_function` | the loss and its settings | one per alternative loss, e.g. Focal with `alpha=0.5`, `gamma=2` |
+
+A fixed `grow_policy="Lossguide"` still samples `max_leaves`. The default trial records that policy and CatBoost's
+default of 31 leaves, so the leaf count is clamped with the other starts. A fixed Focal or Tweedie loss with
+`tune_loss_function=True` keeps the loss and tunes its settings. With `tune_loss_function=True` and no
+`loss_function`, Optuna chooses the loss and its settings (binary classifier: Logloss or Focal; regressor: RMSE,
+MAE, LogCosh or, for non-negative targets, Tweedie). Passing `"Focal"` or `"Tweedie"` keeps that loss and only
+tunes its settings. Other losses, and losses that already contain settings such as
+`"Focal:focal_alpha=0.5;focal_gamma=2"`, raise `ConfigurationError`. Pass those with `tune_loss_function=False`.
+
+### Bounds on the first trials
+
+CatBoost's own defaults (`max_depth=6`, Lossguide `max_leaves=31`) can lie outside the range Optuna is allowed to
+sample. `MotherTuner` clamps `max_depth` and `max_leaves` of the estimator-derived default trial and of
+`additional_default_parameters()` into the range that model samples on the rows it is given. On 32 rows a default
+depth of 6 becomes 5, and 31 Lossguide leaves become 17. In a pipeline, `step__max_depth` is clamped to that
+step's range. This includes a CatBoost model wrapped by `MotherTransformedTargetRegressor`.
+
+Configurations you pass yourself as `default_parameters` or `additional_default_parameters` are not clamped. They
+may belong to a search space you defined. Passing either of them, or your own `hyperparameter_space_function`,
+also turns off the estimator's extra starts.
+
+`mother_cv` forwards these arguments to the tuner and does not resolve them before the loop. Each outer-fold
+training set is tuned on its own, so the depth and leaf bounds follow that fold.
+
+### NODE
+
+NODE uses the same starting configurations. With `tune_head=True` (the default) the first trial uses the subset
+head, and further starts cover the mlp and linear heads. A fixed `head_type="flow"` with `tune_head=False` adds
+one start per flow type.
+
+See `examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb` for a walk-through.
+
 ## Using Lasso with Hyperparameter Tuning
 
 ### Providing your own Model

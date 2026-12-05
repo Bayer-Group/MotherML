@@ -47,6 +47,7 @@ from sklearn.base import BaseEstimator
 from sklearn.utils import check_X_y
 
 import mother.ml.properties as props
+from mother import errors
 from mother.ml import utils
 from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils as models_utils
@@ -105,7 +106,128 @@ def ensure_metadata_routing(func: Callable) -> Callable:
     return wrapper
 
 
+def _parse_loss_function_with_settings(loss_function: str) -> tuple[str, dict[str, float]]:
+    """
+    Parse a CatBoost loss function string into base loss and settings.
+
+    CatBoost loss functions with settings use the format: "LossName:param1=value1;param2=value2"
+    Example: "Focal:focal_alpha=0.5;focal_gamma=1.0"
+
+    Args
+    ----
+    loss_function : str
+        The loss function string to parse.
+
+    Returns
+    -------
+    tuple[str, dict]
+        A tuple of (base_loss, settings_dict). If no settings, settings_dict is empty.
+        Example: ("Focal", {"focal_alpha": 0.5, "focal_gamma": 1.0})
+    """
+    if ":" not in loss_function:
+        return loss_function, {}
+
+    base_loss, settings_str = loss_function.split(":", 1)
+    settings: dict[str, float] = {}
+
+    for param_pair in settings_str.split(";"):
+        if "=" in param_pair:
+            key, value = param_pair.split("=", 1)
+            try:
+                settings[key.strip()] = float(value.strip())
+            except ValueError:
+                module_logger.warning(f"Could not parse loss function setting '{param_pair}'")
+
+    return base_loss, settings
+
+
+# Losses whose settings are tuned when the user fixes the loss and sets tune_loss_function=True.
+# CatBoost stores the settings in the loss string ("Focal:focal_alpha=0.5;focal_gamma=2").
+_LOSSES_WITH_TUNABLE_SETTINGS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("classification_binary", "single_target"): ("Focal",),
+    ("regression", "single_target"): ("Tweedie",),
+}
+
+# Starting values of the loss settings, enqueued as a start trial. Focal: gamma=2 is the value recommended by
+# Lin et al. (2017, https://arxiv.org/abs/1708.02002); their alpha=0.25 weights the rare foreground class in object
+# detection, so the class-neutral 0.5 is used here and left to tuning. Tweedie: 1.5, the middle of CatBoost's
+# valid range (1, 2), as in LightGBM's default.
+_FOCAL_ALPHA_START: float = 0.5
+_FOCAL_GAMMA_START: float = 2.0
+_TWEEDIE_VARIANCE_POWER_START: float = 1.5
+
+
+def _validate_loss_function_tuning(
+    loss_function: Optional[str],
+    tune_loss_function: bool,
+    model_type: str,
+    target_type: str,
+) -> None:
+    """
+    Validate that loss function and tune_loss_function settings are compatible.
+
+    With ``tune_loss_function=True`` a loss is accepted if
+
+    - it is the default loss of the model (Optuna then chooses the loss and its settings), or
+    - it is a loss without settings whose settings can be tuned (``_LOSSES_WITH_TUNABLE_SETTINGS``).
+
+    Configurations without loss tuning (multiclass, multi-target) are not checked, because the flag has no effect.
+
+    Args
+    ----
+    loss_function : str or None
+        The provided loss function (can include settings like "Focal:focal_alpha=...").
+    tune_loss_function : bool
+        Whether loss function tuning is enabled.
+    model_type : str
+        Model type ("classification_binary", "classification_multiclass", "regression").
+    target_type : str
+        Target type ("single_target" or "multi_target").
+
+    Raises
+    ------
+    ConfigurationError
+        If the loss comes with settings, or if its settings cannot be tuned, while tune_loss_function=True.
+    """
+    # Only these configurations tune the loss; for the others (multiclass, multi-target) the flag has no effect
+    if (
+        loss_function is None
+        or not tune_loss_function
+        or (model_type, target_type) not in _LOSSES_WITH_TUNABLE_SETTINGS
+    ):
+        return
+
+    # Check the raw settings string: list-valued settings such as "MultiQuantile:alpha=0.1,0.5" are not numbers
+    base_loss, _, settings = loss_function.partition(":")
+
+    if settings.strip():
+        raise errors.ConfigurationError(
+            f"Cannot pass loss function with settings when tune_loss_function=True. "
+            f"Received: '{loss_function}'. "
+            f"You have two options: (1) Remove the settings from the loss function string to tune them, or "
+            f"(2) Set tune_loss_function=False and pass the loss function with settings as-is."
+        )
+
+    try:
+        default_loss: Optional[str] = utils.default_loss_function(model_type, target_type)  # type: ignore[arg-type]
+    except NotImplementedError:
+        default_loss = None
+    tunable_losses = _LOSSES_WITH_TUNABLE_SETTINGS.get((model_type, target_type), ())
+
+    if base_loss != default_loss and base_loss not in tunable_losses:
+        raise errors.ConfigurationError(
+            f"Loss function '{base_loss}' is not yet compatible with loss function tuning "
+            f"(model_type={model_type}, target_type={target_type}). "
+            f"Losses whose settings can be tuned for this configuration: {list(tunable_losses)}. "
+            f"Do not pass loss_function to let Optuna choose the loss, or pass loss_function='{base_loss}' "
+            f"with tune_loss_function=False to train with this loss without tuning it."
+        )
+
+
 class _CatboostModelMotherBase(AbstractMotherPipeline):
+    # True for estimators whose constructor runs _validate_loss_function_tuning on the user's input
+    _validates_loss_tuning_on_init: bool = False
+
     def __sklearn_clone__(self):
         """Custom clone that uses content equality instead of identity.
 
@@ -118,11 +240,21 @@ class _CatboostModelMotherBase(AbstractMotherPipeline):
         It also preserves any metadata routing requests (e.g.
         ``set_fit_request(group_id=...)``), which are stored on the instance
         and would otherwise be lost when constructing a fresh object.
+
+        With ``tune_loss_function=True`` the clone is constructed with loss tuning switched off and the flag
+        is restored afterwards, so that a loss set with ``set_params`` without ``loss_function_before_tuning``
+        can be cloned; the search space checks it again. Losses sampled by loss tuning come with
+        ``loss_function_before_tuning`` and pass the constructor check anyway.
         """
         klass: type = self.__class__
         params: dict = self.get_params(deep=False)
         new_params: dict = {k: copy.deepcopy(v) for k, v in params.items()}
+        restore_loss_tuning = self._validates_loss_tuning_on_init and bool(new_params.get("tune_loss_function"))
+        if restore_loss_tuning:
+            new_params["tune_loss_function"] = False
         new_obj = klass(**new_params)
+        if restore_loss_tuning:
+            new_obj.tune_loss_function = True
 
         # Verify that mutable params were copied with equal content.
         # Use explicit type-dispatch to avoid ambiguous truth-value errors from
@@ -168,6 +300,80 @@ class _CatboostModelMotherBase(AbstractMotherPipeline):
         return new_obj
 
 
+# CatBoost's own default when ``iterations`` is left unset. Python's get_params() omits it.
+_CATBOOST_DEFAULT_ITERATIONS: int = 1000
+# Mother's CatBoost constructors enqueue this learning rate. The search range always contains it.
+_CATBOOST_DEFAULT_LEARNING_RATE: float = 0.03
+_MIN_TUNED_LEARNING_RATE: float = 1e-4
+# CatBoost caps the automatic learning rate at 0.5.
+_MAX_TUNED_LEARNING_RATE: float = 0.5
+# One order of magnitude on either side of the rate CatBoost would pick.
+_LEARNING_RATE_WINDOW: float = 10.0
+# Tables no larger than this are the ones that need a learning rate near 1e-4. CatBoost's RMSE
+# estimate stays near 0.02 there at 1,000 trees, so the floor is taken from the tree count.
+_SMALL_DATASET_ROWS: int = 200
+
+# CPU fits with no validation set, from catboost/libs/train_lib/options_helper.cpp (1.2.10):
+# learning_rate = min(exp(A * ln(n_rows) + B) * (iterations / 1000) ** C, 0.5)
+# Logloss and MultiClass leave boost_from_average off. RMSE turns it on when it is unset.
+# Ranking has no fit and uses the RMSE coefficients.
+_AUTO_LEARNING_RATE_COEFFICIENTS: dict[str, tuple[float, float, float]] = {
+    "classification_binary": (0.427, -7.525, -0.917),
+    "classification_multiclass": (0.051, -2.889, -0.845),
+    "regression": (0.158, -4.287, -0.813),
+}
+
+
+def _iteration_count(params: dict) -> int:
+    """Number of trees, accepting CatBoost's aliases and its default of 1,000."""
+    for key in ("iterations", "n_estimators", "num_boost_round", "num_trees"):
+        value = params.get(key)
+        if value:
+            return int(value)
+    return _CATBOOST_DEFAULT_ITERATIONS
+
+
+def _catboost_automatic_learning_rate(n_rows: int, n_iterations: int, model_type: str) -> float:
+    """Learning rate CatBoost selects from the dataset size and the number of trees.
+
+    Used only to place the Optuna range. A Mother fit sets ``learning_rate`` itself, so
+    CatBoost's automatic selection does not run.
+    """
+    dataset_size_coeff, dataset_size_const, iteration_coeff = _AUTO_LEARNING_RATE_COEFFICIENTS.get(
+        model_type, _AUTO_LEARNING_RATE_COEFFICIENTS["regression"]
+    )
+    n_rows = max(int(n_rows), 1)
+    n_iterations = max(int(n_iterations), 1)
+    at_default_iterations = np.exp(dataset_size_coeff * np.log(n_rows) + dataset_size_const)
+    iteration_scale = (n_iterations / _CATBOOST_DEFAULT_ITERATIONS) ** iteration_coeff
+    return float(min(at_default_iterations * iteration_scale, 0.5))
+
+
+def _catboost_learning_rate_bounds(n_rows: int, n_iterations: int, model_type: str) -> tuple[float, float]:
+    """Log-uniform learning-rate bounds for one CatBoost tuning trial.
+
+    The lower end is one order of magnitude below :func:`_catboost_automatic_learning_rate`
+    and never below ``1e-4``. On at most 200 rows it is also held down to an iteration-scaled
+    floor that equals ``1e-4`` at 1,000 trees and rises when there are fewer trees, because a
+    small table can need a slower rate than CatBoost's point estimate. The upper end stays
+    ``0.5``, the cap CatBoost puts on its automatic learning rate. ``0.03`` is always inside
+    the interval.
+    """
+    n_rows = max(int(n_rows), 1)
+    n_iterations = max(int(n_iterations), 1)
+    automatic = _catboost_automatic_learning_rate(n_rows, n_iterations, model_type)
+    low = max(_MIN_TUNED_LEARNING_RATE, automatic / _LEARNING_RATE_WINDOW)
+    if n_rows <= _SMALL_DATASET_ROWS:
+        _, _, iteration_coeff = _AUTO_LEARNING_RATE_COEFFICIENTS.get(
+            model_type, _AUTO_LEARNING_RATE_COEFFICIENTS["regression"]
+        )
+        iteration_scale = (n_iterations / _CATBOOST_DEFAULT_ITERATIONS) ** iteration_coeff
+        small_data_floor = max(_MIN_TUNED_LEARNING_RATE, _MIN_TUNED_LEARNING_RATE * iteration_scale)
+        low = min(low, small_data_floor)
+    low = min(low, _CATBOOST_DEFAULT_LEARNING_RATE)
+    return float(low), _MAX_TUNED_LEARNING_RATE
+
+
 class _CatboostHyperParams(AbstractMotherPipeline):
     """
     A utility class for managing and defining hyperparameter spaces for CatBoost models.
@@ -176,18 +382,27 @@ class _CatboostHyperParams(AbstractMotherPipeline):
     CatBoostRegressor) and to post-process the suggested hyperparameters. It supports dynamic hyperparameter
     tuning using Optuna and integrates seamlessly with the Mother framework.
 
+    All ``tune_*`` flags default to ``False``. Each enabled flag adds optional branches (categorical options with
+    their own conditional parameters) to the search space, and ``additional_default_parameters`` returns one
+    starting configuration per added option, which MotherTuner enqueues after the default parameters. Every
+    enqueued start replaces one random start-up trial, so when enabling flags raise ``n_trials_optuna`` and
+    ``n_startup_trials`` of MotherTuner (e.g. ``n_startup_trials`` by the number of extra starts and
+    ``n_trials_optuna`` to 60-100 instead of 40).
+
     Attributes
     ----------
     tune_boosting_type : bool
         Whether to include the "boosting_type" parameter in the hyperparameter space for tuning.
     tune_tree_structure_type : bool
         Whether to include the "grow_policy" parameter in the hyperparameter space for tuning.
-        If False Symmetric Trees are used which allows the use of i.e. object importance or
-        monotonic constraints.
+        If False the grow policy of the estimator (by default Symmetric Trees) is kept, which allows the use
+        of i.e. object importance or monotonic constraints.
     tune_loss_function : bool
         Whether to include the loss function in the hyperparameter search space.
         If False, the loss function set on the model at construction time is kept fixed
         throughout tuning and ``suggested_params_loss`` is not called.
+    tune_bootstrap_level : bool
+        Whether to tune the bootstrap level (subsample for Bernoulli, bagging_temperature for Bayesian).
 
     Methods
     -------
@@ -195,13 +410,15 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         Defines the hyperparameter search space for CatBoost models based on the input data and trial.
     suggested_params_loss(trial, suggested_params, y, prefix) -> dict
         Adds loss-specific hyperparameters to the suggested parameters based on the target type.
+    additional_default_parameters(prefix="") -> list[dict]
+        Starting configurations for the search-space branches added by the enabled ``tune_*`` flags.
     """
 
     def __init__(
         self,
         tune_boosting_type: bool = False,
-        tune_tree_structure_type: bool = True,
-        tune_loss_function: bool = True,
+        tune_tree_structure_type: bool = False,
+        tune_loss_function: bool = False,
         tune_bootstrap_level: bool = False,
     ):
         """
@@ -209,17 +426,32 @@ class _CatboostHyperParams(AbstractMotherPipeline):
 
         Args:
             tune_boosting_type : bool, optional
-                Whether to include the "boosting_type" parameter in the hyperparameter space for tuning.
+                Whether to include the "boosting_type" parameter (Plain or Ordered) in the hyperparameter
+                space for tuning. Default is ``False`` (keeps the boosting type of the estimator, "Plain" by
+                default). Adds one start with ``boosting_type="Ordered"``.
+
             tune_tree_structure_type : bool, optional
                 Whether to include the "grow_policy" parameter in the hyperparameter space for tuning.
-                If False Symmetric Trees are used which allows the use of i.e. object importance or
-                monotonic constraints.
+                Default is ``False`` (keeps the grow policy of the estimator, by default SymmetricTree which
+                allows feature importance and monotonic constraints). Set to ``True`` to compare with Depthwise
+                and Lossguide policies. Adds one start per policy (Depthwise, and Lossguide with 31 leaves).
+
             tune_loss_function : bool, optional
                 Whether to include the loss function in the hyperparameter search space.
-                If False, the loss function set on the model at construction time is kept fixed
-                throughout tuning and ``suggested_params_loss`` is not called. Defaults to ``True``.
+                Default is ``False`` (keeps loss function fixed at construction time).
+                If ``True`` and no loss function is provided, Optuna chooses the loss function and its
+                settings. If a loss function without settings is provided, it is kept and only its settings
+                are tuned (Focal, Tweedie); other losses raise a ConfigurationError. A loss function with
+                settings (e.g. "Focal:focal_alpha=...") raises a ConfigurationError as well; pass it with
+                ``tune_loss_function=False`` to keep it as is. Adds one start per alternative loss.
+
             tune_bootstrap_level : bool, optional
-                Whether to include bootstrap level parameters in the hyperparameter space for tuning.
+                Whether to include bootstrap level parameters (subsample, bagging_temperature) in
+                the hyperparameter space for tuning. Default is ``False``. Adds one start for Bayesian
+                (``bagging_temperature=1``) and one for Bernoulli (``subsample=0.66``), CatBoost's defaults.
+
+        Each enabled flag adds starting configurations that replace random start-up trials; raise
+        ``n_trials_optuna`` and ``n_startup_trials`` of MotherTuner accordingly.
         """
         self.tune_boosting_type = tune_boosting_type
         self.tune_tree_structure_type = tune_tree_structure_type
@@ -227,13 +459,49 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         self.tune_bootstrap_level = tune_bootstrap_level
 
     def get_hyperparameter_space(self, X, y, trial: Trial, prefix: str = "") -> dict:
+        """
+        Define hyperparameter search space for CatBoost models.
+
+        Parameters are selected to avoid wasting trials on bad configurations:
+        - Learning rate: log-uniform. The lower end follows the rate CatBoost would choose for this many
+          rows and trees, down to 1e-4 on small data, and the upper end stays 0.5. The default 0.03 is
+          always inside the interval; see ``_catboost_learning_rate_bounds``
+        - Tree structure: Only tuned if explicitly enabled (tune_tree_structure_type=True)
+        - Boosting type: Only tuned if explicitly enabled (tune_boosting_type=True)
+        - Loss function: Only tuned if explicitly enabled (tune_loss_function=True), see suggested_params_loss
+
+        Args
+        ----
+        X : array-like
+            Input features.
+        y : array-like or pd.DataFrame
+            Target variable.
+        trial : optuna.trial.Trial
+            Optuna trial object.
+        prefix : str, optional
+            Prefix for parameter names (for nested hyperparameter spaces).
+
+        Returns
+        -------
+        dict
+            Suggested hyperparameters for this trial.
+        """
         min_depth, max_depth = utils.calc_range_tree_depth(X)
+        current_params = self.get_params(deep=False)
 
         suggested_params = {
             prefix + "bootstrap_type": trial.suggest_categorical(
                 prefix + "bootstrap_type", ("Bayesian", "MVS", "Bernoulli")
             ),
-            prefix + "learning_rate": trial.suggest_float(prefix + "learning_rate", 0.000001, 0.5, log=True),
+            # Follows CatBoost's automatic learning rate (rows and tree count). Small tables can go to
+            # 1e-4; 0.03, the value default_parameters enqueues, is always inside the interval.
+            prefix + "learning_rate": trial.suggest_float(
+                prefix + "learning_rate",
+                *_catboost_learning_rate_bounds(
+                    X.shape[0], _iteration_count(current_params), getattr(self, "model_type", "regression")
+                ),
+                log=True,
+            ),
             prefix + "random_strength": trial.suggest_float(prefix + "random_strength", 0, 2, log=False),
         }
 
@@ -250,7 +518,7 @@ class _CatboostHyperParams(AbstractMotherPipeline):
                 prefix + "grow_policy", ("SymmetricTree", "Depthwise", "Lossguide")
             )
         else:
-            suggested_params[prefix + "grow_policy"] = "SymmetricTree"
+            suggested_params[prefix + "grow_policy"] = current_params.get("grow_policy") or "SymmetricTree"
 
         if suggested_params[prefix + "grow_policy"] != "SymmetricTree":
             suggested_params[prefix + "boosting_type"] = "Plain"
@@ -258,6 +526,8 @@ class _CatboostHyperParams(AbstractMotherPipeline):
             suggested_params[prefix + "boosting_type"] = trial.suggest_categorical(
                 prefix + "boosting_type", ("Plain", "Ordered")
             )
+        else:
+            suggested_params[prefix + "boosting_type"] = current_params.get("boosting_type") or "Plain"
 
         if suggested_params[prefix + "grow_policy"] == "Lossguide":
             suggested_params[prefix + "max_depth"] = max_depth
@@ -297,6 +567,89 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         """
         return suggested_params
 
+    def additional_default_parameters(self, prefix: str = "") -> list[dict]:
+        """
+        Return one starting configuration per option added by the enabled ``tune_*`` flags.
+
+        Every configuration is ``default_parameters`` with the option and the parameters it conditions set to
+        standard values (CatBoost's defaults where they exist). ``default_parameters`` already contains the
+        settings of branches the estimator fixes (a Lossguide policy, a fixed Focal or Tweedie loss). MotherTuner
+        enqueues the configurations after the default parameters, so that TPE judges every option by a sensible
+        configuration and not only by random samples.
+
+        Args:
+            prefix : str, optional
+                Optional prefix for parameter names.
+
+        Returns:
+            list[dict]: Starting configurations, empty if no ``tune_*`` flag is enabled.
+        """
+        defaults: dict = self.default_parameters(prefix=prefix)
+        overrides: list[dict] = []
+        if self.tune_tree_structure_type:
+            overrides.append({"grow_policy": "Depthwise"})
+            # 31 is CatBoost's default max_leaves for Lossguide
+            overrides.append({"grow_policy": "Lossguide", "max_leaves": 31})
+        # boosting_type is only sampled for symmetric trees; otherwise an Ordered start repeats the default trial
+        grow_policy = cast(Any, self).get_params(deep=False).get("grow_policy") or "SymmetricTree"
+        if self.tune_boosting_type and (self.tune_tree_structure_type or grow_policy == "SymmetricTree"):
+            overrides.append({"grow_policy": "SymmetricTree", "boosting_type": "Ordered"})
+        if self.tune_bootstrap_level:
+            overrides.append({"bootstrap_type": "Bayesian", "bagging_temperature": 1.0})
+            overrides.append({"bootstrap_type": "Bernoulli", "subsample": 0.66})
+        if self.tune_loss_function:
+            overrides.extend(self._loss_starting_parameters())
+
+        return [{**defaults, **models_utils.add_prefix_to_dict_keys(override, prefix=prefix)} for override in overrides]
+
+    def _loss_starting_parameters(self) -> list[dict]:
+        """Starting configurations (without prefix) for the losses that ``suggested_params_loss`` can choose."""
+        return []
+
+    def _fixed_branch_parameters(self) -> dict:
+        """
+        Starting values (without prefix) of the conditional settings of branches that the estimator fixes.
+
+        A fixed Lossguide policy still samples ``max_leaves``, and a fixed Focal or Tweedie loss with
+        ``tune_loss_function=True`` samples its settings. The default trial and every start use these values,
+        so that each start differs from the default trial only in its own option.
+        """
+        params: dict = cast(Any, self).get_params(deep=False)
+        fixed: dict = {}
+        if not self.tune_tree_structure_type and params.get("grow_policy") == "Lossguide":
+            # Overrides SymmetricTree from the CatBoost defaults, so that the starts are recognized as Lossguide
+            # and their max_leaves is clamped to the data-dependent search range
+            fixed["grow_policy"] = "Lossguide"
+            # 31 is CatBoost's default max_leaves for Lossguide
+            fixed["max_leaves"] = params.get("max_leaves") or 31
+        if self.tune_loss_function:
+            fixed.update(self._fixed_loss_parameters())
+        return fixed
+
+    def _fixed_loss_parameters(self) -> dict:
+        """Starting values (without prefix) of the settings of a fixed loss whose settings are tuned."""
+        return {}
+
+    def _loss_function_to_tune(self) -> Optional[str]:
+        """
+        Return the loss that loss tuning starts from, validated and without an empty settings section.
+
+        This is ``loss_function_before_tuning`` once tuning has replaced ``loss_function`` with a sampled loss,
+        otherwise ``loss_function``. "Focal:" is returned as "Focal", so the samplers keep the requested loss.
+        If loss is None, normalizes to the default loss for the model and target type.
+
+        Raises:
+            ConfigurationError: If the loss is not compatible with loss tuning (for example after ``set_params``,
+                which skips the check of the constructor).
+        """
+        params: dict = cast(Any, self).get_params(deep=False)
+        loss_function: Optional[str] = params.get("loss_function_before_tuning") or params.get("loss_function")
+        _validate_loss_function_tuning(loss_function, True, params["model_type"], params["target_type"])
+        # Normalize None to default loss for the model type
+        if loss_function is None:
+            loss_function = utils.default_loss_function(params["model_type"], params["target_type"])
+        return None if loss_function is None else loss_function.partition(":")[0]
+
 
 class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _CatboostHyperParams):
     """
@@ -320,44 +673,75 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         Estimates target values and uncertainty.
     """
 
+    _validates_loss_tuning_on_init = True
+
     def __init__(
         self,
         target_type: props.TargetType = "single_target",
-        tune_tree_structure_type: bool = True,
+        tune_tree_structure_type: bool = False,
         tune_boosting_type: bool = False,
         quantiles: list[float] | None = None,
         data_uncertainty: bool = False,
         model_type: props.ModelType = "regression",
-        tune_loss_function: bool = True,
+        tune_loss_function: bool = False,
         tune_bootstrap_level: bool = False,
+        loss_function_before_tuning: Optional[str] = None,
         **kwargs,
     ):
         """
         Initialize the CatboostRegressorMother.
 
-        Args:
-            target_type : str, optional
-                Target type ("single_target" or "multi_target").
-            tune_tree_structure_type : bool, optional
-                Whether to include the "grow_policy" parameter in hyperparameter tuning.
-            tune_boosting_type : bool, optional
-                Whether to tune boosting_type.
-            tune_bootstrap_level : bool, optional
-                Whether to tune bootstrap level parameters (subsample, bagging_temperature).
-            quantiles : list[float] or None, optional
-                Quantiles for multi-quantile regression.
-            data_uncertainty : bool, optional
-                Use RMSEWithUncertainty loss to calculate both
-                data and model uncertainties.
-            model_type : str, optional
-                Model type (should be "regression").
-            tune_loss_function : bool, optional
-                Whether to include the loss function in the hyperparameter search space.
-                If ``False``, the loss function is fixed at construction time and
-                ``suggested_params_loss`` is not called during Optuna tuning.
-                Defaults to ``True``.
-            **kwargs
-                Additional CatBoostRegressor parameters.
+        Args
+        ----
+        target_type : str, optional
+            Target type ("single_target" or "multi_target"). Default: "single_target".
+
+        tune_tree_structure_type : bool, optional
+            Whether to tune grow_policy (SymmetricTree vs Depthwise vs Lossguide).
+            Default: ``False`` (uses SymmetricTree which allows feature importance).
+
+        tune_boosting_type : bool, optional
+            Whether to tune boosting_type. Default: ``False``.
+
+        tune_bootstrap_level : bool, optional
+            Whether to tune bootstrap level parameters. Default: ``False``.
+
+        quantiles : list[float] or None, optional
+            Quantiles for multi-quantile regression. Default: ``None``.
+
+        data_uncertainty : bool, optional
+            Use RMSEWithUncertainty loss for data and model uncertainty. Default: ``False``.
+
+        model_type : str, optional
+            Model type (must be "regression"). Default: "regression".
+
+        tune_loss_function : bool, optional
+            Whether to tune loss function. Default: ``False`` (keeps loss function fixed).
+            When ``True`` for single-target regression:
+
+            - no ``loss_function`` (or the default "RMSE"): Optuna chooses between RMSE, MAE, LogCosh and,
+              for non-negative targets, Tweedie with its ``variance_power``
+            - ``loss_function="Tweedie"``: the loss is kept and its ``variance_power`` is tuned (CatBoost needs
+              ``variance_power``, so a plain "Tweedie" only works with loss tuning)
+            - other losses, and losses with settings (e.g. "Tweedie:variance_power=1.5", or the MultiQuantile
+              loss created by ``quantiles``), raise a ConfigurationError; pass them with
+              ``tune_loss_function=False``
+
+            Multi-target regression has no alternative loss, so the flag has no effect there.
+
+            **Recommendation**: The flag adds starts for MAE and LogCosh, which replace random start-up
+            trials. Increase ``n_startup_trials`` of MotherTuner accordingly and ``n_trials_optuna`` to
+            60-100.
+
+        loss_function_before_tuning : str or None, optional
+            Set by loss tuning, not by the user: the ``loss_function`` that loss tuning started from, after
+            ``loss_function`` was replaced by a sampled loss. A tuned estimator therefore keeps the original
+            request and can be cloned, rebuilt from ``get_params()`` and tuned again. Default: ``None``.
+
+        The other ``tune_*`` flags add starting configurations as well (see ``_CatboostHyperParams``).
+
+        **kwargs
+            Additional CatBoostRegressor parameters.
         """
         # Initialize hyperparameter tuning configuration
         _CatboostHyperParams.__init__(
@@ -372,6 +756,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
 
         self.target_type = target_type
         self.data_uncertainty = data_uncertainty
+        self.loss_function_before_tuning = loss_function_before_tuning
 
         if quantiles is not None:
             if self.data_uncertainty:
@@ -415,11 +800,19 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             module_logger.warning("No loss_function specified. Using default loss function based on target type.")
             kwargs["loss_function"] = utils.default_loss_function(self.model_type, self.target_type)
 
+        # Validate loss function + tuning compatibility; after tuning the request is the loss before tuning
+        _validate_loss_function_tuning(
+            loss_function_before_tuning or kwargs.get("loss_function"),
+            tune_loss_function,
+            self.model_type,
+            self.target_type,
+        )
+
         # handle posterior_sampling for uncertainty
         if "posterior_sampling" not in kwargs.keys():
             kwargs["posterior_sampling"] = True
 
-        for key, val in self.default_parameters().items():
+        for key, val in self._catboost_default_parameters().items():
             if key not in list(kwargs):
                 kwargs[key] = val
 
@@ -438,6 +831,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
                 "data_uncertainty": self.data_uncertainty,
                 "tune_tree_structure_type": self.tune_tree_structure_type,
                 "tune_bootstrap_level": self.tune_bootstrap_level,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
             }
         )
         return state
@@ -445,12 +839,13 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
     def __setstate__(self, state):
         self.target_type = state.pop("target_type", "single_target")
         self.tune_boosting_type = state.pop("tune_boosting_type", False)
-        self.tune_loss_function = state.pop("tune_loss_function", True)
+        self.tune_loss_function = state.pop("tune_loss_function", False)
+        self.loss_function_before_tuning = state.pop("loss_function_before_tuning", None)
         self.model_type = state.pop("model_type", "regression")
         self.quantiles = state.pop("quantiles", None)
         self._quantiles_processed = state.pop("_quantiles_processed", None)
         self.data_uncertainty = state.pop("data_uncertainty", False)
-        self.tune_tree_structure_type = state.pop("tune_tree_structure_type", True)
+        self.tune_tree_structure_type = state.pop("tune_tree_structure_type", False)
         self.tune_bootstrap_level = state.pop("tune_bootstrap_level", False)
 
         super(CatBoostRegressor, self).__setstate__(state)
@@ -477,6 +872,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
                 "data_uncertainty": self.data_uncertainty,
                 "tune_tree_structure_type": self.tune_tree_structure_type,
                 "tune_bootstrap_level": self.tune_bootstrap_level,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
             }
         )
 
@@ -502,7 +898,12 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             "data_uncertainty",
             "tune_tree_structure_type",
             "tune_bootstrap_level",
+            "loss_function_before_tuning",
         ]
+
+        # A loss set without the loss tuning started from replaces the request of an earlier tuning
+        if "loss_function" in params and "loss_function_before_tuning" not in params:
+            self.loss_function_before_tuning = None
 
         for param in our_params:
             if param in params:
@@ -516,6 +917,9 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         """
         Returns the default recommended parameters for the CatBoostRegressor.
 
+        Besides the CatBoost defaults, they contain the starting values of the settings of branches the estimator
+        fixes: ``max_leaves`` for a Lossguide policy and ``variance_power`` (1.5) for a fixed Tweedie loss.
+
         Args:
             prefix : str, optional
                 Optional prefix for parameter names.
@@ -524,21 +928,30 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             dict: Default parameters.
         """
         return models_utils.add_prefix_to_dict_keys(
-            {
-                "learning_rate": 0.03,
-                "bootstrap_type": "MVS",
-                "random_strength": 1,
-                "grow_policy": "SymmetricTree",
-                "boosting_type": "Plain",
-                "max_depth": 6,
-                "loss_function": "RMSE" if self.target_type != "multi_target" else "MultiRMSEWithMissingValues",
-            },
-            prefix=prefix,
+            {**self._catboost_default_parameters(), **self._fixed_branch_parameters()}, prefix=prefix
         )
+
+    def _catboost_default_parameters(self) -> dict:
+        """CatBoost parameters (without prefix) that the constructor sets unless they are given."""
+        return {
+            "learning_rate": 0.03,
+            "bootstrap_type": "MVS",
+            "random_strength": 1,
+            "grow_policy": "SymmetricTree",
+            "boosting_type": "Plain",
+            "max_depth": 6,
+            "loss_function": "RMSE" if self.target_type != "multi_target" else "MultiRMSEWithMissingValues",
+        }
 
     def suggested_params_loss(self, trial: Trial, suggested_params: dict, y: pd.DataFrame, prefix: str) -> dict:
         """
         Adds loss-specific hyperparameters to the suggested parameters based on the target type.
+
+        For single-target regression with the default loss (RMSE), the loss is chosen from RMSE, MAE, LogCosh
+        and, if all targets are non-negative, Tweedie. With a fixed ``loss_function="Tweedie"`` only its
+        ``variance_power`` is tuned. Tweedie's ``variance_power`` is sampled from CatBoost's valid range (1, 2).
+        The loss that tuning started from is returned as ``loss_function_before_tuning``, so the tuned
+        estimator keeps the request.
 
         Args:
             trial : optuna.trial.Trial
@@ -552,26 +965,53 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
 
         Returns:
             dict: Updated suggested parameters.
-        """
-        # loss function other than the three -> don't optimize the type of loss
-        losses_for_optim = ["RMSE", "MAE", "LogCosh"]
 
-        if (self.target_type == "single_target") and (self._init_params["loss_function"] in losses_for_optim):
+        Raises:
+            ConfigurationError: If the loss function of the estimator is not compatible with loss tuning (for
+                example after ``set_params``, which skips the check of the constructor).
+        """
+        if self.target_type != "single_target":
+            return suggested_params
+
+        loss_function = self._loss_function_to_tune()
+
+        if loss_function == "Tweedie":
+            suggested_loss_function = loss_function
+        else:
+            losses_for_optim = ["RMSE", "MAE", "LogCosh"]
             if np.all(y >= 0):
                 module_logger.debug(
                     "Appending Tweedie loss function to hyperparameter tuning since all values are positive"
                 )
                 losses_for_optim.append("Tweedie")
-
             suggested_loss_function = trial.suggest_categorical(prefix + "loss_function", losses_for_optim)
 
-            if suggested_loss_function == "Tweedie":
-                variance_power = trial.suggest_float(prefix + "Tweedie:variance_power", 1.000001, 1.999999)
-                suggested_loss_function = "Tweedie:variance_power=" + str(variance_power)
+        if suggested_loss_function == "Tweedie":
+            variance_power = trial.suggest_float(prefix + "Tweedie:variance_power", 1.000001, 1.999999)
+            suggested_loss_function = "Tweedie:variance_power=" + str(variance_power)
 
-            suggested_params[prefix + "loss_function"] = suggested_loss_function
+        suggested_params[prefix + "loss_function"] = suggested_loss_function
+        suggested_params[prefix + "loss_function_before_tuning"] = loss_function
 
         return suggested_params
+
+    def _loss_starting_parameters(self) -> list[dict]:
+        """
+        Starting configurations for loss tuning.
+
+        With the default loss, one start each for MAE and LogCosh. Tweedie gets no start, because it is only
+        offered for non-negative targets, which are unknown here. A fixed Tweedie loss gets no start; its
+        ``variance_power`` start is part of ``default_parameters``.
+        """
+        if self.target_type != "single_target" or self._loss_function_to_tune() == "Tweedie":
+            return []
+        return [{"loss_function": "MAE"}, {"loss_function": "LogCosh"}]
+
+    def _fixed_loss_parameters(self) -> dict:
+        """``variance_power`` of a fixed Tweedie loss."""
+        if self.target_type != "single_target" or self._loss_function_to_tune() != "Tweedie":
+            return {}
+        return {"Tweedie:variance_power": _TWEEDIE_VARIANCE_POWER_START}
 
     def predict(self, X: pd.DataFrame, **kwargs) -> np.ndarray:
         """
@@ -827,6 +1267,9 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
     _POSTERIOR_SAMPLES_METADATA_KEY: str = "mother_gp_posterior_samples"
     # CatBoost's default for iterations; it is not exposed in Python and get_params() omits unset parameters
     _CATBOOST_DEFAULT_ITERATIONS: int = 1000
+    # Upper bound of the tuned max_depth: 1,024 leaves per tree, about 80 MB of leaf values for 10 posterior samples
+    # of 1,000 trees (depth 16 would need about 5 GB)
+    _MAX_TUNED_DEPTH: int = 10
 
     def __init__(
         self,
@@ -886,7 +1329,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         """
         # GP posterior sampling requires a fixed boosting_type/grow_policy/loss_function,
         # so these tuning flags are always forced off (see get_hyperparameter_space
-        # for the GP-specific hyperparameters that *are* tunable: learning_rate, prior_iterations,
+        # for the GP-specific hyperparameters that *are* tunable: learning_rate, max_depth, prior_iterations,
         # sigma, delta, random_score_type). Reject them here (same as set_params)
         # instead of silently forwarding them into **kwargs -> CatBoostRegressor, where an
         # unsupported name would only surface as a confusing failure during fit().
@@ -1077,6 +1520,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         # other GP parameters are not listed so that the first tuning trial keeps the values set by the user
         tunable_defaults: dict[str, Any] = {
             "learning_rate": 0.1,
+            "max_depth": 6,
             "prior_iterations": 100,
             "sigma": 0.1,
             "delta": 0,
@@ -1344,13 +1788,22 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         # sample_gaussian_process fixes the tree structure, boosting type, loss function and bootstrapping itself,
         # so the shared CatBoost space is not used here. Kept as set by the user:
         # - samples: the Monte Carlo budget, more samples only estimate the same posterior more precisely
-        # - max_depth: currently not tuned; it sets the GP kernel and grows the merged model by 2**max_depth
-        #   leaves per tree
         # - random_strength: must stay > 0 and, with sigma, sets the shrink rate that CatBoost requires below 1
         # - eps: a technical precision parameter of the prior
         max_prior_iterations: int = min(500, self._total_iterations() - 1)
+        # max_depth sets the GP kernel, so it is tuned in the same data-size dependent range as the other
+        # CatBoost models, but capped: the merged model stores 2**max_depth leaves per tree and posterior sample
+        min_depth, max_depth = utils.calc_range_tree_depth(X, max_depth=self._MAX_TUNED_DEPTH)
+        # Same learning-rate range as the other CatBoost models: CatBoost's automatic rate for this
+        # many rows and trees, down to 1e-4 on small data, up to 0.5, and always including 0.03.
+        learning_rate_low, learning_rate_high = _catboost_learning_rate_bounds(
+            X.shape[0], self._total_iterations(), self.model_type
+        )
         suggested_params: dict[str, Any] = {
-            prefix + "learning_rate": trial.suggest_float(prefix + "learning_rate", 0.01, 0.3, log=True),
+            prefix + "learning_rate": trial.suggest_float(
+                prefix + "learning_rate", learning_rate_low, learning_rate_high, log=True
+            ),
+            prefix + "max_depth": trial.suggest_int(prefix + "max_depth", min_depth, max_depth),
             # Stay below the number of trees so that every sample keeps posterior trees
             prefix + "prior_iterations": trial.suggest_int(
                 prefix + "prior_iterations", min(50, max_prior_iterations), max_prior_iterations
@@ -1452,31 +1905,76 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
     - For multiclass, uses standard MultiClass loss (no loss-specific tuning provided).
     """
 
+    _validates_loss_tuning_on_init = True
+
     def __init__(
         self,
         target_type: props.TargetType = "single_target",
         tune_boosting_type: bool = False,
         model_type: props.ModelType = "classification_binary",
-        tune_tree_structure_type: bool = True,
-        tune_loss_function: bool = True,
+        tune_tree_structure_type: bool = False,
+        tune_loss_function: bool = False,
         tune_bootstrap_level: bool = False,
+        loss_function_before_tuning: Optional[str] = None,
+        auto_class_weights_before_tuning: Optional[str] = None,
         **kwargs,
     ):
         """
         Initialize CatboostClassifierMother.
 
-        Args:
-            target_type (str): Target type ("single_target" or "multi_target").
-            tune_boosting_type (bool): Whether to tune boosting_type.
-            model_type (str): Model type ("classification_binary" or "classification_multiclass").
-            tune_tree_structure_type (bool): Whether to include the "grow_policy" parameter in hyperparameter tuning.
-            tune_loss_function (bool): Whether to include the loss function in the hyperparameter search space.
-                If ``False``, the loss function is fixed at construction time and
-                ``suggested_params_loss`` is not called during Optuna tuning. Defaults to ``True``.
-            tune_bootstrap_level (bool): Whether to include bootstrap level parameters in hyperparameter tuning.
-            **kwargs: Additional CatBoostClassifier parameters.
-        """
+        Args
+        ----
+        target_type : str, optional
+            Target type ("single_target" or "multi_target"). Default: "single_target".
 
+        tune_boosting_type : bool, optional
+            Whether to tune boosting_type. Default: ``False`` (uses "Plain" for SymmetricTree).
+
+        model_type : str, optional
+            Model type ("classification_binary" or "classification_multiclass").
+            Default: "classification_binary".
+
+        tune_tree_structure_type : bool, optional
+            Whether to tune grow_policy (SymmetricTree vs Depthwise vs Lossguide).
+            Default: ``False`` (uses SymmetricTree which allows feature importance and monotonic constraints).
+
+        tune_loss_function : bool, optional
+            Whether to include loss function in the hyperparameter search space.
+            Default: ``False`` (keeps loss function fixed at construction time).
+
+            For binary single_target classification:
+
+            - no ``loss_function`` (or the default "Logloss"): Optuna chooses between Logloss (with balanced
+              class weights) and Focal loss (without class weights) with its ``focal_alpha`` and ``focal_gamma``
+            - ``loss_function="Focal"``: the loss is kept and only ``focal_alpha`` and ``focal_gamma`` are tuned
+              (CatBoost needs both, so a plain "Focal" only works with loss tuning)
+            - other losses, and losses with settings (e.g. "Focal:focal_alpha=0.5;focal_gamma=2"), raise a
+              ConfigurationError; pass them with ``tune_loss_function=False``
+            - Focal parameters are sampled from alpha 0.1-0.9 and gamma 0.5-3, and a Focal start with alpha 0.5
+              and gamma 2 is enqueued after the default parameters
+            - **Recommendation**: The Focal start replaces a random start-up trial. Increase
+              ``n_startup_trials`` of MotherTuner accordingly and ``n_trials_optuna`` to 60-100.
+
+            For other configurations there is no alternative loss and the flag has no effect; the loss is kept.
+
+        tune_bootstrap_level : bool, optional
+            Whether to tune bootstrap level parameters. Default: ``False``.
+
+        loss_function_before_tuning : str or None, optional
+            Set by loss tuning, not by the user: the ``loss_function`` that loss tuning started from, after
+            ``loss_function`` was replaced by a sampled loss. A tuned estimator therefore keeps the original
+            request and can be cloned, rebuilt from ``get_params()`` and tuned again. Default: ``None``.
+
+        auto_class_weights_before_tuning : str or None, optional
+            Set by loss tuning, not by the user: the ``auto_class_weights`` from before loss tuning. Focal trials
+            switch the class weights off; when a tuned estimator is tuned again, its Logloss trials use these
+            weights. Default: ``None``.
+
+        The other ``tune_*`` flags add starting configurations as well (see ``_CatboostHyperParams``).
+
+        **kwargs
+            Additional CatBoostClassifier parameters.
+        """
         # Initialize hyperparameter tuning configuration
         _CatboostHyperParams.__init__(
             self, tune_boosting_type, tune_tree_structure_type, tune_loss_function, tune_bootstrap_level
@@ -1484,11 +1982,21 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
 
         self.model_type = model_type
         self.target_type = target_type
+        self.loss_function_before_tuning = loss_function_before_tuning
+        self.auto_class_weights_before_tuning = auto_class_weights_before_tuning
 
         if "loss_function" not in kwargs:
             kwargs["loss_function"] = utils.default_loss_function(
                 model_type=self.model_type, target_type=self.target_type
             )
+
+        # Validate loss function + tuning compatibility; after tuning the request is the loss before tuning
+        _validate_loss_function_tuning(
+            loss_function_before_tuning or kwargs.get("loss_function"),
+            tune_loss_function,
+            self.model_type,
+            self.target_type,
+        )
 
         # Set auto_class_weights
         if (
@@ -1507,7 +2015,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             kwargs["posterior_sampling"] = True
 
         # Initialize with default parameters
-        for key, val in self.default_parameters().items():
+        for key, val in self._catboost_default_parameters().items():
             if key not in list(kwargs):
                 kwargs[key] = val
 
@@ -1532,6 +2040,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
                 "model_type": self.model_type,
                 "tune_tree_structure_type": self.tune_tree_structure_type,
                 "tune_bootstrap_level": self.tune_bootstrap_level,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
+                "auto_class_weights_before_tuning": self.auto_class_weights_before_tuning,
             }
         )
         return params
@@ -1553,7 +2063,15 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             "model_type",
             "tune_tree_structure_type",
             "tune_bootstrap_level",
+            "loss_function_before_tuning",
+            "auto_class_weights_before_tuning",
         ]
+
+        # Values set without the state they had before tuning replace the request of an earlier tuning
+        if "loss_function" in params and "loss_function_before_tuning" not in params:
+            self.loss_function_before_tuning = None
+        if "auto_class_weights" in params and "auto_class_weights_before_tuning" not in params:
+            self.auto_class_weights_before_tuning = None
 
         for param in our_params:
             if param in params:
@@ -1566,6 +2084,9 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         """
         Return default hyperparameters for CatBoostClassifier.
 
+        Besides the CatBoost defaults, they contain the starting values of the settings of branches the estimator
+        fixes: ``max_leaves`` for a Lossguide policy and ``alpha`` (0.5) and ``gamma`` (2) for a fixed Focal loss.
+
         Args:
             prefix : str, optional
                 Optional prefix for parameter names.
@@ -1573,64 +2094,132 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         Returns:
             dict: Default parameters.
         """
-        loss_function = utils.default_loss_function(model_type=self.model_type, target_type=self.target_type)
         return models_utils.add_prefix_to_dict_keys(
-            {
-                "learning_rate": 0.03,
-                "bootstrap_type": "MVS",
-                "random_strength": 1,
-                "grow_policy": "SymmetricTree",
-                "boosting_type": "Plain",
-                "max_depth": 6,
-                "loss_function": loss_function,
-            },
-            prefix=prefix,
+            {**self._catboost_default_parameters(), **self._fixed_branch_parameters()}, prefix=prefix
         )
+
+    def _catboost_default_parameters(self) -> dict:
+        """CatBoost parameters (without prefix) that the constructor sets unless they are given."""
+        return {
+            "learning_rate": 0.03,
+            "bootstrap_type": "MVS",
+            "random_strength": 1,
+            "grow_policy": "SymmetricTree",
+            "boosting_type": "Plain",
+            "max_depth": 6,
+            "loss_function": utils.default_loss_function(model_type=self.model_type, target_type=self.target_type),
+        }
 
     def suggested_params_loss(self, trial: Trial, suggested_params: dict, y: pd.DataFrame, prefix: str) -> dict:
         """
         Add classification loss-specific hyperparameters to the suggested parameters.
 
-        Args:
-            trial : optuna.trial.Trial
-                Optuna trial object.
-            suggested_params : dict
-                Current suggested parameters.
-            y : pd.DataFrame
-                Target data.
-            prefix : str
-                Parameter prefix.
+        For binary classification with single_target:
+        - With the default loss (Logloss), the loss is chosen from Logloss and Focal; Focal trials switch off
+          the balanced class weights, because the focal term already down-weights the easy examples
+        - With a fixed ``loss_function="Focal"``, only its settings are tuned
+        - Focal parameter ranges (Lin et al., 2017, use gamma=2 and explore gamma 0-5; alpha weights the
+          positive class):
+          * focal_alpha: 0.1 - 0.9 (instead of 1e-6 - 0.999999)
+          * focal_gamma: 0.5 - 3 (instead of 1e-6 - 7), the usual range; gamma=5 performed worse than 2 in the
+            paper. CatBoost requires gamma > 0, and towards 0 Focal reduces to an alpha-weighted Logloss, which
+            the Logloss option already covers.
+        - In the Focal-loss analysis about 90 % of the Focal trials in the previous ranges (together with
+          learning rates below 1e-3) were bad by construction.
+        - The loss that tuning started from is returned as ``loss_function_before_tuning``, and the class weights
+          from before tuning as ``auto_class_weights_before_tuning``. Logloss trials use these weights, so a
+          tuned estimator whose best trial was Focal compares Logloss with its original weights when tuned again.
 
-        Returns:
-            dict: Updated suggested parameters.
+        Single-target multiclass classification has no alternative loss; its loss (e.g. MultiClassOneVsAll) is
+        kept.
+
+        References:
+        - Focal Loss for Dense Object Detection (Lin et al., 2017): https://arxiv.org/abs/1708.02002
+        - Analysis: Why MotherTuner rarely picks Focal loss for CatboostClassifierMother
+
+        Args
+        ----
+        trial : optuna.trial.Trial
+            Optuna trial object.
+        suggested_params : dict
+            Current suggested parameters.
+        y : pd.DataFrame
+            Target data.
+        prefix : str
+            Parameter prefix.
+
+        Returns
+        -------
+        dict
+            Updated suggested parameters.
+
+        Raises
+        ------
+        ConfigurationError
+            If the loss function of the estimator is not compatible with loss tuning (for example after
+            ``set_params``, which skips the check of the constructor).
         """
-
+        if self.model_type == "classification_multiclass" and self.target_type == "single_target":
+            return suggested_params
         if self.model_type == "classification_binary":
             if self.target_type == "multi_target":
                 return suggested_params
 
-            losses = ("Logloss", "Focal")
-            suggested_loss_function = trial.suggest_categorical(prefix + "loss_function", losses)
+            loss_function = self._loss_function_to_tune()
+
+            if loss_function == "Focal":
+                suggested_loss_function = loss_function
+            else:
+                class_weights = (
+                    self.auto_class_weights_before_tuning
+                    or self.get_params(deep=False).get("auto_class_weights")
+                    or "None"
+                )
+                suggested_loss_function = trial.suggest_categorical(prefix + "loss_function", ("Logloss", "Focal"))
+                suggested_params[prefix + "auto_class_weights"] = (
+                    "None" if suggested_loss_function == "Focal" else class_weights
+                )
+                suggested_params[prefix + "auto_class_weights_before_tuning"] = class_weights
 
             if suggested_loss_function == "Focal":
-                suggested_params[prefix + "auto_class_weights"] = "None"
-                focal_alpha = trial.suggest_float(prefix + "alpha", 0.000001, 0.999999)
-                focal_gamma = trial.suggest_float(prefix + "gamma", 0.000001, 7)
+                focal_alpha = trial.suggest_float(prefix + "alpha", 0.1, 0.9)
+                focal_gamma = trial.suggest_float(prefix + "gamma", 0.5, 3.0)
                 suggested_params[prefix + "loss_function"] = (
                     "Focal:focal_alpha=" + str(focal_alpha) + ";focal_gamma=" + str(focal_gamma)
                 )
-            else:
-                suggested_params[prefix + "loss_function"] = suggested_loss_function
-
-        elif self.model_type == "classification_multiclass":
-            if self.target_type == "multi_target":
-                raise NotImplementedError(
-                    "target_type=multi_target cannot be used with model_type==classification_multiclass."
+                module_logger.debug(
+                    f"Trial {trial.number}: Focal loss suggested with alpha={focal_alpha:.4f}, gamma={focal_gamma:.4f}"
                 )
             else:
-                suggested_params[prefix + "loss_function"] = "MultiClass"
+                suggested_params[prefix + "loss_function"] = suggested_loss_function
+            suggested_params[prefix + "loss_function_before_tuning"] = loss_function
+
+        elif self.model_type == "classification_multiclass":
+            raise NotImplementedError(
+                "target_type=multi_target cannot be used with model_type==classification_multiclass."
+            )
 
         return suggested_params
+
+    def _loss_starting_parameters(self) -> list[dict]:
+        """
+        Starting configuration for loss tuning: Focal with alpha 0.5 and gamma 2 for binary single-target
+        classification, so that Focal is not only judged by random samples. A fixed Focal loss gets no start;
+        its settings are part of ``default_parameters``.
+        """
+        if self.model_type != "classification_binary" or self.target_type != "single_target":
+            return []
+        if self._loss_function_to_tune() == "Focal":
+            return []
+        return [{"loss_function": "Focal", "alpha": _FOCAL_ALPHA_START, "gamma": _FOCAL_GAMMA_START}]
+
+    def _fixed_loss_parameters(self) -> dict:
+        """``alpha`` and ``gamma`` of a fixed Focal loss."""
+        if self.model_type != "classification_binary" or self.target_type != "single_target":
+            return {}
+        if self._loss_function_to_tune() != "Focal":
+            return {}
+        return {"alpha": _FOCAL_ALPHA_START, "gamma": _FOCAL_GAMMA_START}
 
     def __getstate__(self):
         state = super(CatBoostClassifier, self).__getstate__()
@@ -1642,6 +2231,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
                 "model_type": self.model_type,
                 "tune_tree_structure_type": self.tune_tree_structure_type,
                 "tune_bootstrap_level": self.tune_bootstrap_level,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
+                "auto_class_weights_before_tuning": self.auto_class_weights_before_tuning,
             }
         )
         return state
@@ -1649,10 +2240,12 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
     def __setstate__(self, state):
         self.target_type = state.pop("target_type", "single_target")
         self.tune_boosting_type = state.pop("tune_boosting_type", False)
-        self.tune_loss_function = state.pop("tune_loss_function", True)
+        self.tune_loss_function = state.pop("tune_loss_function", False)
         self.model_type = state.pop("model_type", "classification_binary")
-        self.tune_tree_structure_type = state.pop("tune_tree_structure_type", True)
+        self.tune_tree_structure_type = state.pop("tune_tree_structure_type", False)
         self.tune_bootstrap_level = state.pop("tune_bootstrap_level", False)
+        self.loss_function_before_tuning = state.pop("loss_function_before_tuning", None)
+        self.auto_class_weights_before_tuning = state.pop("auto_class_weights_before_tuning", None)
         super(CatBoostClassifier, self).__setstate__(state)
 
     def predict_uncertainty(
