@@ -193,10 +193,14 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
             **kwargs: Ignored, for pipeline compatibility.
 
         Returns:
-            pd.DataFrame: For a single target the columns ``pred``, ``proba_<class index>``,
-            ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``.
-            Classifiers report no ``mean_predictions``. The ``proba_<i>`` columns follow ``classes_``.
-            For several target columns the same columns per target with the prefix ``target_<idx>_``.
+            pd.DataFrame: For a single output the columns ``pred``, ``proba_<class index>``,
+            ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``, with no prefix.
+            Classifiers report no ``mean_predictions``. The ``proba_<i>`` columns follow ``classes_`` of that
+            output. One output is one probability matrix, including a target passed as a single column, so its
+            two classes are ``proba_0`` and ``proba_1``.
+            For several outputs the same columns per output with the prefix ``target_<idx>_``.
+            A CatBoost multi-label model keeps ``target_0_`` for a single label, because CatBoost returns both
+            class probabilities for that label. This forest prefixes from the number of outputs scikit-learn fit.
         """
         check_is_fitted(self)
         index = X.index if isinstance(X, pd.DataFrame) else None

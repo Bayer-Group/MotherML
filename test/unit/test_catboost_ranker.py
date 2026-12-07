@@ -775,6 +775,32 @@ def test_ranker_predict_uncertainty_for_groups_score_mode_calls_predict_uncertai
     pd.testing.assert_frame_equal(result, expected)
 
 
+@pytest.mark.parametrize("column_vector", [False, True])
+def test_ranker_predict_uncertainty_for_groups_uncertainty_for_opt_places_each_group(
+    mock_ranker_uncertainty_inputs, column_vector
+):
+    """Per-group 1-D uncertainty arrays are written back in the original row order."""
+    model = CatboostRankerMother()
+    mock_X = mock_ranker_uncertainty_inputs["mock_X"]
+    group_ids = np.array([0, 1, 0, 1])
+
+    def _per_group(X_group, **kwargs):
+        assert kwargs["uncertainty_for_opt"] is True
+        values = np.asarray(X_group["feature_0"], dtype=float)
+        if column_vector:
+            return values.reshape(-1, 1)
+        return values
+
+    with patch.object(model, "predict_uncertainty", side_effect=_per_group):
+        result = m_catboost.ranker_predict_uncertainty_for_groups(
+            model, mock_X, group_ids, use_ranks=True, uncertainty_for_opt=True
+        )
+
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(mock_X),)
+    np.testing.assert_allclose(result, mock_X["feature_0"].to_numpy(dtype=float))
+
+
 def test_ranker_predict_uncertainty_for_groups_use_ranks_still_loops_per_group(mock_ranker_uncertainty_inputs):
     """use_ranks=True must still call predict_uncertainty per group, since rank
     conversion depends on group boundaries."""

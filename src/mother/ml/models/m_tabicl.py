@@ -46,8 +46,14 @@ from sklearn.model_selection import (
 )
 from sklearn.utils import check_X_y
 from sklearn.utils.validation import check_is_fitted
-from tabicl import TabICLClassifier, TabICLRegressor
-from tabicl.shap import get_shap_values, plot_shap
+
+from mother.errors import ExtrasDependencyImportError
+
+try:
+    from tabicl import TabICLClassifier, TabICLRegressor
+    from tabicl.shap import get_shap_values, plot_shap
+except ImportError as import_error:
+    raise ExtrasDependencyImportError("tabicl", import_error) from import_error
 
 from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils

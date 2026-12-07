@@ -1685,8 +1685,13 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             pd.DataFrame | np.ndarray: For binary and multiclass classification the columns ``pred`` (the standard model
             prediction), ``proba_<i>`` (positional in ``classes_``), ``knowledge_uncertainty``,
             ``data_uncertainty`` and ``total_uncertainty``. For multi-label classification
-            (``target_type="multi_target"``) the same columns per label with the prefix ``target_<idx>_``, where
-            ``proba_0`` and ``proba_1`` are the probabilities of the label being 0 and 1.
+            (``target_type="multi_target"`` or ``MultiLogloss``) the same columns per label with the prefix
+            ``target_<idx>_``, where ``proba_0`` and ``proba_1`` are the probabilities of the label being 0 and 1.
+            A single label keeps the ``target_0_`` prefix. CatBoost's ``predict_proba`` for one binary label returns
+            both class probabilities, ``[P(0), P(1)]``. Those two values are the two classes of that label. Mother
+            keeps ``P(1)``, sets ``target_0_proba_0`` to ``1 - P(1)``, and leaves the columns on the multi-label
+            layout. A single-output Random Forest has no prefix, because scikit-learn returns one probability matrix
+            per output and Mother prefixes only when that forest has several outputs.
             (Note: ``mean_predictions`` is intentionally absent; see schema note above.)
         """
         uncertainty_df = utils.get_virtual_prediction(
@@ -1742,7 +1747,12 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
     ) -> pd.DataFrame | np.ndarray:
         """
         Per label ``pred``, ``proba_0``, ``proba_1`` and the uncertainties of ``uncertainty_df``, with the prefix
-        ``target_<idx>_``, as for the multi-output Random Forest classifier.
+        ``target_<idx>_``.
+
+        The prefix is applied for every label the multi-label model was fit on, including a single label. CatBoost
+        returns ``predict_proba`` of shape ``(n_samples, 2)`` for one binary label, ``[P(0), P(1)]``. That width is
+        the two classes of label 0. The columns stay ``target_0_*``. A Random Forest prefixes only when it has
+        several outputs, so one output is unprefixed.
         """
         if uncertainty_for_opt:
             # The most uncertain label, as for multi-target regression and the other multi-label classifiers
@@ -1755,7 +1765,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         # Probability of every label being 1
         probabilities = np.asarray(self.predict_proba(X)).reshape(len(X.index), -1)
         if predictions.shape[1] == 1 and probabilities.shape[1] == 2:
-            # For a single label CatBoost returns the probabilities of both classes, [P(0), P(1)]
+            # One label: CatBoost returns [P(0), P(1)], the two classes of that label.
+            # Keep P(1). The columns below stay target_0_*, the multi-label layout for one label.
             probabilities = probabilities[:, 1:]
         frames = []
         for idx in range(probabilities.shape[1]):
@@ -2976,7 +2987,12 @@ def ranker_predict_uncertainty_for_groups(
         uncertainty = np.empty(len(X), dtype=float)
         for _, idx in utils.iter_group_indices(group_arr):
             X_group = X.iloc[idx] if isinstance(X, pd.DataFrame) else X[idx]
-            uncertainty[idx] = model.predict_uncertainty(X_group, **kwargs)
+            # Each group returns one value per row. Assigning that ndarray with
+            # uncertainty[idx] = values raises a shape mismatch when values is a
+            # column of shape (n, 1), and for some 1-D arrays of length n.
+            # Flatten, then assign a slice so the lengths match.
+            group_uncertainty = np.ravel(model.predict_uncertainty(X_group, **kwargs))
+            uncertainty[idx] = group_uncertainty[:]
         return uncertainty
 
     frames: list[pd.DataFrame] = []

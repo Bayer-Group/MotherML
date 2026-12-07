@@ -353,6 +353,28 @@ def test_predict_uncertainty_fallback_multitarget_schema():
     assert result[mean_prediction_cols].isna().all().all()
 
 
+class _MultiOutputRegressorWithPredictProba(_MinimalMultiOutputRegressor):
+    """A regressor that also defines predict_proba. The fallback must not treat that as probabilities."""
+
+    def predict_proba(self, X):
+        raise AssertionError("predict_proba is not part of this multi-target fallback output")
+
+
+def test_predict_uncertainty_fallback_multitarget_keeps_mean_predictions_when_proba_unused():
+    """mean_predictions stays when predict_proba exists but the output has no probability columns."""
+    rng = np.random.default_rng(11)
+    X = pd.DataFrame(rng.random((20, 4)), columns=[f"f_{i}" for i in range(4)])
+    y = pd.DataFrame(rng.random((20, 2)), columns=["a", "b"])
+
+    model = _MultiOutputRegressorWithPredictProba()
+    model.fit(X, y)
+    result = model.predict_uncertainty(X)
+
+    assert {"target_0_mean_predictions", "target_1_mean_predictions"} <= set(result.columns)
+    assert not any("proba_" in column for column in result.columns)
+    assert result[["target_0_mean_predictions", "target_1_mean_predictions"]].isna().all().all()
+
+
 def test_predict_uncertainty_fallback_multitarget_preserves_index():
     """AbstractMotherPipeline fallback preserves the input DataFrame index for multi-output."""
     rng = np.random.default_rng(7)

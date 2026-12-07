@@ -195,10 +195,19 @@ estimate are left empty.
 For classifiers the uncertainties are entropies in nats: `data_uncertainty` is the mean entropy of the ensemble members
 (trees, virtual ensembles or dropout passes), `total_uncertainty` the entropy of their mean prediction, and
 `knowledge_uncertainty` the difference. `CatboostClassifierMother` supports binary, multiclass and multi-label
-(`target_type="multi_target"`) classification. CatBoost multi-label models report `target_<idx>_pred`,
-`target_<idx>_proba_0`, `target_<idx>_proba_1` and the three uncertainties per label, calculated with the binary entropy
-of each label; CatBoost's own `TotalUncertainty` would apply a softmax across the labels
+(`target_type="multi_target"` or `MultiLogloss`) classification. Binary and multiclass models use one unprefixed
+block. A multi-label model always uses `target_<idx>_pred`, `target_<idx>_proba_0`, `target_<idx>_proba_1` and the
+three uncertainties per label, including a fit on a single label. CatBoost's `predict_proba` for that one label
+returns both class probabilities, `[P(0), P(1)]`, the same width as a two-class prediction. Those two values are the
+two classes of label 0. Mother stores the probability of class 1, sets `target_0_proba_0` to its complement, and keeps
+the `target_0_` prefix so the one-label model stays on the multi-label layout. The uncertainties are the binary
+entropy of each label. CatBoost's own `TotalUncertainty` would apply a softmax across the labels
 ([catboost#2926](https://github.com/catboost/catboost/discussions/2926)).
+
+`RandomForestClassifierMother` uses the same column names. The prefix follows how many outputs scikit-learn fit. One
+output uses `pred` and `proba_<i>` with no prefix, including a target that was passed as a single column. Several
+outputs use `target_<idx>_`. Each output is its own probability matrix, so the two classes of one output are
+`proba_0` and `proba_1` of that output.
 
 NODE follows a different layout in two cases, because of how its models describe several targets:
 

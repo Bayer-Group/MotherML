@@ -324,8 +324,11 @@ Models that support it implement `predict_uncertainty`, which returns one table 
 `pred`, `mean_predictions`, `knowledge_uncertainty` (epistemic: lack of similar training data),
 `data_uncertainty` (aleatoric: noise in the labels) and `total_uncertainty`. Classifiers report no `mean_predictions`;
 their class probabilities follow `pred` as `proba_0`, `proba_1`, …. Columns a model does not estimate are left empty.
-For several targets every column gets the prefix `target_<idx>_`, except for NODE multi-label classifiers and multi-target
-flow regressors, which report joint uncertainty columns.
+For several targets every column gets the prefix `target_<idx>_`. A CatBoost multi-label model keeps that prefix even
+for a single label: CatBoost returns both class probabilities for the label, and those two values are the two classes
+of `target_0_`, so the columns stay `target_0_proba_0` and `target_0_proba_1`. A Random Forest prefixes a column only
+when the forest was fit on more than one output; a single output has no prefix. NODE multi-label classifiers and
+multi-target flow regressors report joint uncertainty columns.
 
 `predict_uncertainty(X, uncertainty_for_opt=True)` returns a one-dimensional float numpy array of shape `(n_samples,)`,
 in the row order of `X`, for every model and for the cross-validation ensembles. It holds `knowledge_uncertainty` when

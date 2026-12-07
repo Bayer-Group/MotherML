@@ -124,8 +124,11 @@ class AbstractMotherPipeline(ABC):
             # Ensemble means and uncertainty fields remain unset to match the single-target contract.
             pred_array = np.asarray(pred_res)
             n_targets = pred_array.shape[1]
-            # Same classifier test as for the probabilities below
-            schema = _UNCERTAINTY_SCHEMA_CLASSIFIER if hasattr(self, "predict_proba") else _UNCERTAINTY_SCHEMA
+            # Point predictions only, so the columns include mean_predictions.
+            # This branch does not write proba_* columns, including when the estimator
+            # defines predict_proba. mean_predictions is omitted only once those
+            # probability columns are present.
+            schema = _UNCERTAINTY_SCHEMA
             pred_res = pd.DataFrame(
                 {
                     f"target_{i}_{field}": (pred_array[:, i] if field == "pred" else None)
