@@ -204,6 +204,13 @@ the `target_0_` prefix so the one-label model stays on the multi-label layout. T
 entropy of each label. CatBoost's own `TotalUncertainty` would apply a softmax across the labels
 ([catboost#2926](https://github.com/catboost/catboost/discussions/2926)).
 
+`CatboostRegressorMother` with `target_type="multi_target"` trains with `MultiRMSE`, which rejects
+`virtual_ensembles_predict`. Knowledge uncertainty is the standard deviation of the virtual ensembles CatBoost builds
+for a single target. Every member shares the first half of the trees and then adds one more slice of the second half,
+and every member except the last is unshrunk. The last member is the full model. `mean_predictions` is the mean of the
+members. Data and total uncertainty stay empty, as they do for single-target RMSE. CatBoost needs two trees per
+ensemble, so a smaller model uses the largest count that call accepts, at most `n_ensembles`.
+
 `RandomForestClassifierMother` uses the same column names. The prefix follows how many outputs scikit-learn fit. One
 output uses `pred` and `proba_<i>` with no prefix, including a target that was passed as a single column. Several
 outputs use `target_<idx>_`. Each output is its own probability matrix, so the two classes of one output are
@@ -284,10 +291,14 @@ TabICL and TabPFN, so the result is always a single array.
 
 ### Lasso (ARD) optimization score
 `LassoRegressorMother(uncertainty=True)` now returns the epistemic `knowledge_uncertainty` instead of the total
-predictive standard deviation for `uncertainty_for_opt=True`. Multi-target CatBoost regressors return the same values
-as before, the maximum per-target knowledge uncertainty.
+predictive standard deviation for `uncertainty_for_opt=True`.
 
 **Migration:** Use `predict_uncertainty(X)["total_uncertainty"]` if the previous score is needed.
+
+### CatBoost multi-target regression
+`uncertainty_for_opt=True` still returns the maximum per-target `knowledge_uncertainty`. Those values are the standard
+deviation of the virtual ensembles above. The previous release used the spread of the boosting prefixes. The column
+name is unchanged.
 
 ### Optimization output of models without their own uncertainty
 `uncertainty_for_opt=True` used to be ignored by the generic fallback of `AbstractMotherPipeline`, which returned the
