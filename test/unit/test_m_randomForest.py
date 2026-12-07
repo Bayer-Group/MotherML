@@ -732,6 +732,48 @@ def test_align_proba_columns_follows_the_class_order_of_the_fold_model():
     np.testing.assert_allclose(aligned[["proba_0", "proba_1", "proba_2"]], [[0.1, 0.3, 0.6], [0.2, 0.7, 0.1]])
 
 
+def test_align_proba_columns_places_later_targets_from_the_original_frame():
+    """Growing the first target must not push the next target's probabilities out of their own block.
+
+    The second target lists ``proba_1`` before ``proba_0``, so the first probability name is not the
+    leftmost probability column. Both targets are aligned from the original frame.
+    """
+    predictions = pd.DataFrame(
+        {
+            "target_0_pred": [5, 9],
+            "target_0_proba_0": [0.4, 0.2],  # class 5
+            "target_0_proba_1": [0.6, 0.8],  # class 9
+            "target_0_knowledge_uncertainty": [0.1, 0.2],
+            "target_1_proba_1": [0.7, 0.1],  # class 0
+            "target_1_pred": [1, 0],
+            "target_1_proba_0": [0.3, 0.9],  # class 1
+            "target_1_data_uncertainty": [0.4, 0.5],
+        }
+    )
+    estimator = SimpleNamespace(classes_=[np.array([5, 9]), np.array([1, 0])])
+    y = pd.DataFrame({"y": [5, 7, 9, 9], "z": [0, 1, 0, 1]})
+
+    aligned = _align_proba_columns_to_classes(predictions, estimator, y)
+
+    assert list(aligned.columns) == [
+        "target_0_pred",
+        "target_0_proba_0",
+        "target_0_proba_1",
+        "target_0_proba_2",
+        "target_0_knowledge_uncertainty",
+        "target_1_proba_0",
+        "target_1_proba_1",
+        "target_1_pred",
+        "target_1_data_uncertainty",
+    ]
+    np.testing.assert_allclose(aligned["target_0_proba_0"], [0.4, 0.2])
+    np.testing.assert_allclose(aligned["target_0_proba_1"], 0.0)
+    np.testing.assert_allclose(aligned["target_0_proba_2"], [0.6, 0.8])
+    # Sorted classes of the second target are 0, 1. Class 0 was stored in proba_1.
+    np.testing.assert_allclose(aligned["target_1_proba_0"], [0.7, 0.1])
+    np.testing.assert_allclose(aligned["target_1_proba_1"], [0.3, 0.9])
+
+
 @pytest.mark.parametrize("pipeline", [False, True])
 def test_mother_cv_rejects_uncertainty_for_opt(pipeline):
     X, y = _classification_data(n_classes=2)

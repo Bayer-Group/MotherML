@@ -704,6 +704,9 @@ def _align_proba_columns_to_classes(
     the fold. If a fold lacks a class, the same column name would refer to different classes in different folds.
     Each column is therefore renamed to the position of its class among all classes of ``y``, and classes the fold
     did not see get probability 0.
+
+    Every target is resolved on the original frame. The aligned block replaces that target's probability columns at
+    the leftmost of them, so growing or reordering one target cannot move the column lookup of the next.
     """
     fold_classes = getattr(estimator, "classes_", None)
     if fold_classes is None:
@@ -713,6 +716,7 @@ def _align_proba_columns_to_classes(
     if len(per_target) != y_frame.shape[1]:
         return predictions
 
+    replacements: list[tuple[int, set[str], pd.DataFrame]] = []
     for target_idx, classes in enumerate(per_target):
         prefix = "" if len(per_target) == 1 else f"target_{target_idx}_"
         columns = [f"{prefix}proba_{i}" for i in range(len(classes))]
@@ -726,15 +730,38 @@ def _align_proba_columns_to_classes(
         if not all(label in position for label in classes):
             module_logger.warning("Classes of the fold model are not among the target classes; proba columns kept.")
             continue
+        locations: list[int] = []
+        for column in columns:
+            loc = predictions.columns.get_loc(column)
+            # A repeated name makes get_loc return a mask or a slice, which is not a column position.
+            if not isinstance(loc, (int, np.integer)):
+                locations = []
+                break
+            locations.append(int(loc))
+        if not locations:
+            module_logger.warning("Probability columns are duplicated; proba columns kept for this target.")
+            continue
         aligned = pd.DataFrame(
             0.0, index=predictions.index, columns=[f"{prefix}proba_{j}" for j in range(len(all_classes))]
         )
         for column, label in zip(columns, classes):
             aligned[f"{prefix}proba_{position[label]}"] = predictions[column].to_numpy()
-        insert_at = predictions.columns.get_loc(columns[0])
-        rest = predictions.drop(columns=columns)
-        predictions = pd.concat([rest.iloc[:, :insert_at], aligned, rest.iloc[:, insert_at:]], axis=1)
-    return predictions
+        replacements.append((min(locations), set(columns), aligned))
+
+    if not replacements:
+        return predictions
+
+    insert_at = {start: aligned for start, _, aligned in replacements}
+    drop_names = set().union(*(names for _, names, _ in replacements))
+    pieces: list[pd.DataFrame] = []
+    for index, name in enumerate(predictions.columns):
+        if index in insert_at:
+            pieces.append(insert_at[index])
+            continue
+        if name in drop_names:
+            continue
+        pieces.append(predictions.loc[:, [name]])
+    return pd.concat(pieces, axis=1)
 
 
 @overload

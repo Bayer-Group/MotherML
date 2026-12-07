@@ -235,7 +235,8 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
         ]
 
         if uncertainty_for_opt:
-            return np.max(knowledge_uncertainty, axis=0)
+            # knowledge_uncertainty is one array per target. Stack first so the max is across targets, per sample.
+            return np.max(np.stack(knowledge_uncertainty, axis=0), axis=0)
 
         classes = self.classes_ if isinstance(self.classes_, list) else [self.classes_]
         frames = []
