@@ -3709,13 +3709,11 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
         returning predictions along with uncertainty estimates in a standardised
         DataFrame.
 
-        For multi-label classification, ``pred`` and deterministic probabilities from
-        ``predict_proba`` are reported per label as ``target_{i}_pred`` /
-        ``proba_target_{i}``. Classifiers report no ``mean_predictions``. The
-        uncertainty columns are calculated from MC-dropout samples and sum the per-label
-        Bernoulli entropies and mutual information; these are marginal-label summaries,
-        not joint-label entropy, so they stay single columns that describe all labels
-        together.
+        Multi-label probabilities use CatBoost's names, including a fit on one label:
+        ``target_{i}_pred``, ``target_{i}_proba_0`` and ``target_{i}_proba_1``. ``proba_1`` is
+        the probability that the label is 1, and ``proba_0`` is its complement. Classifiers
+        report no ``mean_predictions``. The uncertainty columns sum the per-label Bernoulli
+        entropies and stay single unprefixed columns for the whole label vector.
 
         Args:
             X: Input features.
@@ -3735,8 +3733,8 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
                   deterministic class probabilities, positional in ``classes_`` order — then the
                   terms below):
                     - ``'pred'``: Predicted class label (from deterministic softmax, consistent with predict()).
-                    - Multi-label probabilities: deterministic per-label probabilities
-                      from ``predict_proba``, reported as ``proba_target_{i}``.
+                    - Multi-label probabilities: ``target_{i}_proba_0`` and ``target_{i}_proba_1``,
+                      from ``predict_proba``, including a fit on one label.
                     - ``'knowledge_uncertainty'``: Epistemic uncertainty — mutual
                       information ``total - data`` (matches CatBoost).
                     - ``'data_uncertainty'``: Aleatoric uncertainty — mean per-pass
@@ -3794,11 +3792,11 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             n_labels = pred.shape[1]
             results_dict: Dict[str, Any] = {}
             for i in range(n_labels):
+                # Same names as CatBoost multi-label, including one label. proba_1 is P(label = 1).
+                label_probability = deterministic_probs[:, i]
                 results_dict[f"target_{i}_pred"] = _prepare_for_dataframe(pred[:, i])
-            # Classifiers report no mean_predictions. Probabilities are reported separately as
-            # proba_target_{i} for compatibility with mother_cv.
-            for i in range(n_labels):
-                results_dict[f"proba_target_{i}"] = _prepare_for_dataframe(deterministic_probs[:, i])
+                results_dict[f"target_{i}_proba_0"] = _prepare_for_dataframe(1.0 - label_probability)
+                results_dict[f"target_{i}_proba_1"] = _prepare_for_dataframe(label_probability)
 
             results_dict["knowledge_uncertainty"] = knowledge_uncertainty
             results_dict["data_uncertainty"] = data_uncertainty

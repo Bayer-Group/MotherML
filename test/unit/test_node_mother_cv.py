@@ -43,8 +43,10 @@ def test_multilabel_probability_columns_are_integrated_by_mother_cv(monkeypatch)
                 "target_1_pred": (proba_1 > 0.5).astype(int),
                 "target_0_mean_predictions": None,
                 "target_1_mean_predictions": None,
-                "proba_target_0": proba_0,
-                "proba_target_1": proba_1,
+                "target_0_proba_0": 1 - proba_0,
+                "target_0_proba_1": proba_0,
+                "target_1_proba_0": 1 - proba_1,
+                "target_1_proba_1": proba_1,
                 "knowledge_uncertainty": np.zeros(len(X)),
                 "data_uncertainty": np.zeros(len(X)),
                 "total_uncertainty": np.zeros(len(X)),
@@ -61,9 +63,15 @@ def test_multilabel_probability_columns_are_integrated_by_mother_cv(monkeypatch)
 
     result = mother_cv(model, X=X, y=y, cv=KFold(n_splits=2))
 
-    assert {"pred_target_0_pred", "pred_target_1_pred", "pred_proba_target_0", "pred_proba_target_1"} <= set(
-        result.columns
-    )
+    assert {
+        "pred_target_0_pred",
+        "pred_target_1_pred",
+        "pred_target_0_proba_0",
+        "pred_target_0_proba_1",
+        "pred_target_1_proba_0",
+        "pred_target_1_proba_1",
+    } <= set(result.columns)
+    assert "pred_proba_target_0" not in result.columns
     assert not {"pred_target_0_mean_predictions", "pred_target_1_mean_predictions"} & set(result.columns)
-    np.testing.assert_allclose(result["pred_proba_target_0"], (X["feature"] + 1) / 5)
-    np.testing.assert_allclose(result["pred_proba_target_1"], 1 - (X["feature"] + 1) / 5)
+    np.testing.assert_allclose(result["pred_target_0_proba_1"], (X["feature"] + 1) / 5)
+    np.testing.assert_allclose(result["pred_target_1_proba_1"], 1 - (X["feature"] + 1) / 5)

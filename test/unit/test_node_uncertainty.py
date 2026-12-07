@@ -378,17 +378,20 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
         mean_probabilities * np.log(mean_probabilities) + (1 - mean_probabilities) * np.log1p(-mean_probabilities)
     ).sum(axis=-1)
     labels = range(deterministic_probabilities.shape[1])
-    expected_columns = (
-        [f"target_{i}_pred" for i in labels]
-        + [f"proba_target_{i}" for i in labels]
-        + ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
-    )
+    expected_columns = [
+        name for i in labels for name in (f"target_{i}_pred", f"target_{i}_proba_0", f"target_{i}_proba_1")
+    ] + ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
     assert list(result.columns) == expected_columns
 
     np.testing.assert_array_equal(
         result[[f"target_{i}_pred" for i in labels]].to_numpy(), deterministic_probabilities > 0.5
     )
-    np.testing.assert_array_equal(result[[f"proba_target_{i}" for i in labels]], deterministic_probabilities)
+    np.testing.assert_array_equal(result[[f"target_{i}_proba_1" for i in labels]], deterministic_probabilities)
+    np.testing.assert_allclose(
+        result[[f"target_{i}_proba_0" for i in labels]].to_numpy()
+        + result[[f"target_{i}_proba_1" for i in labels]].to_numpy(),
+        1.0,
+    )
     np.testing.assert_allclose(result["data_uncertainty"], expected_data)
     np.testing.assert_allclose(result["total_uncertainty"], expected_total)
     np.testing.assert_allclose(result["knowledge_uncertainty"], (expected_total - expected_data), atol=1e-12)
@@ -1096,7 +1099,10 @@ def test_multilabel_and_multitarget_outputs_work_in_mother_cv():
     result = mother_cv(classifier, X=X, y=labels, cv=cv, num_samples=10)
     assert {"pred_target_0_pred", "pred_target_1_pred", "pred_knowledge_uncertainty"} <= set(result.columns)
     assert not any(result[f"pred_target_{i}_pred"].map(lambda v: hasattr(v, "__len__")).any() for i in range(2))
-    assert {"pred_proba_target_0", "pred_proba_target_1"} <= set(result.columns)
+    assert {"pred_target_0_proba_0", "pred_target_0_proba_1", "pred_target_1_proba_0", "pred_target_1_proba_1"} <= set(
+        result.columns
+    )
+    assert "pred_proba_target_0" not in result.columns
 
     targets = pd.DataFrame({"t0": X["a"] * 10 + 100, "t1": X["b"] * 0.1})
     for params in ({"head_type": "linear"}, {"head_type": "flow", "flow_type": "NICE"}):
