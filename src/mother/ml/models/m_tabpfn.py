@@ -303,7 +303,8 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
                 - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the 'total_uncertainty'
                   values, also when `return_quantiles=True`.
                 - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
+                    - 'pred': The point prediction.
+                    - 'mean_predictions': Empty. TabPFN has no separate ensemble mean.
                     - 'knowledge_uncertainty': None,
                     currently not supported for this method (included just for compatibility)
                     - 'data_uncertainty': None,

@@ -783,7 +783,8 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
                 - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the
                   `'total_uncertainty'` values.
                 - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
+                    - 'pred': The point prediction.
+                    - 'mean_predictions': Empty. TabICL has no separate ensemble mean.
                     - 'knowledge_uncertainty': None,
                     currently not supported for this method (included just for compatibility)
                     - 'data_uncertainty': None,
