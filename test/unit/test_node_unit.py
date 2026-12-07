@@ -1963,15 +1963,15 @@ def test_mc_dropout_uncertainty():
     print(f"  ✓ Expected length: {len(X_test)}")
     print(f"  ✓ Mean total uncertainty: {uncertainties['total_uncertainty'].mean():.4f}")
 
-    # Should return DataFrame with proper columns like catboost
+    # Should return DataFrame with proper columns like catboost; classifiers report no mean_predictions
     assert all(
         [
-            "mean_predictions" in uncertainties.columns,
             "knowledge_uncertainty" in uncertainties.columns,
             "data_uncertainty" in uncertainties.columns,
             "total_uncertainty" in uncertainties.columns,
         ]
     ), "Should have all required uncertainty columns"
+    assert "mean_predictions" not in uncertainties.columns
     assert len(uncertainties) == len(X_test), "Uncertainties length should match test data"
     assert (uncertainties["total_uncertainty"] >= 0).all(), "Uncertainties (std) should be non-negative"
     assert uncertainties["total_uncertainty"].mean() > 0, "Mean uncertainty should be positive"
