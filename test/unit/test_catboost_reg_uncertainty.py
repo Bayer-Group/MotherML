@@ -1004,6 +1004,13 @@ class TestCatboostModels(unittest.TestCase):
         self.assertIsInstance(predictions, np.ndarray)
 
 
+def _official_virtual_ensembles(model, X, n_ensembles: int) -> np.ndarray:
+    official = np.asarray(
+        model.virtual_ensembles_predict(X, prediction_type="VirtEnsembles", virtual_ensembles_count=n_ensembles)
+    )
+    return official.reshape(len(X), n_ensembles, -1).transpose(1, 0, 2)
+
+
 def test_virtual_ensemble_members_match_catboost_for_a_single_target():
     """The reproduced members are CatBoost's overlapping virtual ensembles."""
     features, target = make_regression(n_samples=30, n_features=3, random_state=0)
@@ -1013,12 +1020,27 @@ def test_virtual_ensemble_members_match_catboost_for_a_single_target():
     model.fit(X, target, verbose=False)
 
     reproduced = model._virtual_ensemble_members(X, n_ensembles, 1)
-    official = np.asarray(
-        model.virtual_ensembles_predict(X, prediction_type="VirtEnsembles", virtual_ensembles_count=n_ensembles)
-    )
-    official = official.reshape(len(X), n_ensembles, -1).transpose(1, 0, 2)
+    official = _official_virtual_ensembles(model, X, n_ensembles)
     np.testing.assert_allclose(reproduced, official, atol=1e-4)
+    total = np.asarray(
+        model.virtual_ensembles_predict(X, prediction_type="TotalUncertainty", virtual_ensembles_count=n_ensembles)
+    )
+    np.testing.assert_allclose(reproduced.mean(axis=0)[:, 0], total[:, 0], atol=1e-4)
+    np.testing.assert_allclose(reproduced.std(axis=0, ddof=0)[:, 0], np.sqrt(total[:, 1]), atol=1e-4)
     np.testing.assert_allclose(reproduced[-1, :, 0], model.predict(X), atol=1e-4)
+
+
+def test_few_trees_use_the_largest_ensemble_count_catboost_accepts():
+    """Ten trees cannot form ten ensembles. CatBoost accepts five, and those members match."""
+    features, target = make_regression(n_samples=30, n_features=3, random_state=0)
+    X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(3)])
+    model = CatboostRegressorMother(iterations=10, verbose=False, random_seed=0)
+    model.fit(X, target, verbose=False)
+
+    reproduced = model._virtual_ensemble_members(X, n_ensembles=10, n_threads=1)
+    accepted = int(model.tree_count_) // 2
+    assert reproduced.shape[0] == accepted
+    np.testing.assert_allclose(reproduced, _official_virtual_ensembles(model, X, accepted), atol=1e-4)
 
 
 def test_multi_target_knowledge_uses_overlapping_virtual_ensembles():

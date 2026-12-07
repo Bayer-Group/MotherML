@@ -598,22 +598,40 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
 
         ``virtual_ensembles_predict`` refuses MultiRMSE. The members are still the ones
         CatBoost builds for a single target (``ApplyVirtualEnsembles``): every member
-        contains the trees ``[0, begin)``, ``begin = tree_count - period * n_ensembles``
-        and ``period = tree_count // (2 * n_ensembles)``. Member ``k`` then adds the
-        slices ``[begin, begin + (k + 1) * period)`` and, except for the last member,
-        multiplies by ``(1 - learning_rate * model_shrink_rate) ** (end - tree_count)``.
-        The trees overlap. The last member is the full model.
+        contains the trees ``[0, begin)``, ``begin = tree_count - period * count`` and
+        ``period = tree_count // (2 * count)``. Member ``k`` then adds the slices
+        ``[begin, begin + (k + 1) * period)`` and, except for the last member, multiplies
+        by ``(1 - learning_rate * model_shrink_rate) ** (end - tree_count)``. The trees
+        overlap. The last member is the full model.
+
+        CatBoost rejects a count that needs more than the fitted trees (two trees per
+        ensemble). The count used here is the largest one CatBoost would accept, at most
+        ``n_ensembles``.
 
         Returns:
-            Array of shape ``(n_ensembles, n_samples, n_targets)``.
+            Array of shape ``(count, n_samples, n_targets)``.
         """
         tree_count = int(self.tree_count_)
-        if n_ensembles < 1:
+        requested = int(n_ensembles)
+        if requested < 1:
             raise ValueError(f"n_ensembles must be >= 1, got {n_ensembles}.")
-        period = tree_count // (2 * int(n_ensembles))
-        if period < 1 or period * int(n_ensembles) >= tree_count:
-            raise ValueError(f"Not enough trees ({tree_count}) for {n_ensembles} virtual ensembles.")
-        begin = tree_count - period * int(n_ensembles)
+        count = min(requested, tree_count // 2)
+        period = tree_count // (2 * count) if count else 0
+        while count >= 1 and (period < 1 or period * count >= tree_count):
+            count -= 1
+            period = tree_count // (2 * count) if count else 0
+        if count < 1:
+            raise ValueError(f"Not enough trees ({tree_count}) for {requested} virtual ensembles.")
+        if count != requested:
+            module_logger.warning(
+                "Using %s virtual ensembles for %s trees; %s ensembles need at least %s trees.",
+                count,
+                tree_count,
+                requested,
+                2 * requested,
+            )
+        n_ensembles = count
+        begin = tree_count - period * n_ensembles
         params = self.get_all_params()
         shrink = float(params["learning_rate"]) * float(params["model_shrink_rate"])
 
