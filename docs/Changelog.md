@@ -7,6 +7,188 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.8.0 (2026-12-07)
+
+### Bug Fixes
+
+- Add guard for uncertainty_for_opt in mother_cv (CRITICAL)
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- Standardize uncertainty_for_opt output to single-column DataFrame
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- Use _is_multi_label check for CatBoost uncertainty schema
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **catboost**: Estimate multi-target knowledge from disjoint tree blocks
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **catboost**: Size multi-target ensembles to the fitted trees
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **catboost**: Use CatBoost virtual ensembles for multi-target knowledge
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **examples**: Leave filtered molecule rows on their index
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **examples**: Pass model_type into TabPFN feature selection
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **examples**: Read TabPFN predictions from pred
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Align classifier uncertainty output across backends and folds
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Align fold probabilities by class order in mother_cv
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Catboost uncertainty for opt column is now named knowledge uncertainty for the
+  multitask case which it actually is. ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Read single-label CatBoost probabilities as one label
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Return optimization output first in TabPFN predict_uncertainty
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **node**: Name multi-label probabilities like CatBoost
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **node**: Report multi-label uncertainty per label
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **node**: Use knowledge_method for the uncertainty_for_opt score
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Forward uncertainty_for_opt and fix TabPFN tests
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Keep multi-target means and per-group ranker scores
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Potential fix for pull request finding 'Document all breaking uncertainty-output
+  changes' ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Potential fix for pull request finding 'Document NotImplementedError when
+  uncertainty is unavailable' ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Reduce multi-output knowledge per row and keep fold probabilities in place
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+### Documentation
+
+- **examples**: Update uncertainty notebooks for the numpy array return
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **feature-selection**: Document Greedy Boruta as the default Boruta variant
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Describe multi-target CatBoost virtual ensembles
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Document NODE flow sample counts as BALD cost controls
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Document NODE's multi-target uncertainty columns
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Explain entropy-based total uncertainty in predict_uncertainty fallback
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **readme**: Describe the uncertainty_for_opt array and classifier entropies
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Complete breaking-change notes and NODE schema exceptions
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Exempt NODE joint scores from the multi-target max rule (#NNN)
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+### Features
+
+- Update uncertainty output for classifiers to exclude mean_predictions
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Add entropy-based predict_uncertainty to RandomForestClassifierMother
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Add multiclass and multi-label uncertainty to CatBoost classifier
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models**: Return total_uncertainty for uncertainty_for_opt in fallback and TabICL
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **models): feat(models**: Add full coverage classifier uncertainty
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Return a numpy array for uncertainty_for_opt in all models (#NNN)
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+### Refactoring
+
+- **models**: Tighten predict_uncertainty typing and fallback schema
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+### Testing
+
+- **models**: Check Lasso ARD optimization values against the full output
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+- **uncertainty**: Update tests for standardized uncertainty_for_opt behavior
+  ([#156](https://github.com/Bayer-Group/MotherML/pull/156),
+  [`2acf0d2`](https://github.com/Bayer-Group/MotherML/commit/2acf0d2f2ea71db12ccea2fd88376916b5de0a2a))
+
+
+## v3.7.14 (2026-12-07)
+
+### Chores
+
+- **deps**: Bump filelock from 4.2.1 to 4.3.0
+  ([#182](https://github.com/Bayer-Group/MotherML/pull/182),
+  [`18d5554`](https://github.com/Bayer-Group/MotherML/commit/18d55543485054175ddfd2bba056c78d6c3d935c))
+
+
 ## v3.7.13 (2026-12-04)
 
 ### Bug Fixes

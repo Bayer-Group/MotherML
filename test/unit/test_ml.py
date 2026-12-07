@@ -196,9 +196,9 @@ def test_predict_uncertainty_classification(all_classification_algorithms):
     all_classification_algorithms.fit(X_train, y_train)
     pred = all_classification_algorithms.predict_uncertainty(X_test)
 
+    # For classifiers, mean_predictions is NOT included (removed in this release)
     assert all(
         [
-            "mean_predictions" in pred.columns,
             "knowledge_uncertainty" in pred.columns,
             "data_uncertainty" in pred.columns,
             "total_uncertainty" in pred.columns,
@@ -361,6 +361,50 @@ def test_predict_uncertainty_fallback_multitarget_schema():
     assert result[mean_prediction_cols].isna().all().all()
 
 
+class _MultiOutputRegressorWithPredictProba(_MinimalMultiOutputRegressor):
+    """A regressor that also defines predict_proba. The fallback must not treat that as probabilities."""
+
+    def predict_proba(self, X):
+        raise AssertionError("predict_proba is not part of this multi-target fallback output")
+
+
+def test_predict_uncertainty_fallback_multitarget_keeps_mean_predictions_when_proba_unused():
+    """mean_predictions stays when predict_proba exists but the output has no probability columns."""
+    rng = np.random.default_rng(11)
+    X = pd.DataFrame(rng.random((20, 4)), columns=[f"f_{i}" for i in range(4)])
+    y = pd.DataFrame(rng.random((20, 2)), columns=["a", "b"])
+
+    model = _MultiOutputRegressorWithPredictProba()
+    model.fit(X, y)
+    result = model.predict_uncertainty(X)
+
+    assert {"target_0_mean_predictions", "target_1_mean_predictions"} <= set(result.columns)
+    assert not any("proba_" in column for column in result.columns)
+    assert result[["target_0_mean_predictions", "target_1_mean_predictions"]].isna().all().all()
+
+
+class _MinimalMultiOutputClassifier(_MinimalMultiOutputRegressor):
+    """A multi-output classifier without predict_proba, so only the schema marks it as a classifier."""
+
+    _estimator_type = "classifier"
+
+
+def test_predict_uncertainty_fallback_multitarget_classifier_has_no_mean_predictions():
+    """Classifiers report no mean_predictions in the fallback, also per target."""
+    rng = np.random.default_rng(5)
+    X = pd.DataFrame(rng.random((20, 4)))
+    y = pd.DataFrame(rng.integers(0, 2, (20, 2)))
+
+    result = _MinimalMultiOutputClassifier().fit(X, y).predict_uncertainty(X)
+
+    expected = {
+        f"target_{idx}_{field}"
+        for idx in range(2)
+        for field in ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
+    }
+    assert set(result.columns) == expected
+
+
 def test_predict_uncertainty_fallback_multitarget_preserves_index():
     """AbstractMotherPipeline fallback preserves the input DataFrame index for multi-output."""
     rng = np.random.default_rng(7)
@@ -375,13 +419,65 @@ def test_predict_uncertainty_fallback_multitarget_preserves_index():
     assert result.index.tolist() == idx
 
 
+class _MinimalClassifier(ml.AbstractMotherPipeline):
+    """Minimal concrete classifier for testing the entropy fallback of AbstractMotherPipeline."""
+
+    _estimator_type = "classifier"
+
+    def fit(self, X, y=None):
+        return self
+
+    def predict_proba(self, X):
+        rng = np.random.default_rng(0)
+        return rng.dirichlet(np.ones(3), size=len(X))
+
+    def predict(self, X):
+        return self.predict_proba(X).argmax(axis=1)
+
+    def get_hyperparameter_space(self, X, y, trial, prefix=""):
+        return {}
+
+    def set_params(self, **params):
+        return self
+
+    def get_params(self, deep=True):
+        return {}
+
+
+def test_predict_uncertainty_fallback_classifier_for_opt_returns_total():
+    """The classifier fallback returns the entropy total_uncertainty column for uncertainty_for_opt."""
+    idx = [f"row_{i}" for i in range(20)]
+    X = pd.DataFrame(np.random.default_rng(1).random((20, 4)), index=idx)
+    model = _MinimalClassifier().fit(X)
+
+    full = model.predict_uncertainty(X)
+    result = model.predict_uncertainty(X, uncertainty_for_opt=True)
+
+    proba = model.predict_proba(X)
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(idx),)
+    np.testing.assert_allclose(result, -(proba * np.log(proba)).sum(axis=1))
+    np.testing.assert_array_equal(result, full["total_uncertainty"].to_numpy(dtype=float))
+
+
+def test_predict_uncertainty_fallback_for_opt_without_total_raises_notimplementederror():
+    """Without explicit uncertainty support, uncertainty_for_opt raises NotImplementedError."""
+    X = pd.DataFrame(np.random.default_rng(2).random((20, 4)))
+    y = pd.DataFrame(np.random.default_rng(3).random((20, 2)))
+    model = _MinimalMultiOutputRegressor()
+    model.fit(X, y)
+
+    with pytest.raises(NotImplementedError, match="Uncertainty quantification is not implemented"):
+        model.predict_uncertainty(X, uncertainty_for_opt=True)
+
+
 # ---------------------------------------------------------------------------
 # Issue #444 — point 2: uncertainty_for_opt logs a warning for multi-task
 # ---------------------------------------------------------------------------
 
 
 def test_catboost_regressor_uncertainty_for_opt_multitarget_warns(caplog):
-    """CatboostRegressorMother logs a warning and returns total_uncertainty for multi-target uncertainty_for_opt."""
+    """CatboostRegressorMother logs a warning and returns knowledge_uncertainty for multi-target uncertainty_for_opt."""
 
     rng = np.random.default_rng(42)
     X = pd.DataFrame(rng.random((60, 5)), columns=[f"f_{i}" for i in range(5)])
@@ -397,6 +493,5 @@ def test_catboost_regressor_uncertainty_for_opt_multitarget_warns(caplog):
     assert any("max of per-target" in m for m in caplog.messages), (
         f"Expected a 'max of per-target' warning; got: {caplog.messages}"
     )
-    assert isinstance(result, pd.DataFrame)
-    assert list(result.columns) == ["total_uncertainty"]
-    assert len(result) == len(X_test)
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(X_test),)

@@ -1,5 +1,5 @@
 import logging
-from typing import Mapping, Optional, Union
+from typing import Any, Mapping, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -215,7 +215,9 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
                 setattr(self, attribute, getattr(self.ard_, attribute))
         return self
 
-    def predict_uncertainty(self, X, uncertainty_for_opt: bool = False, **kwargs):
+    def predict_uncertainty(
+        self, X: Union[pd.DataFrame, np.ndarray], uncertainty_for_opt: bool = False, **kwargs: Any
+    ) -> Union[pd.DataFrame, np.ndarray]:
         """
         Predict targets with uncertainty.
 
@@ -227,16 +229,23 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
             X: array-like
                 Feature matrix.
             uncertainty_for_opt: bool, optional
-                If ``True``, return only the ``total_uncertainty`` column.
+                If ``True``, return only the ``knowledge_uncertainty`` values as a one-dimensional
+                numpy array. For ARD regression, data_uncertainty is constant (derived from alpha),
+                so the varying component (knowledge_uncertainty) is the relevant signal
+                for optimization and active learning.
             **kwargs:
                 Passed to the generic fallback when ``uncertainty=False``.
 
         Returns:
             pd.DataFrame: Columns ``pred``, ``mean_predictions``, ``knowledge_uncertainty``,
-            ``data_uncertainty`` and ``total_uncertainty``.
+            ``data_uncertainty`` and ``total_uncertainty``; a numpy array with ``uncertainty_for_opt=True``.
+
+        Raises:
+            NotImplementedError: If ``uncertainty_for_opt=True`` with ``uncertainty=False``. The
+                generic fallback then has no uncertainty estimate to return.
         """
         if not self.uncertainty:
-            return super().predict_uncertainty(X, **kwargs)
+            return super().predict_uncertainty(X, uncertainty_for_opt=uncertainty_for_opt, **kwargs)
         check_is_fitted(self, "ard_")
         pred, total = self.ard_.predict(X, return_std=True)
         data = np.full_like(total, np.sqrt(1.0 / self.ard_.alpha_))
@@ -253,7 +262,7 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
             index=index,
         )
         if uncertainty_for_opt:
-            return result.loc[:, ["total_uncertainty"]]
+            return np.asarray(knowledge, dtype=float)
         return result
 
     def get_hyperparameter_space(self, X, y, trial: Trial, prefix: str = "") -> dict:
