@@ -1002,3 +1002,28 @@ class TestCatboostModels(unittest.TestCase):
         # Test that restored model works
         predictions = new_model.predict(self.X)
         self.assertIsInstance(predictions, np.ndarray)
+
+
+def test_multi_target_knowledge_is_the_spread_of_disjoint_tree_blocks():
+    """MultiRMSE has no virtual ensembles, so knowledge is the std of tree blocks, not of boosting prefixes."""
+    features, targets = make_regression(n_samples=40, n_features=4, n_targets=2, random_state=0)
+    X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(4)])
+    y = pd.DataFrame(targets, columns=["a", "b"])
+    n_ensembles = 4
+    model = CatboostRegressorMother(target_type="multi_target", iterations=16, verbose=False, random_seed=0)
+    model.fit(X, y, verbose=False)
+
+    result = model.predict_uncertainty(X, n_ensembles=n_ensembles, n_threads=1)
+    members = model._multi_target_ensemble_members(X, n_ensembles, 1)
+    expected_mean = members.mean(axis=0)
+    expected_knowledge = members.std(axis=0, ddof=0)
+
+    edges = np.linspace(0, int(model.tree_count_), n_ensembles + 1, dtype=int)
+    prefixes = [np.asarray(model.predict(X, ntree_end=int(end), thread_count=1, verbose=False)) for end in edges[1:]]
+    prefix_spread = np.stack(prefixes).std(axis=0, ddof=1)
+
+    for target in range(targets.shape[1]):
+        np.testing.assert_allclose(result[f"target_{target}_mean_predictions"], expected_mean[:, target])
+        np.testing.assert_allclose(result[f"target_{target}_knowledge_uncertainty"], expected_knowledge[:, target])
+        assert result[f"target_{target}_data_uncertainty"].isna().all()
+    assert not np.allclose(prefix_spread, expected_knowledge)

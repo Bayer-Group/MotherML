@@ -593,6 +593,46 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         else:
             return super().predict(data=X, **kwargs)
 
+    def _multi_target_ensemble_members(self, X: pd.DataFrame, n_ensembles: int, n_threads: int) -> np.ndarray:
+        """Predictions of disjoint tree blocks, each scaled to the full model.
+
+        CatBoost refuses ``virtual_ensembles_predict`` for MultiRMSE. The blocks
+        partition ``[0, tree_count_)``. Scaling a block by ``tree_count / block_length``
+        puts it on the same scale as the fitted model, so the standard deviation
+        across blocks is ensemble disagreement rather than the length of the block.
+
+        Returns:
+            Array of shape ``(n_members, n_samples, n_targets)``.
+        """
+        tree_count = int(self.tree_count_)
+        if tree_count < 1:
+            raise ValueError("The fitted model has no trees.")
+        if n_ensembles < 1:
+            raise ValueError(f"n_ensembles must be >= 1, got {n_ensembles}.")
+        n_members = min(int(n_ensembles), tree_count)
+        edges = np.linspace(0, tree_count, n_members + 1, dtype=int)
+        members: list[np.ndarray] = []
+        for start, end in zip(edges[:-1], edges[1:]):
+            start_tree = int(start)
+            end_tree = int(end)
+            if end_tree <= start_tree:
+                continue
+            block = np.asarray(
+                self.predict(
+                    X,
+                    ntree_start=start_tree,
+                    ntree_end=end_tree,
+                    thread_count=n_threads,
+                    verbose=False,
+                )
+            )
+            if block.ndim == 1:
+                block = block.reshape(-1, 1)
+            members.append(block * (tree_count / (end_tree - start_tree)))
+        if not members:
+            raise ValueError("No tree blocks could be formed for multi-target uncertainty.")
+        return np.stack(members, axis=0)
+
     def predict_uncertainty(
         self,
         X: pd.DataFrame,
@@ -643,7 +683,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             # to None. The 'total_uncertainty' column contains the IQR (Q3 - Q1)
             # which is the primary uncertainty measure.
             # For detailed uncertainty decomposition, consider using RMSEWithUncertainty
-            # loss or ensemble-based approaches (e.g., virtual ensembles with staged_predict).
+            # loss or ensemble-based approaches (virtual ensembles).
             uncertainty_df = pd.DataFrame(
                 {
                     "pred": model_predictions,
@@ -669,40 +709,18 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             uncertainty_df.insert(0, "pred", model_predictions)
 
         elif self.target_type == "multi_target":
-            module_logger.info("Using custom knowledge uncertainty prediction due to multi target regression")
-            eval_period = max(1, self.tree_count_ // n_ensembles)
-            staged_generator = self.staged_predict(
-                X,
-                ntree_start=0,
-                ntree_end=self.tree_count_,
-                eval_period=eval_period,
-                thread_count=n_threads,
-                verbose=True,
-            )
-
-            staged_predictions = list(staged_generator)  # get all results from the generator
-            if len(staged_predictions) != n_ensembles:
-                module_logger.warning(f"Generated {len(staged_predictions)} ensembles, expected {n_ensembles}")
-
-            # Validate the structure of staged_predictions
-            if not staged_predictions or not isinstance(staged_predictions[0], np.ndarray):
-                raise ValueError(
-                    "Unexpected structure in staged_predictions. Ensure the model is trained on multi-target data."
-                )
-
-            # calculate uncertainty and mean predictions from multiple tree results
-            knowledge_uncertainty: pd.DataFrame = pd.DataFrame(
-                np.array(staged_predictions).std(axis=0, ddof=1), index=X.index
-            )
-
-            mean_predictions: pd.DataFrame = pd.DataFrame(np.array(staged_predictions).mean(axis=0), index=X.index)
-
-            # Set the index to match the input DataFrame
-            # knowledge_uncertainty.index = X.index
-            # mean_predictions.index = X.index
-
-            # Assign column names and reorder: all predictions first, then means, then uncertainties
-            n_targets = staged_predictions[0].shape[1] if len(staged_predictions[0].shape) > 1 else 1
+            # MultiRMSE rejects virtual_ensembles_predict. Cumulative staged_predict
+            # prefixes follow the boosting path, so their spread is not disagreement
+            # among ensemble members. Disjoint tree blocks are the members instead:
+            # each block is scaled to the full model, and knowledge uncertainty is
+            # their standard deviation, matching the single-target virtual-ensemble scale.
+            module_logger.info("Estimating multi-target knowledge uncertainty from disjoint tree blocks")
+            members = self._multi_target_ensemble_members(X, n_ensembles, n_threads)
+            mean_values = members.mean(axis=0)
+            knowledge_values = members.std(axis=0, ddof=0)
+            n_targets = mean_values.shape[1]
+            mean_predictions = pd.DataFrame(mean_values, index=X.index)
+            knowledge_uncertainty = pd.DataFrame(knowledge_values, index=X.index)
             mean_predictions.columns = [f"target_{i}_mean_predictions" for i in range(n_targets)]
             knowledge_uncertainty.columns = [f"target_{i}_knowledge_uncertainty" for i in range(n_targets)]
             target_indices = [str(i) for i in range(n_targets)]
