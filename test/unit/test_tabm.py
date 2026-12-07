@@ -287,8 +287,8 @@ def test_tuning_overrides_depth(data, small_params, n_blocks):
     trial = FixedTrial(model.default_parameters() | {"n_blocks": 4})
     suggested = model.get_hyperparameter_space(X, y, trial)
     assert suggested["n_blocks"] == 4
-    assert trial.distributions["n_blocks"].low == 2
-    assert trial.distributions["n_blocks"].high == 4
+    assert trial.distributions["n_blocks"].low == 1
+    assert trial.distributions["n_blocks"].high == 5
     assert (trial.distributions["lr"].low, trial.distributions["lr"].high, trial.distributions["lr"].log) == (
         3e-5,
         5e-3,

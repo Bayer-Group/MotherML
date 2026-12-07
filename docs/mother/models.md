@@ -390,7 +390,7 @@ Linear, linear/ReLU, periodic, and categorical-only inputs therefore use three
 blocks. This is a fixed rule, not a search for the best depth. Set
 `n_blocks` to a positive integer to use that depth during ordinary fitting;
 the actual fitted depth is stored in `n_blocks_` without changing the constructor
-parameter. MotherTuner continues to search depths from one to four, overriding
+parameter. MotherTuner continues to search depths from one to five, overriding
 either `None` or an explicit depth, with three blocks in its default first trial.
 This changes the untuned PWL default from three blocks to two; specify
 `n_blocks=3` to retain the previous depth.
@@ -558,7 +558,9 @@ small, comparable range: without it, California R² fell to about 0.
   settings stay inside it. Learning rate is on a log scale from 3e-5 to 5e-3:
   the paper stops at 1e-3 because those runs use early stopping, pytabkit
   samples up to 3e-3, and the TabM repository samples up to 5e-3. The default
-  rate is 0.002. Depth runs from 2 to 4 blocks, width from 64 to 1024 in steps
+  rate is 0.002. Depth runs from 1 to 5 blocks: Table 11 uses 2 to 4, the
+  TabM paper and repository search 1 to 5, and pytabkit samples both 1 and 5.
+  Width runs from 64 to 1024 in steps
   of 16 (the default width is 512, matching pytabkit and the TabM starting
   configuration), dropout from 0 to 0.5, and weight decay either off or on a
   log scale from 1e-4 to 0.1. The default is pytabkit's zero weight decay.

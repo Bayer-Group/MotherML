@@ -81,8 +81,11 @@ _PAPER_WEIGHT_DECAY = (1e-4, 1e-1)
 # which stays inside the logarithmic range and is enqueued as an extra starting trial.
 _DEFAULT_WEIGHT_DECAY = 0.0
 _TABM_WEIGHT_DECAY = 3e-4
-_MIN_TUNED_BLOCKS = 2
-_MAX_TUNED_BLOCKS = 4
+# Table 11 uses 2 to 4 blocks. The TabM paper and repository search 1 to 5
+# (1 to 4 with piecewise-linear embeddings). pytabkit's default space includes
+# 1 and its TabArena space includes 5, so the tuned interval is their union.
+_MIN_TUNED_BLOCKS = 1
+_MAX_TUNED_BLOCKS = 5
 _MIN_TUNED_WIDTH = 64
 _MAX_TUNED_WIDTH = 1024
 _WIDTH_STEP = 16
@@ -211,7 +214,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 follows pytabkit's depth heuristic: two blocks when PWL
                 embeddings are active on numeric features, otherwise three.
                 An explicit positive integer is used as given. MotherTuner
-                searches depths from one to four regardless of this setting.
+                searches depths from one to five regardless of this setting.
                 The fitted depth is available as ``n_blocks_``.
             d_block: Width of each MLP block.
             dropout: Dropout rate used by the MLP backbone.
