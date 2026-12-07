@@ -554,20 +554,25 @@ small, comparable range: without it, California R² fell to about 0.
 - Mother discovers the wrappers under `algorithm="tabm"`. They support sklearn
   cloning, serialization, pipelines, cross-validation, and MotherTuner.
   The tuning space follows the TabM ranges in Sergazinov et al.
-  (arXiv:2609.16309, Table 11): learning rate on a log scale from 3e-5 to the
-  default 0.002 (the paper stops at 1e-3 because those runs use early
-  stopping, which Mother does not have yet), depth from 2 to 4 blocks, width
-  from 64 to 1024 in steps of 16, dropout from 0 to 0.5, and weight decay on a
-  log scale from 1e-4 to 0.1. Ensemble size `k` stays at the value set on the
-  estimator (default 32). Piecewise-linear embeddings use 2 to 128 bins and an
-  embedding size from 8 to 32 in steps of 4. The epoch count is still searched
-  up to `max_epochs`, because training always runs every epoch until early
-  stopping is added. Loss tuning is off unless `tune_loss_function=True`.
+  (arXiv:2609.16309, Table 11), widened so the pytabkit and TabM-repository
+  settings stay inside it. Learning rate is on a log scale from 3e-5 to 5e-3:
+  the paper stops at 1e-3 because those runs use early stopping, pytabkit
+  samples up to 3e-3, and the TabM repository samples up to 5e-3. The default
+  rate is 0.002. Depth runs from 2 to 4 blocks, width from 64 to 1024 in steps
+  of 16 (the default width is 512, matching pytabkit and the TabM starting
+  configuration), dropout from 0 to 0.5, and weight decay either off or on a
+  log scale from 1e-4 to 0.1. The default is pytabkit's zero weight decay.
+  Ensemble size `k` stays at the value set on the estimator (default 32).
+  Piecewise-linear embeddings use 2 to 128 bins and an embedding size from 8
+  to 32 in steps of 4. The epoch count is still searched up to `max_epochs`,
+  because training always runs every epoch until early stopping is added.
+  Loss tuning is off unless `tune_loss_function=True`. MotherTuner always
+  enqueues the TabM repository's weight decay of 3e-4 after the default trial.
   With `arch_type="auto"`, `num_emb_type="auto"`, or `tune_loss_function=True`,
-  MotherTuner enqueues one extra starting trial per option after the default
-  trial (the mini architecture, each embedding other than piecewise-linear,
-  and log-cosh plus Huber, or focal for binary classification). Tweedie has
-  no starting trial, because it is only offered for nonnegative targets.
+  it also enqueues one extra starting trial per option (the mini architecture,
+  each embedding other than piecewise-linear, and log-cosh plus Huber, or
+  focal for binary classification). Tweedie has no starting trial, because it
+  is only offered for nonnegative targets.
   Each starting trial counts toward `n_trials_optuna` and `n_startup_trials`.
 - `predict_uncertainty()` reports regression member spread and the classification
   entropy decomposition described below.

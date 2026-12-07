@@ -291,12 +291,16 @@ def test_tuning_overrides_depth(data, small_params, n_blocks):
     assert trial.distributions["n_blocks"].high == 4
     assert (trial.distributions["lr"].low, trial.distributions["lr"].high, trial.distributions["lr"].log) == (
         3e-5,
-        0.002,
+        5e-3,
         True,
     )
     width = trial.distributions["d_block"]
     assert (width.low, width.high, width.step) == (64, 1024, 16)
-    decay = trial.distributions["weight_decay"]
+    assert suggested["weight_decay"] == 0.0
+    assert set(trial.distributions["weight_decay_disabled"].choices) == {True, False}
+    positive = FixedTrial(model.default_parameters() | {"weight_decay_disabled": False, "weight_decay": 3e-4})
+    assert model.get_hyperparameter_space(X, y, positive)["weight_decay"] == 3e-4
+    decay = positive.distributions["weight_decay"]
     assert (decay.low, decay.high, decay.log) == (1e-4, 0.1, True)
     assert "k" not in trial.distributions
     embedding = trial.distributions["d_embedding"]
@@ -985,7 +989,7 @@ def test_pipeline_cross_validation_and_tuning_contract(data, small_params, num_e
     pipeline = PipelineWithHyperparameterRooting([("scale", StandardScaler()), ("model", model)])
     trial = FixedTrial({"model__" + name: value for name, value in model.default_parameters().items()})
     suggested = pipeline.get_hyperparameter_space(X, y, trial)
-    assert suggested == pipeline.default_parameters()
+    assert suggested == _resolved_weight_decay(pipeline.default_parameters())
     assert clone(pipeline).set_params(**suggested).get_params()["model__k"] == small_params["k"]
     if num_emb_type == "pwl":
         assert {"model__d_embedding", "model__num_emb_n_bins"} <= suggested.keys()
@@ -1010,7 +1014,7 @@ def test_embedding_tuning_ranges_and_nondefault_values(data, small_params, estim
     values = model.default_parameters() | {"d_embedding": 12, "num_emb_n_bins": 13}
     trial = FixedTrial(values)
     suggested = model.get_hyperparameter_space(X, y, trial)
-    assert suggested == values
+    assert suggested == _resolved_weight_decay(values)
     embedding = trial.distributions["d_embedding"]
     assert (embedding.low, embedding.high, embedding.step) == (8, 32, 4)
     bins = trial.distributions["num_emb_n_bins"]
@@ -1041,9 +1045,7 @@ def test_embedding_tuning_ranges_and_nondefault_values(data, small_params, estim
 def test_auto_embedding_type_tuning(data, small_params, embedding_type, extra_params, expected_module):
     X, y = data
     model = TabMRegressorMother(**small_params, num_emb_type="auto")
-    defaults = model.default_parameters()
-    names = ("lr", "n_blocks", "d_block", "dropout", "weight_decay")
-    values = {name: defaults[name] for name in names}
+    values = _base_values(model)
     values.update({"num_emb_type": embedding_type, "d_embedding": 12} | extra_params)
 
     trial = FixedTrial(values)
@@ -1070,10 +1072,7 @@ def test_auto_embedding_type_tuning(data, small_params, embedding_type, extra_pa
 def test_auto_embedding_tuning_can_select_none(data, small_params):
     X, y = data
     model = TabMRegressorMother(**small_params, num_emb_type="auto")
-    defaults = model.default_parameters()
-    names = ("lr", "n_blocks", "d_block", "dropout", "weight_decay")
-    values = {name: defaults[name] for name in names}
-    trial = FixedTrial(values | {"num_emb_type": "none"})
+    trial = FixedTrial(_base_values(model) | {"num_emb_type": "none"})
     suggested = model.get_hyperparameter_space(X, y, trial)
     assert suggested["num_emb_type"] == "none"
     assert {"d_embedding", "num_emb_n_bins", "num_emb_n_frequencies"}.isdisjoint(suggested)
@@ -1082,9 +1081,28 @@ def test_auto_embedding_tuning_can_select_none(data, small_params):
     assert fitted.predict(X[:5]).shape == (5,)
 
 
+def _resolved_weight_decay(params):
+    """Turn the search switch into the weight decay passed to the estimator."""
+    resolved = dict(params)
+    disabled_keys = [
+        key for key in resolved if key == "weight_decay_disabled" or key.endswith("__weight_decay_disabled")
+    ]
+    if not disabled_keys:
+        return resolved
+    disabled = resolved.pop(disabled_keys[0])
+    if disabled:
+        key = disabled_keys[0]
+        prefix = "" if key == "weight_decay_disabled" else key[: -len("weight_decay_disabled")]
+        resolved[prefix + "weight_decay"] = 0.0
+    return resolved
+
+
 def _base_values(model):
     defaults = model.default_parameters()
-    return {name: defaults[name] for name in ("lr", "n_blocks", "d_block", "dropout", "weight_decay")}
+    values = {name: defaults[name] for name in ("lr", "n_blocks", "d_block", "dropout", "weight_decay_disabled")}
+    if not defaults["weight_decay_disabled"]:
+        values["weight_decay"] = defaults["weight_decay"]
+    return values
 
 
 @pytest.mark.parametrize("target_type", ["single_target", "multi_target"])
@@ -1315,7 +1333,7 @@ def test_custom_regression_loss_is_used_and_not_tuned(data, small_params):
     defaults = model.default_parameters()
     assert {"loss_function", "tweedie_variance_power"}.isdisjoint(defaults)
     trial = FixedTrial(defaults)
-    assert model.get_hyperparameter_space(X, targets, trial) == defaults
+    assert model.get_hyperparameter_space(X, targets, trial) == _resolved_weight_decay(defaults)
     assert "loss_function" not in trial.distributions
     fitted = clone(model).fit(X, targets)
     assert fitted.net_.criterion_.loss is fitted.loss_function
@@ -1496,7 +1514,7 @@ def test_auto_architecture_tuning(data, small_params, estimator, arch_type):
     assert pipeline.default_parameters()["model__arch_type"] == "tabm"
     trial = FixedTrial(values)
     suggested = pipeline.get_hyperparameter_space(X, y, trial)
-    assert suggested == values
+    assert suggested == _resolved_weight_decay(values)
     assert trial.distributions["model__arch_type"].choices == ("tabm", "tabm-mini")
     fitted = clone(pipeline).set_params(**suggested).fit(X, y)
     module = fitted.named_steps["model"].net_.module_
@@ -1712,9 +1730,16 @@ def _assert_starts_lie_in_search_space(model, X, y) -> list[dict]:
     return sampled
 
 
-def test_fixed_tabm_adds_no_starting_configurations(small_params):
-    assert TabMRegressorMother(**small_params).additional_default_parameters() == []
-    assert TabMClassifierMother(**small_params, tune_loss_function=True).additional_default_parameters() == []
+def test_fixed_tabm_starts_from_the_original_weight_decay(small_params):
+    for model in (
+        TabMRegressorMother(**small_params),
+        TabMClassifierMother(**small_params, tune_loss_function=True),
+    ):
+        starts = model.additional_default_parameters()
+        assert len(starts) == 1
+        assert starts[0]["weight_decay_disabled"] is False
+        assert starts[0]["weight_decay"] == 3e-4
+        assert model.default_parameters()["weight_decay_disabled"] is True
 
 
 def test_optional_branches_get_one_start_each(data, small_params):
@@ -1726,7 +1751,7 @@ def test_optional_branches_get_one_start_each(data, small_params):
     assert defaults["arch_type"] == "tabm"
     assert defaults["num_emb_type"] == "pwl"
     assert defaults["loss_function"] == "mse"
-    assert [start["arch_type"] for start in starts] == ["tabm-mini", *["tabm"] * 6]
+    assert [start["arch_type"] for start in starts] == ["tabm-mini", *["tabm"] * 7]
     assert [start["num_emb_type"] for start in starts] == [
         "pwl",
         "none",
@@ -1735,39 +1760,50 @@ def test_optional_branches_get_one_start_each(data, small_params):
         "periodic",
         "pwl",
         "pwl",
+        "pwl",
     ]
-    assert [start["loss_function"] for start in starts] == [*["mse"] * 5, "logcosh", "huber"]
-    assert starts[-1]["huber_delta"] == 1.0
+    assert [start["loss_function"] for start in starts] == [*["mse"] * 5, "logcosh", "huber", "mse"]
+    assert starts[-1]["weight_decay_disabled"] is False
+    assert starts[-1]["weight_decay"] == 3e-4
+    assert starts[-2]["huber_delta"] == 1.0
     assert "num_emb_n_bins" not in starts[1]
     assert starts[2]["d_embedding"] == 16
     periodic = starts[4]
     assert periodic["num_emb_n_frequencies"] == 48
     assert "num_emb_n_bins" not in periodic
-    assert "tweedie_variance_power" not in starts[-1]
+    assert "tweedie_variance_power" not in starts[-2]
 
     sampled = _assert_starts_lie_in_search_space(model, X, y)
     assert sampled[0]["loss_function"] == "mse"
-    assert [params["loss_function"] for params in sampled[-2:]] == ["logcosh", "huber"]
+    assert [params["loss_function"] for params in sampled[-3:-1]] == ["logcosh", "huber"]
+    assert sampled[-1]["weight_decay"] == 3e-4
 
 
 def test_fixed_loss_and_multiclass_add_no_loss_start(data, small_params):
     X, y = data
     huber = TabMRegressorMother(**small_params, loss_function="huber", tune_loss_function=True)
-    assert huber.additional_default_parameters() == []
+    huber_starts = huber.additional_default_parameters()
+    assert len(huber_starts) == 1
+    assert huber_starts[0]["loss_function"] == "huber"
+    assert huber_starts[0]["weight_decay"] == 3e-4
     assert huber.default_parameters()["huber_delta"] == 1.0
     _assert_starts_lie_in_search_space(huber, X, np.abs(y))
 
     binary = TabMClassifierMother(**small_params, model_type="classification_binary", tune_loss_function=True)
     labels = (y > 0).astype(int)
     focal = binary.additional_default_parameters()
-    assert len(focal) == 1
+    assert len(focal) == 2
     assert focal[0]["loss_function"] == "focal"
     assert focal[0]["focal_gamma"] == 2.0
     assert focal[0]["focal_alpha_strength"] == -0.5
+    assert focal[1]["weight_decay"] == 3e-4
     _assert_starts_lie_in_search_space(binary, X, labels)
 
     multiclass = TabMClassifierMother(**small_params, model_type="classification_multiclass", tune_loss_function=True)
-    assert multiclass.additional_default_parameters() == []
+    multiclass_starts = multiclass.additional_default_parameters()
+    assert len(multiclass_starts) == 1
+    assert multiclass_starts[0]["loss_function"] == multiclass.default_parameters()["loss_function"]
+    assert multiclass_starts[0]["weight_decay"] == 3e-4
 
 
 def test_pipeline_completes_starts_and_custom_spaces_drop_them(data, small_params):
@@ -1775,8 +1811,9 @@ def test_pipeline_completes_starts_and_custom_spaces_drop_them(data, small_param
     model = TabMRegressorMother(**small_params, arch_type="auto")
     pipeline = PipelineWithHyperparameterRooting([("model", model)])
     starts = pipeline.additional_default_parameters()
-    assert len(starts) == 1
+    assert len(starts) == 2
     assert starts[0]["model__arch_type"] == "tabm-mini"
+    assert starts[1]["model__weight_decay"] == 3e-4
     assert set(starts[0]) == set(pipeline.default_parameters())
 
     derived = mother_utils.get_additional_default_parameters(None, None, None, model)

@@ -64,15 +64,23 @@ _TORCH_RNG_LOCK = threading.Lock()
 _EMBEDDING_TYPES = ("linear", "linear_relu", "periodic", "pwl")
 # Lower end of the tuned epoch range; fewer epochs badly undertrain all but the smallest datasets.
 _MIN_TUNED_MAX_EPOCHS = 10
-# Sergazinov et al., arXiv:2609.16309, Table 11. That space trains for 256 epochs and
-# stops after 16 epochs without improvement. Early stopping is not available yet, so
-# the learning-rate ceiling stays at Mother's default of 0.002 (above the paper's
-# 1e-3) and the epoch count is still searched up to max_epochs. The width step is
-# the one used for the MLP in the same appendix, so 256 remains a valid width.
+# Sergazinov et al., arXiv:2609.16309, Table 11, train for 256 epochs and stop after
+# 16 epochs without improvement, so their learning-rate ceiling is 1e-3. Early
+# stopping is not available yet. pytabkit samples learning rates up to 3e-3 and the
+# TabM repository up to 5e-3 (https://github.com/yandex-research/tabm); both use
+# 0.002 as the default rate. The interval keeps the paper's floor and the
+# repository's ceiling, so those defaults and ranges stay reachable. The width step
+# is the one used for the MLP in the same appendix. pytabkit and the TabM starting
+# configuration use width 512.
 _PAPER_LEARNING_RATE = (3e-5, 1e-3)
+_TABM_LEARNING_RATE = (1e-4, 5e-3)
 _DEFAULT_LEARNING_RATE = 0.002
+_DEFAULT_WIDTH = 512
 _PAPER_WEIGHT_DECAY = (1e-4, 1e-1)
-_DEFAULT_WEIGHT_DECAY = 3e-4
+# pytabkit trains with no weight decay. The TabM repository's AdamW default is 3e-4,
+# which stays inside the logarithmic range and is enqueued as an extra starting trial.
+_DEFAULT_WEIGHT_DECAY = 0.0
+_TABM_WEIGHT_DECAY = 3e-4
 _MIN_TUNED_BLOCKS = 2
 _MAX_TUNED_BLOCKS = 4
 _MIN_TUNED_WIDTH = 64
@@ -152,7 +160,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         target_type: Literal["single_target", "multi_target"] = "single_target",
         model_type: props.ModelType | None = None,
         n_blocks: int | None = None,
-        d_block: int = 256,
+        d_block: int = _DEFAULT_WIDTH,
         dropout: float = 0.1,
         k: int = 32,
         arch_type: Literal["tabm", "tabm-mini", "auto"] = "tabm",
@@ -172,7 +180,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         focal_alpha_strength: float = -0.5,
         focal_gamma: float = 2.0,
         lr: float = 0.002,
-        weight_decay: float = 0.0003,
+        weight_decay: float = _DEFAULT_WEIGHT_DECAY,
         max_epochs: int = 100,
         tune_max_epochs: bool = True,
         batch_size: int = 256,
@@ -296,13 +304,15 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 larger values down-weight well-classified samples more
                 strongly. Tuned when focal loss is used.
             lr: AdamW learning rate. MotherTuner searches a log range from
-                3e-5 up to this default of 0.002. The published TabM range
-                stops at 1e-3 because those runs use early stopping.
+                3e-5 to 5e-3, which contains this default of 0.002, pytabkit's
+                samples up to 3e-3, and the TabM repository's range. The
+                agentic TabM range stops at 1e-3 because those runs use early
+                stopping.
             weight_decay: AdamW weight decay for parameters not excluded by
-                TabM's parameter-group rules. MotherTuner searches it on a log
-                range from 1e-4 to 0.1, which contains the default 3e-4. Set
-                ``0`` on the estimator to turn decay off; that point is not
-                mixed into the log range.
+                TabM's parameter-group rules. The default ``0`` is pytabkit's
+                setting. MotherTuner can keep that or sample a log range from
+                1e-4 to 0.1. The TabM repository's ``3e-4`` is an extra
+                starting trial inside that range.
             max_epochs: Number of skorch training epochs. Training always
                 runs all epochs; there is no early stopping. When
                 ``tune_max_epochs`` is true, this is also the upper bound for
@@ -815,8 +825,11 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         Returns:
             Suggested parameter values, with names prefixed when requested.
         """
-        learning_rate_low, learning_rate_high = _bounds_including(*_PAPER_LEARNING_RATE, _DEFAULT_LEARNING_RATE)
-        weight_decay_low, weight_decay_high = _bounds_including(*_PAPER_WEIGHT_DECAY, _DEFAULT_WEIGHT_DECAY)
+        learning_rate_low, learning_rate_high = _bounds_including(
+            min(_PAPER_LEARNING_RATE[0], _TABM_LEARNING_RATE[0]),
+            max(_PAPER_LEARNING_RATE[1], _TABM_LEARNING_RATE[1]),
+            _DEFAULT_LEARNING_RATE,
+        )
         parameters = {
             prefix + "lr": trial.suggest_float(prefix + "lr", learning_rate_low, learning_rate_high, log=True),
             prefix + "n_blocks": trial.suggest_int(prefix + "n_blocks", _MIN_TUNED_BLOCKS, _MAX_TUNED_BLOCKS),
@@ -824,9 +837,7 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
                 prefix + "d_block", _MIN_TUNED_WIDTH, _MAX_TUNED_WIDTH, step=_WIDTH_STEP
             ),
             prefix + "dropout": trial.suggest_float(prefix + "dropout", 0.0, 0.5),
-            prefix + "weight_decay": trial.suggest_float(
-                prefix + "weight_decay", weight_decay_low, weight_decay_high, log=True
-            ),
+            prefix + "weight_decay": self._suggest_weight_decay(trial, prefix),
         }
         if self._tunes_max_epochs():
             parameters[prefix + "max_epochs"] = trial.suggest_int(
@@ -901,9 +912,9 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             for name, value in {
                 "lr": _DEFAULT_LEARNING_RATE,
                 "n_blocks": 3,
-                "d_block": 256,
+                "d_block": _DEFAULT_WIDTH,
                 "dropout": 0.1,
-                "weight_decay": _DEFAULT_WEIGHT_DECAY,
+                "weight_decay_disabled": True,
             }.items()
         }
         if self._tunes_max_epochs():
@@ -943,10 +954,11 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
     def additional_default_parameters(self, prefix: str = "") -> list[dict[str, Any]]:
         """One starting configuration per optional architecture, embedding, and loss.
 
-        Each start is ``default_parameters`` with one option switched, so TPE judges that option by a sensible
-        configuration instead of only by random samples. MotherTuner enqueues these after the default trial.
-        Each start replaces one random start-up trial, so raise ``n_startup_trials`` and ``n_trials_optuna`` by
-        ``len(additional_default_parameters())`` when these branches are on.
+        The original TabM weight decay of 3e-4 is always included. pytabkit's default of no weight decay is the
+        first trial. Each other start is ``default_parameters`` with one option switched, so TPE judges that
+        option by a sensible configuration instead of only by random samples. MotherTuner enqueues these after
+        the default trial. Each start replaces one random start-up trial, so raise ``n_startup_trials`` and
+        ``n_trials_optuna`` by ``len(additional_default_parameters())`` when these branches are on.
 
         Tweedie has no start: it is offered only for nonnegative targets, which this method cannot see. Focal
         has a start only when ``model_type`` is ``classification_binary``, for the same reason. A fixed loss
@@ -962,7 +974,20 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         if self.tune_loss_function:
             for override in self._loss_starting_parameters():
                 starts.append({**defaults, **{prefix + key: value for key, value in override.items()}})
+        starts.append(self._original_tabm_weight_decay(defaults, prefix))
         return starts
+
+    def _suggest_weight_decay(self, trial: Trial, prefix: str) -> float:
+        """pytabkit's zero, or the logarithmic range that contains the TabM repository's 3e-4."""
+        disabled = trial.suggest_categorical(prefix + "weight_decay_disabled", [True, False])
+        if disabled:
+            return 0.0
+        low, high = _bounds_including(*_PAPER_WEIGHT_DECAY, _TABM_WEIGHT_DECAY)
+        return trial.suggest_float(prefix + "weight_decay", low, high, log=True)
+
+    def _original_tabm_weight_decay(self, defaults: dict[str, Any], prefix: str) -> dict[str, Any]:
+        """Default trial with the TabM repository's AdamW weight decay."""
+        return {**defaults, prefix + "weight_decay_disabled": False, prefix + "weight_decay": _TABM_WEIGHT_DECAY}
 
     def _loss_starting_parameters(self) -> list[dict[str, Any]]:
         """Loss overrides, without a prefix. Empty unless a subclass offers an alternative loss."""
@@ -1153,7 +1178,7 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         target_type: Literal["single_target", "multi_target"] = "single_target",
         model_type: props.ModelType | None = None,
         n_blocks: int | None = None,
-        d_block: int = 256,
+        d_block: int = _DEFAULT_WIDTH,
         dropout: float = 0.1,
         k: int = 32,
         arch_type: Literal["tabm", "tabm-mini", "auto"] = "tabm",
@@ -1172,7 +1197,7 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         focal_gamma: float = 2.0,
         auto_class_weights: Literal["default", "Balanced", "SqrtBalanced", "None"] | None = "default",
         lr: float = 0.002,
-        weight_decay: float = 0.0003,
+        weight_decay: float = _DEFAULT_WEIGHT_DECAY,
         max_epochs: int = 100,
         tune_max_epochs: bool = True,
         batch_size: int = 256,
