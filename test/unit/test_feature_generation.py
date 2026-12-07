@@ -11,10 +11,13 @@ from sklearn.pipeline import FeatureUnion
 
 from mother.feature_generation import config as fg_config
 from mother.feature_generation.core import (
+    AtomPairFingerprints,
     ChemicalDescriptors,
     FingerprintsGeneric,
     MaccsFingerprints,
     MorganFingerprints,
+    RDKitFingerprints,
+    TopologicalTorsionFingerprints,
 )
 
 
@@ -23,6 +26,8 @@ from mother.feature_generation.core import (
         "ChemicalDescriptors",
         "MorganFingerprints",
         "MaccsFingerprints",
+        "RDKitFingerprints",
+        "TopologicalTorsionFingerprints",
     ]
 )
 def transformer(request):
@@ -32,6 +37,10 @@ def transformer(request):
         return MorganFingerprints, fg_config.MorganFingerprintsParams
     elif request.param == "MaccsFingerprints":
         return MaccsFingerprints, fg_config.MaccsFingerprintsParams
+    elif request.param == "RDKitFingerprints":
+        return RDKitFingerprints, fg_config.RDKitFingerprintsParams
+    elif request.param == "TopologicalTorsionFingerprints":
+        return TopologicalTorsionFingerprints, fg_config.TopologicalTorsionFingerprintsParams
 
 
 class TestTransformers:
@@ -244,3 +253,127 @@ def test_morgan_generator_options_survive_clone_and_set_params(mols):
     assert tuned.parameters["includeRingMembership"] is False
     assert tuned.parameters["includeChirality"] is True
     assert tuned.includeChirality is True
+
+
+def test_other_rdkit_fingerprint_params_dump_is_applied(mols):
+    """A params-model dump must reach the RDKit generator for every convenience class."""
+    cases = [
+        (
+            AtomPairFingerprints,
+            "AtomPairFP",
+            fg_config.AtomPairFingerprintsParams(fpSize=128, minDistance=3, use2D=True),
+            {"minDistance": 3, "use2D": True, "countSimulation": False},
+        ),
+        (
+            RDKitFingerprints,
+            "RDKitFP",
+            fg_config.RDKitFingerprintsParams(fpSize=128, useBondOrder=False, maxPath=3),
+            {"useBondOrder": False, "maxPath": 3, "countSimulation": False},
+        ),
+        (
+            TopologicalTorsionFingerprints,
+            "TopologicalTorsionFP",
+            fg_config.TopologicalTorsionFingerprintsParams(fpSize=128, torsionAtomCount=3),
+            {"torsionAtomCount": 3, "countSimulation": False},
+        ),
+    ]
+    for cls, fp_type, params, expected in cases:
+        fingerprint = cls(**params.model_dump())
+        fingerprint.fit(mols)
+        for name, value in expected.items():
+            assert fingerprint.parameters[name] == value
+        generic = FingerprintsGeneric(fp_type, fingerprint.parameters, use_counts=True)
+        assert np.array_equal(_finite_rows(fingerprint.transform(mols)), _finite_rows(generic.fit_transform(mols)))
+
+
+def test_other_rdkit_generator_options_change_the_fingerprint(mols):
+    atom_pair = AtomPairFingerprints(fpSize=128, use2D=True).fit_transform(mols)
+    wider_pairs = AtomPairFingerprints(fpSize=128, use2D=True, minDistance=3).fit_transform(mols)
+    rdkit_fp = RDKitFingerprints(fpSize=128).fit_transform(mols)
+    without_bond_order = RDKitFingerprints(fpSize=128, useBondOrder=False).fit_transform(mols)
+    torsion = TopologicalTorsionFingerprints(fpSize=128).fit_transform(mols)
+    shorter_torsion = TopologicalTorsionFingerprints(fpSize=128, torsionAtomCount=3).fit_transform(mols)
+
+    assert not np.array_equal(_finite_rows(atom_pair), _finite_rows(wider_pairs))
+    assert not np.array_equal(_finite_rows(rdkit_fp), _finite_rows(without_bond_order))
+    assert not np.array_equal(_finite_rows(torsion), _finite_rows(shorter_torsion))
+
+
+def test_count_simulation_changes_bit_fingerprints(mols):
+    """countSimulation folds repetition into a bit vector and does not replace use_counts."""
+    for cls in (AtomPairFingerprints, RDKitFingerprints, TopologicalTorsionFingerprints):
+        extra = {"use2D": True} if cls is AtomPairFingerprints else {}
+        binary = cls(fpSize=128, use_counts=False, **extra).fit_transform(mols)
+        simulated = cls(fpSize=128, use_counts=False, countSimulation=True, **extra).fit_transform(mols)
+        assert not np.array_equal(_finite_rows(binary), _finite_rows(simulated))
+
+
+def test_atom_pair_defaults_match_the_params_model():
+    """Count fingerprints stay on, and use2D follows AtomPairFingerprintsParams (False)."""
+    fingerprint = AtomPairFingerprints()
+    assert fingerprint.use_counts is True
+    assert fingerprint.use2D is False
+    assert fingerprint.countSimulation is False
+    from_dump = AtomPairFingerprints(**fg_config.AtomPairFingerprintsParams().model_dump())
+    assert from_dump.get_params()["use2D"] is False
+    assert from_dump.get_params()["use_counts"] is True
+    assert from_dump.get_params()["includeChirality"] is False
+
+
+def test_other_fingerprint_chirality_aliases_match():
+    # Butan-2-ol has a 4-atom torsion, so topological torsion can see the chiral center.
+    molecules = np.array([Chem.MolFromSmiles("CC[C@H](C)O"), Chem.MolFromSmiles("CC[C@@H](C)O")])
+    for cls in (AtomPairFingerprints, TopologicalTorsionFingerprints):
+        extra = {"use2D": True} if cls is AtomPairFingerprints else {}
+        without_chirality = cls(fpSize=256, **extra).fit_transform(molecules)
+        from_snake_case = cls(fpSize=256, include_chirality=True, **extra).fit_transform(molecules)
+        from_rdkit_name = cls(fpSize=256, includeChirality=True, **extra).fit_transform(molecules)
+        assert not np.array_equal(without_chirality, from_rdkit_name)
+        assert np.array_equal(from_snake_case, from_rdkit_name)
+
+
+@pytest.mark.parametrize(
+    "cls",
+    [AtomPairFingerprints, RDKitFingerprints, TopologicalTorsionFingerprints],
+)
+def test_unknown_fingerprint_keyword_raises(cls):
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        cls(not_a_generator_option=True)
+
+
+@pytest.mark.parametrize("cls", [AtomPairFingerprints, TopologicalTorsionFingerprints])
+def test_other_fingerprint_disagreeing_chirality_names_raise(cls):
+    with pytest.raises(ValueError, match="disagree"):
+        cls(include_chirality=True, includeChirality=False)
+
+
+def test_other_fingerprint_options_survive_clone_and_set_params(mols):
+    atom_pair = AtomPairFingerprints(fpSize=64, use2D=True, minDistance=3, countSimulation=True)
+    cloned = clone(atom_pair)
+    assert cloned.get_params()["minDistance"] == 3
+    assert cloned.get_params()["countSimulation"] is True
+    assert cloned.get_params()["use_counts"] is True
+    assert np.array_equal(_finite_rows(atom_pair.fit_transform(mols)), _finite_rows(cloned.fit_transform(mols)))
+
+    tuned = AtomPairFingerprints(fpSize=64, use2D=True)
+    tuned.set_params(minDistance=4, include_chirality=True)
+    tuned.fit(mols)
+    assert tuned.parameters["minDistance"] == 4
+    assert tuned.parameters["includeChirality"] is True
+    assert tuned.includeChirality is True
+
+    rdkit_fp = RDKitFingerprints(fpSize=64)
+    rdkit_fp.set_params(useHs=False, branchedPaths=False)
+    rdkit_fp.fit(mols)
+    assert rdkit_fp.parameters["useHs"] is False
+    assert rdkit_fp.parameters["branchedPaths"] is False
+    cloned_rdkit = clone(rdkit_fp)
+    assert cloned_rdkit.get_params()["useHs"] is False
+    assert np.array_equal(_finite_rows(rdkit_fp.transform(mols)), _finite_rows(cloned_rdkit.fit_transform(mols)))
+
+    torsion = TopologicalTorsionFingerprints(fpSize=64)
+    torsion.set_params(torsionAtomCount=3, includeChirality=True)
+    torsion.fit(mols)
+    assert torsion.parameters["torsionAtomCount"] == 3
+    assert torsion.parameters["includeChirality"] is True
+    assert torsion.include_chirality is True

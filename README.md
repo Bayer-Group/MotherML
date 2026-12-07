@@ -153,9 +153,9 @@ features: pd.DataFrame = feature_generator.fit_transform(mol_data["Molecule"])
 ```
 
 The `FeatureUnion` class is used to combine the feature generators. Each feature generator can be configured.
-Morgan and generic fingerprints are count-based by default; set `use_counts=False` for bit vectors.
+Count fingerprints are the default for `MorganFingerprints`, `AtomPairFingerprints`, `RDKitFingerprints`, `TopologicalTorsionFingerprints`, and `FingerprintsGeneric`. Set `use_counts=False` for bit vectors. Each convenience class forwards its RDKit generator options (`includeChirality` is also accepted as `include_chirality`).
 
-Other RDKit fingerprints (`RDKitFP`, `MorganFP`, `AtomPairFP`, `TopologicalTorsionFP`) are available through `FingerprintsGeneric`:
+The same fingerprint types (`RDKitFP`, `MorganFP`, `AtomPairFP`, `TopologicalTorsionFP`) are available through `FingerprintsGeneric`:
 
 ```python
 from mother.feature_generation import FingerprintsGeneric
