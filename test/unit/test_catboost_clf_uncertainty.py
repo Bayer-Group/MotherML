@@ -15,7 +15,9 @@ from mother.ml.models.m_catboost import (
 from mother.pipeline_utils import mother_cv
 
 
-def _virtual_ensemble_probabilities(model, X, multi_label=False):
+def _virtual_ensemble_probabilities(
+    model: CatboostClassifierMother, X: pd.DataFrame, multi_label: bool = False
+) -> np.ndarray:
     """Probabilities of the virtual ensembles: (n_samples, n_ensembles, n_classes or n_labels)."""
     raw = np.asarray(model.virtual_ensembles_predict(X, prediction_type="VirtEnsembles", virtual_ensembles_count=10))
     return expit(raw) if multi_label else softmax(raw, axis=-1)

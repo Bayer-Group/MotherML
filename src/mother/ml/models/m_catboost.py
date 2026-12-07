@@ -616,10 +616,6 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         if requested < 1:
             raise ValueError(f"n_ensembles must be >= 1, got {n_ensembles}.")
         count = min(requested, tree_count // 2)
-        period = tree_count // (2 * count) if count else 0
-        while count >= 1 and (period < 1 or period * count >= tree_count):
-            count -= 1
-            period = tree_count // (2 * count) if count else 0
         if count < 1:
             raise ValueError(f"Not enough trees ({tree_count}) for {requested} virtual ensembles.")
         if count != requested:
@@ -630,8 +626,8 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
                 requested,
                 2 * requested,
             )
-        n_ensembles = count
-        begin = tree_count - period * n_ensembles
+        period = tree_count // (2 * count)
+        begin = tree_count - period * count
         params = self.get_all_params()
         shrink = float(params["learning_rate"]) * float(params["model_shrink_rate"])
 
@@ -645,11 +641,11 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
 
         cumulative = prediction(0, begin)
         members: list[np.ndarray] = []
-        for member_index in range(int(n_ensembles)):
+        for member_index in range(count):
             start = begin + member_index * period
             end = start + period
             cumulative = cumulative + prediction(start, end)
-            if member_index != int(n_ensembles) - 1:
+            if member_index != count - 1:
                 members.append(cumulative * (1.0 - shrink) ** (end - tree_count))
             else:
                 members.append(cumulative.copy())
@@ -1330,8 +1326,8 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
                 Additional keyword arguments passed to CatBoostRegressor.predict(), e.g. thread_count.
 
         Returns:
-            pd.DataFrame: Predictions with uncertainty (knowledge_uncertainty computed as std across
-                posterior samples).
+            pd.DataFrame | np.ndarray: Predictions with uncertainty (knowledge_uncertainty computed as std across
+                posterior samples). With ``uncertainty_for_opt=True`` a one-dimensional numpy array.
         """
         if not self.is_fitted():
             raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict_uncertainty'.")
@@ -1693,7 +1689,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         X: pd.DataFrame,
         n_ensembles: int = 10,
         n_threads: int = 1,
-        uncertainty_for_opt=False,
+        uncertainty_for_opt: bool = False,
     ) -> pd.DataFrame | np.ndarray:
         """
         Predicts class labels and estimates uncertainty for classification.
@@ -1702,12 +1698,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         nats: data uncertainty is the mean entropy of the virtual ensembles, total uncertainty the entropy of their
         mean prediction, and knowledge uncertainty the difference. Binary and multiclass models use CatBoost's
         TotalUncertainty; multi-label models use the binary entropy of every label (see
-        ``utils.get_virtual_prediction``).
-
-        **Schema Note**: Classifiers intentionally do NOT include ``mean_predictions`` column.
-        Since classifiers produce discrete class predictions, an "ensemble mean" is semantically meaningless.
-        Class probabilities are reported via ``proba_<i>`` columns instead, which represent the prediction
-        distribution. Regressors include ``mean_predictions``, but classifiers diverge for semantic clarity.
+        ``utils.get_virtual_prediction``). Classifiers report no ``mean_predictions``; the class probabilities
+        are in the ``proba_<i>`` columns.
 
         Args:
             X : pd.DataFrame
@@ -1726,19 +1718,13 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             ``data_uncertainty`` and ``total_uncertainty``. For multi-label classification
             (``target_type="multi_target"`` or ``MultiLogloss``) the same columns per label with the prefix
             ``target_<idx>_``, where ``proba_0`` and ``proba_1`` are the probabilities of the label being 0 and 1.
-            A single label keeps the ``target_0_`` prefix. CatBoost's ``predict_proba`` for one binary label returns
-            both class probabilities, ``[P(0), P(1)]``. Those two values are the two classes of that label. Mother
-            keeps ``P(1)``, sets ``target_0_proba_0`` to ``1 - P(1)``, and leaves the columns on the multi-label
-            layout. A single-output Random Forest has no prefix, because scikit-learn returns one probability matrix
-            per output and Mother prefixes only when that forest has several outputs.
-            (Note: ``mean_predictions`` is intentionally absent; see schema note above.)
+            A single label keeps the ``target_0_`` prefix. With ``uncertainty_for_opt=True`` a one-dimensional
+            numpy array.
         """
         uncertainty_df = utils.get_virtual_prediction(
             X, model=self, virtual_ensembles_count=n_ensembles, thread_count=n_threads
         )
 
-        # Use multi-label check to detect multi-output (target_type="multi_target" OR MultiLogloss loss)
-        # This ensures consistent schema selection whether multi-label is set via target_type or loss_function
         if utils._is_multi_label(self):
             return self._multi_label_uncertainty(X, uncertainty_df, uncertainty_for_opt)
 
@@ -1790,8 +1776,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
 
         The prefix is applied for every label the multi-label model was fit on, including a single label. CatBoost
         returns ``predict_proba`` of shape ``(n_samples, 2)`` for one binary label, ``[P(0), P(1)]``. That width is
-        the two classes of label 0. The columns stay ``target_0_*``. A Random Forest prefixes only when it has
-        several outputs, so one output is unprefixed.
+        the two classes of label 0. The columns stay ``target_0_*``.
         """
         if uncertainty_for_opt:
             # The most uncertain label, as for multi-target regression and the other multi-label classifiers
@@ -3023,22 +3008,17 @@ def ranker_predict_uncertainty_for_groups(
         return model.predict_uncertainty(X, **kwargs)
 
     if kwargs.get("uncertainty_for_opt", False):
-        uncertainty = np.empty(len(X), dtype=float)
+        uncertainty: np.ndarray = np.empty(len(X), dtype=float)
         for _, idx in utils.iter_group_indices(group_arr):
             X_group = X.iloc[idx] if isinstance(X, pd.DataFrame) else X[idx]
-            # Each group returns one value per row. Assigning that ndarray with
-            # uncertainty[idx] = values raises a shape mismatch when values is a
-            # column of shape (n, 1), and for some 1-D arrays of length n.
-            # Flatten, then assign a slice so the lengths match.
-            group_uncertainty = np.ravel(model.predict_uncertainty(X_group, **kwargs))
-            uncertainty[idx] = group_uncertainty[:]
+            uncertainty[idx] = np.ravel(model.predict_uncertainty(X_group, **kwargs))
         return uncertainty
 
     frames: list[pd.DataFrame] = []
 
     for _, idx in utils.iter_group_indices(group_arr):
         X_group = X.iloc[idx] if isinstance(X, pd.DataFrame) else X[idx]
-        group_frame = model.predict_uncertainty(X_group, **kwargs)
+        group_frame = cast(pd.DataFrame, model.predict_uncertainty(X_group, **kwargs))
         group_frame.index = idx
         frames.append(group_frame)
 

@@ -1004,14 +1004,14 @@ class TestCatboostModels(unittest.TestCase):
         self.assertIsInstance(predictions, np.ndarray)
 
 
-def _official_virtual_ensembles(model, X, n_ensembles: int) -> np.ndarray:
+def _official_virtual_ensembles(model: CatboostRegressorMother, X: pd.DataFrame, n_ensembles: int) -> np.ndarray:
     official = np.asarray(
         model.virtual_ensembles_predict(X, prediction_type="VirtEnsembles", virtual_ensembles_count=n_ensembles)
     )
     return official.reshape(len(X), n_ensembles, -1).transpose(1, 0, 2)
 
 
-def test_virtual_ensemble_members_match_catboost_for_a_single_target():
+def test_virtual_ensemble_members_match_catboost_for_a_single_target() -> None:
     """The reproduced members are CatBoost's overlapping virtual ensembles."""
     features, target = make_regression(n_samples=30, n_features=3, random_state=0)
     X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(3)])
@@ -1030,7 +1030,7 @@ def test_virtual_ensemble_members_match_catboost_for_a_single_target():
     np.testing.assert_allclose(reproduced[-1, :, 0], model.predict(X), atol=1e-4)
 
 
-def test_few_trees_use_the_largest_ensemble_count_catboost_accepts():
+def test_few_trees_use_the_largest_ensemble_count_catboost_accepts() -> None:
     """Ten trees cannot form ten ensembles. CatBoost accepts five, and those members match."""
     features, target = make_regression(n_samples=30, n_features=3, random_state=0)
     X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(3)])
@@ -1043,7 +1043,7 @@ def test_few_trees_use_the_largest_ensemble_count_catboost_accepts():
     np.testing.assert_allclose(reproduced, _official_virtual_ensembles(model, X, accepted), atol=1e-4)
 
 
-def test_multi_target_knowledge_uses_overlapping_virtual_ensembles():
+def test_multi_target_knowledge_uses_overlapping_virtual_ensembles() -> None:
     """MultiRMSE rejects the API, so knowledge is the std of the same overlapping members."""
     features, targets = make_regression(n_samples=40, n_features=4, n_targets=2, random_state=0)
     X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(4)])

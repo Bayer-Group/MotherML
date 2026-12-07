@@ -1,5 +1,5 @@
 import logging
-from typing import Mapping, Optional, Union
+from typing import Any, Mapping, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -215,7 +215,9 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
                 setattr(self, attribute, getattr(self.ard_, attribute))
         return self
 
-    def predict_uncertainty(self, X, uncertainty_for_opt: bool = False, **kwargs):
+    def predict_uncertainty(
+        self, X: Union[pd.DataFrame, np.ndarray], uncertainty_for_opt: bool = False, **kwargs: Any
+    ) -> Union[pd.DataFrame, np.ndarray]:
         """
         Predict targets with uncertainty.
 

@@ -1,27 +1,29 @@
 import inspect
 import logging
 from abc import ABC, abstractmethod
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from optuna.trial import Trial
 from sklearn import compose as skl_comp
 from sklearn import pipeline as skl_pipe
+from sklearn.base import is_classifier
 
 module_logger = logging.getLogger(__name__)
 
-# Fields produced by predict_uncertainty for every target. Order mirrors the single-target schema.
-# SCHEMA CONTRACT:
-# - Regressors: (pred, mean_predictions, knowledge_uncertainty, data_uncertainty, total_uncertainty)
-# - Classifiers: (pred, proba_0...proba_N, knowledge_uncertainty, data_uncertainty, total_uncertainty)
-#
-# Design choice: Classifiers explicitly do NOT include mean_predictions because:
-# 1. "mean_predictions" implies an ensemble average of a continuous target, which is meaningless for discrete classes
-# 2. Classifiers report class probabilities via proba_* columns instead, which serve as the prediction distribution
-# 3. This divergence is intentional and documented to avoid confusion about classifier output semantics
-# 4. Code that processes classifier outputs should check for predict_proba method to distinguish behavior
+# Fields produced by predict_uncertainty for every target. Classifiers report no mean_predictions;
+# their class probabilities follow pred as proba_<i> columns.
 _UNCERTAINTY_SCHEMA = ("pred", "mean_predictions", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
 _UNCERTAINTY_SCHEMA_CLASSIFIER = ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
+
+
+def _is_classifier(estimator: Any) -> bool:
+    # sklearn's is_classifier raises for objects without __sklearn_tags__, i.e. not derived from BaseEstimator.
+    try:
+        return is_classifier(estimator)
+    except AttributeError:
+        return getattr(estimator, "_estimator_type", None) == "classifier"
 
 
 class AbstractMotherPipeline(ABC):
@@ -56,7 +58,9 @@ class AbstractMotherPipeline(ABC):
             "get_params method is not implemented. Please implement this method in the derived class."
         )
 
-    def predict_uncertainty(self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs):
+    def predict_uncertainty(
+        self, X: pd.DataFrame, *, uncertainty_for_opt: bool = False, **kwargs: Any
+    ) -> pd.DataFrame | np.ndarray:
         """
         Coordinating method for uncertainty prediction. This is a simple fallback for models
         without a specialized predict_uncertainty implementation.
@@ -91,49 +95,21 @@ class AbstractMotherPipeline(ABC):
             "predict() will be used as a fallback."
         )
         pred_res = self.predict(X)
+        fields = _UNCERTAINTY_SCHEMA_CLASSIFIER if _is_classifier(self) else _UNCERTAINTY_SCHEMA
 
-        # make a standardised output data frame
-        # this only works for single-task output (not supporting multi-task learning)
+        # Only point predictions are available in this generic fallback; the other fields stay empty.
         if len(pred_res.shape) == 1:
-            # single dim output
-            pred_res = pd.DataFrame(
-                {
-                    "pred": pred_res,
-                    "mean_predictions": None,
-                    "knowledge_uncertainty": None,
-                    "data_uncertainty": None,
-                    "total_uncertainty": None,
-                },
-            )
+            pred_res = pd.DataFrame({field: (pred_res if field == "pred" else None) for field in fields})
         elif (len(pred_res.shape) == 2) and (pred_res.shape[-1] == 1):
-            # 2D output with one col - extract the single column using [:, 0]
             single_col = pred_res.iloc[:, -1] if isinstance(pred_res, pd.DataFrame) else pred_res[:, -1]
-            pred_res = pd.DataFrame(
-                {
-                    "pred": single_col,
-                    "mean_predictions": None,
-                    "knowledge_uncertainty": None,
-                    "data_uncertainty": None,
-                    "total_uncertainty": None,
-                },
-            )
-
+            pred_res = pd.DataFrame({field: (single_col if field == "pred" else None) for field in fields})
         elif (len(pred_res.shape) == 2) and (pred_res.shape[-1] > 1):
-            # Multi-target output: one column per (target, field) pair, same field order as single-target.
-            # Only point predictions are available in this generic fallback.
-            # Ensemble means and uncertainty fields remain unset to match the single-target contract.
             pred_array = np.asarray(pred_res)
-            n_targets = pred_array.shape[1]
-            # Point predictions only, so the columns include mean_predictions.
-            # This branch does not write proba_* columns, including when the estimator
-            # defines predict_proba. mean_predictions is omitted only once those
-            # probability columns are present.
-            schema = _UNCERTAINTY_SCHEMA
             pred_res = pd.DataFrame(
                 {
                     f"target_{i}_{field}": (pred_array[:, i] if field == "pred" else None)
-                    for i in range(n_targets)
-                    for field in schema
+                    for i in range(pred_array.shape[1])
+                    for field in fields
                 }
             )
 
@@ -169,31 +145,19 @@ class AbstractMotherPipeline(ABC):
             pred_res.set_index(X.index, inplace=True)
 
         if uncertainty_for_opt:
-            if isinstance(pred_res, pd.DataFrame):
-                # For optimization, return only uncertainty. Prioritize knowledge_uncertainty.
-                uncertainty_cols = []
-                for col in ["knowledge_uncertainty", "total_uncertainty"]:
-                    if col in pred_res.columns and pred_res[col].notna().any():
-                        uncertainty_cols.append(col)
-
-                if not uncertainty_cols:
-                    # No uncertainty available: raise error instead of silently returning full table
-                    raise NotImplementedError(
-                        f"Uncertainty quantification is not implemented for {self.__class__.__name__}. "
-                        f"Cannot use uncertainty_for_opt=True as a fallback, since it requires a "
-                        f"single uncertainty column for optimization/active learning. "
-                        f"Please use a model with explicit uncertainty support "
-                        f"(e.g., CatBoost, RandomForest, TabPFN, NODE)."
-                    )
-
-                # Prefer knowledge_uncertainty (epistemic, used for active learning)
-                preferred_col = (
-                    "knowledge_uncertainty" if "knowledge_uncertainty" in uncertainty_cols else "total_uncertainty"
+            available = [
+                col
+                for col in ("knowledge_uncertainty", "total_uncertainty")
+                if isinstance(pred_res, pd.DataFrame) and col in pred_res.columns and pred_res[col].notna().any()
+            ]
+            if not available:
+                raise NotImplementedError(
+                    f"Uncertainty quantification is not implemented for {self.__class__.__name__}. "
+                    "uncertainty_for_opt=True needs a knowledge or total uncertainty. "
+                    "Please use a model with explicit uncertainty support "
+                    "(e.g., CatBoost, RandomForest, TabPFN, NODE)."
                 )
-                return pred_res[preferred_col].to_numpy(dtype=float)
-            else:
-                # Non-DataFrame output not supported for uncertainty_for_opt
-                return pred_res
+            return pred_res[available[0]].to_numpy(dtype=float)
 
         return pred_res
 

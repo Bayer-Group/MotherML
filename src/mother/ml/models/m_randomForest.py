@@ -188,19 +188,17 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
         Parameters:
             X: Input features.
             uncertainty_for_opt: If True, return only the ``knowledge_uncertainty`` values as a
-                one-dimensional numpy array, like the CatBoost classifier. For several target columns,
-                the maximum over targets is returned.
+                one-dimensional numpy array. For several target columns, the maximum over targets is returned.
             **kwargs: Ignored, for pipeline compatibility.
 
         Returns:
-            pd.DataFrame: For a single output the columns ``pred``, ``proba_<class index>``,
+            Union[pd.DataFrame, np.ndarray]: For a single output the columns ``pred``, ``proba_<class index>``,
             ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``, with no prefix.
             Classifiers report no ``mean_predictions``. The ``proba_<i>`` columns follow ``classes_`` of that
             output. One output is one probability matrix, including a target passed as a single column, so its
             two classes are ``proba_0`` and ``proba_1``.
             For several outputs the same columns per output with the prefix ``target_<idx>_``.
-            A CatBoost multi-label model keeps ``target_0_`` for a single label, because CatBoost returns both
-            class probabilities for that label. This forest prefixes from the number of outputs scikit-learn fit.
+            With ``uncertainty_for_opt=True`` a one-dimensional numpy array.
         """
         check_is_fitted(self)
         index = X.index if isinstance(X, pd.DataFrame) else None
@@ -239,7 +237,7 @@ class RandomForestClassifierMother(RandomForestClassifier, _RandomForestMotherBa
             return np.max(np.stack(knowledge_uncertainty, axis=0), axis=0)
 
         classes = self.classes_ if isinstance(self.classes_, list) else [self.classes_]
-        frames = []
+        frames: list[pd.DataFrame] = []
         for target_idx, proba in enumerate(forest_proba):
             prefix = "" if len(forest_proba) == 1 else f"target_{target_idx}_"
             # Probability columns are positional in classes_ of this fit; mother_cv aligns them across folds

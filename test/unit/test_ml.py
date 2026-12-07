@@ -375,6 +375,28 @@ def test_predict_uncertainty_fallback_multitarget_keeps_mean_predictions_when_pr
     assert result[["target_0_mean_predictions", "target_1_mean_predictions"]].isna().all().all()
 
 
+class _MinimalMultiOutputClassifier(_MinimalMultiOutputRegressor):
+    """A multi-output classifier without predict_proba, so only the schema marks it as a classifier."""
+
+    _estimator_type = "classifier"
+
+
+def test_predict_uncertainty_fallback_multitarget_classifier_has_no_mean_predictions():
+    """Classifiers report no mean_predictions in the fallback, also per target."""
+    rng = np.random.default_rng(5)
+    X = pd.DataFrame(rng.random((20, 4)))
+    y = pd.DataFrame(rng.integers(0, 2, (20, 2)))
+
+    result = _MinimalMultiOutputClassifier().fit(X, y).predict_uncertainty(X)
+
+    expected = {
+        f"target_{idx}_{field}"
+        for idx in range(2)
+        for field in ("pred", "knowledge_uncertainty", "data_uncertainty", "total_uncertainty")
+    }
+    assert set(result.columns) == expected
+
+
 def test_predict_uncertainty_fallback_multitarget_preserves_index():
     """AbstractMotherPipeline fallback preserves the input DataFrame index for multi-output."""
     rng = np.random.default_rng(7)

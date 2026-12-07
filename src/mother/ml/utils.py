@@ -461,7 +461,7 @@ def get_virtual_prediction(
     pd.DataFrame or tuple[pd.DataFrame, np.ndarray]
         For ``CatBoostRegressor``: a DataFrame with columns ``mean_predictions``, ``knowledge_uncertainty``,
         ``data_uncertainty``, ``total_uncertainty``. For ``CatBoostClassifier`` the same columns without
-        ``mean_predictions``, which classifiers do not report.         For a multi-label ``CatBoostClassifier``
+        ``mean_predictions``, which classifiers do not report. For a multi-label ``CatBoostClassifier``
         (``MultiLogloss`` or ``MultiCrossEntropy``) the three uncertainty columns per label, with the prefix
         ``target_<idx>_``, including a model fit on one label (``target_0_``). CatBoost returns both class
         probabilities for that label; those two values are its two classes, and the caller keeps the prefix.
