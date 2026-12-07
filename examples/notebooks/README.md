@@ -75,7 +75,7 @@ Dive into sophisticated methods and specialized algorithms:
 | Notebook | Description | Difficulty | Duration |
 |----------|-------------|------------|----------|
 | `01_feature_selection.ipynb` | Automated feature selection strategies | 🟡 Intermediate | 25 min |
-| `02_boruta_feature_selection.ipynb` | Boruta algorithm for feature importance | 🔴 Advanced | 30 min |
+| `02_boruta_feature_selection.ipynb` | Standard Boruta and Greedy Boruta. Greedy Boruta is the default when `use_boruta=True`; `greedy_boruta=False` keeps standard Boruta | 🔴 Advanced | 30 min |
 | `03_rna_preprocessing.ipynb` | RNA data preprocessing | 🔴 Advanced | 25 min |
 | `04_chemeleon_fingerprints.ipynb` | Quick start: pretrained CheMeleon embeddings from SMILES | 🟢 Beginner | 5 min |
 

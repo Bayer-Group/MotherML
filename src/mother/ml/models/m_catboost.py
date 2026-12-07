@@ -1033,6 +1033,64 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         else:
             return super().predict(data=X, **kwargs)
 
+    def _virtual_ensemble_members(self, X: pd.DataFrame, n_ensembles: int, n_threads: int) -> np.ndarray:
+        """CatBoost virtual-ensemble predictions, including for losses that reject the API.
+
+        ``virtual_ensembles_predict`` refuses MultiRMSE. The members are still the ones
+        CatBoost builds for a single target (``ApplyVirtualEnsembles``): every member
+        contains the trees ``[0, begin)``, ``begin = tree_count - period * count`` and
+        ``period = tree_count // (2 * count)``. Member ``k`` then adds the slices
+        ``[begin, begin + (k + 1) * period)`` and, except for the last member, multiplies
+        by ``(1 - learning_rate * model_shrink_rate) ** (end - tree_count)``. The trees
+        overlap. The last member is the full model.
+
+        CatBoost rejects a count that needs more than the fitted trees (two trees per
+        ensemble). The count used here is the largest one CatBoost would accept, at most
+        ``n_ensembles``.
+
+        Returns:
+            Array of shape ``(count, n_samples, n_targets)``.
+        """
+        tree_count = int(self.tree_count_)
+        requested = int(n_ensembles)
+        if requested < 1:
+            raise ValueError(f"n_ensembles must be >= 1, got {n_ensembles}.")
+        count = min(requested, tree_count // 2)
+        if count < 1:
+            raise ValueError(f"Not enough trees ({tree_count}) for {requested} virtual ensembles.")
+        if count != requested:
+            module_logger.warning(
+                "Using %s virtual ensembles for %s trees; %s ensembles need at least %s trees.",
+                count,
+                tree_count,
+                requested,
+                2 * requested,
+            )
+        period = tree_count // (2 * count)
+        begin = tree_count - period * count
+        params = self.get_all_params()
+        shrink = float(params["learning_rate"]) * float(params["model_shrink_rate"])
+
+        def prediction(start: int, end: int) -> np.ndarray:
+            values = np.asarray(
+                self.predict(X, ntree_start=start, ntree_end=end, thread_count=n_threads, verbose=False)
+            )
+            if values.ndim == 1:
+                return values.reshape(-1, 1)
+            return values
+
+        cumulative = prediction(0, begin)
+        members: list[np.ndarray] = []
+        for member_index in range(count):
+            start = begin + member_index * period
+            end = start + period
+            cumulative = cumulative + prediction(start, end)
+            if member_index != count - 1:
+                members.append(cumulative * (1.0 - shrink) ** (end - tree_count))
+            else:
+                members.append(cumulative.copy())
+        return np.stack(members, axis=0)
+
     def predict_uncertainty(
         self,
         X: pd.DataFrame,
@@ -1040,7 +1098,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         n_threads: int = 1,
         uncertainty_for_opt: bool = False,
         return_quantiles: bool = False,
-    ) -> pd.DataFrame | tuple[pd.DataFrame, np.ndarray]:
+    ) -> pd.DataFrame | np.ndarray | tuple[pd.DataFrame, np.ndarray]:
         """
         Estimate targets and uncertainty for regression.
 
@@ -1052,14 +1110,17 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             n_threads : int, optional
                 Number of threads.
             uncertainty_for_opt : bool, optional
-                If True, return only uncertainty for optimization.
+                If True, return only the uncertainty for optimization as a one-dimensional numpy array:
+                ``knowledge_uncertainty`` (for several targets its maximum over the targets), or
+                ``total_uncertainty`` for quantile regression.
             return_quantiles : bool, optional
                 If True and using quantile regression, return tuple (output_df, quantile_array).
 
         Returns:
-            pd.DataFrame | tuple[pd.DataFrame, np.ndarray]: Predictions with uncertainty.
+            pd.DataFrame | np.ndarray | tuple[pd.DataFrame, np.ndarray]: Predictions with uncertainty.
                 Returns a tuple (uncertainty_df, quantile_array) only when
-                return_quantiles=True and quantile regression is used; otherwise returns pd.DataFrame.
+                return_quantiles=True and quantile regression is used, and a numpy array when
+                uncertainty_for_opt=True; otherwise returns pd.DataFrame.
         """
         quantile_array = None
         # Get predictions from the model's predict method
@@ -1080,7 +1141,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             # to None. The 'total_uncertainty' column contains the IQR (Q3 - Q1)
             # which is the primary uncertainty measure.
             # For detailed uncertainty decomposition, consider using RMSEWithUncertainty
-            # loss or ensemble-based approaches (e.g., virtual ensembles with staged_predict).
+            # loss or ensemble-based approaches (virtual ensembles).
             uncertainty_df = pd.DataFrame(
                 {
                     "pred": model_predictions,
@@ -1106,40 +1167,17 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             uncertainty_df.insert(0, "pred", model_predictions)
 
         elif self.target_type == "multi_target":
-            module_logger.info("Using custom knowledge uncertainty prediction due to multi target regression")
-            eval_period = max(1, self.tree_count_ // n_ensembles)
-            staged_generator = self.staged_predict(
-                X,
-                ntree_start=0,
-                ntree_end=self.tree_count_,
-                eval_period=eval_period,
-                thread_count=n_threads,
-                verbose=True,
-            )
-
-            staged_predictions = list(staged_generator)  # get all results from the generator
-            if len(staged_predictions) != n_ensembles:
-                module_logger.warning(f"Generated {len(staged_predictions)} ensembles, expected {n_ensembles}")
-
-            # Validate the structure of staged_predictions
-            if not staged_predictions or not isinstance(staged_predictions[0], np.ndarray):
-                raise ValueError(
-                    "Unexpected structure in staged_predictions. Ensure the model is trained on multi-target data."
-                )
-
-            # calculate uncertainty and mean predictions from multiple tree results
-            knowledge_uncertainty: pd.DataFrame = pd.DataFrame(
-                np.array(staged_predictions).std(axis=0, ddof=1), index=X.index
-            )
-
-            mean_predictions: pd.DataFrame = pd.DataFrame(np.array(staged_predictions).mean(axis=0), index=X.index)
-
-            # Set the index to match the input DataFrame
-            # knowledge_uncertainty.index = X.index
-            # mean_predictions.index = X.index
-
-            # Assign column names and reorder: all predictions first, then means, then uncertainties
-            n_targets = staged_predictions[0].shape[1] if len(staged_predictions[0].shape) > 1 else 1
+            # MultiRMSE rejects virtual_ensembles_predict. The members are the same
+            # overlapping virtual ensembles CatBoost uses for a single target, and
+            # knowledge uncertainty is their standard deviation. CatBoost reports that
+            # quantity as a variance; the single-target path returns its square root.
+            module_logger.info("Estimating multi-target knowledge uncertainty from virtual ensembles")
+            members = self._virtual_ensemble_members(X, n_ensembles, n_threads)
+            mean_values = members.mean(axis=0)
+            knowledge_values = members.std(axis=0, ddof=0)
+            n_targets = mean_values.shape[1]
+            mean_predictions = pd.DataFrame(mean_values, index=X.index)
+            knowledge_uncertainty = pd.DataFrame(knowledge_values, index=X.index)
             mean_predictions.columns = [f"target_{i}_mean_predictions" for i in range(n_targets)]
             knowledge_uncertainty.columns = [f"target_{i}_knowledge_uncertainty" for i in range(n_targets)]
             target_indices = [str(i) for i in range(n_targets)]
@@ -1189,23 +1227,14 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             if self.target_type == "multi_target":
                 module_logger.warning(
                     "uncertainty_for_opt=True for multi-target regression: "
-                    "returning max of per-target knowledge_uncertainty as total_uncertainty."
+                    "returning max of per-target knowledge_uncertainty as knowledge_uncertainty."
                 )
                 ku_cols = [c for c in uncertainty_df.columns if c.endswith("_knowledge_uncertainty")]
-                return pd.DataFrame(
-                    {"total_uncertainty": uncertainty_df[ku_cols].astype(float).max(axis=1)},
-                    index=X.index,
-                )
+                return uncertainty_df[ku_cols].astype(float).max(axis=1).to_numpy()
             elif self.quantiles is not None:
-                return pd.DataFrame(
-                    {"total_uncertainty": uncertainty_df["total_uncertainty"]},
-                    index=X.index,
-                )
+                return np.asarray(uncertainty_df["total_uncertainty"], dtype=float)
             else:
-                return pd.DataFrame(
-                    {"knowledge_uncertainty": uncertainty_df["knowledge_uncertainty"]},
-                    index=X.index,
-                )
+                return np.asarray(uncertainty_df["knowledge_uncertainty"], dtype=float)
 
         # Check if should return quantile array along with standard output
         if return_quantiles and quantile_array is not None:
@@ -1725,7 +1754,9 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             return np.exp(predictions_array)
         return predictions_array
 
-    def predict_uncertainty(self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs: Any) -> pd.DataFrame:
+    def predict_uncertainty(
+        self, X: pd.DataFrame, uncertainty_for_opt: bool = False, **kwargs: Any
+    ) -> pd.DataFrame | np.ndarray:
         """
         Estimate knowledge uncertainty for regression.
 
@@ -1733,13 +1764,14 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
             X : pd.DataFrame
                 Input data.
             uncertainty_for_opt : bool
-                If True, return only uncertainty for optimization.
+                If True, return only the ``knowledge_uncertainty`` values for optimization as a
+                one-dimensional numpy array.
             **kwargs
                 Additional keyword arguments passed to CatBoostRegressor.predict(), e.g. thread_count.
 
         Returns:
-            pd.DataFrame: Predictions with uncertainty (knowledge_uncertainty computed as std across
-                posterior samples).
+            pd.DataFrame | np.ndarray: Predictions with uncertainty (knowledge_uncertainty computed as std across
+                posterior samples). With ``uncertainty_for_opt=True`` a one-dimensional numpy array.
         """
         if not self.is_fitted():
             raise RuntimeError("Model has not been fitted yet. Call 'fit' before 'predict_uncertainty'.")
@@ -1761,10 +1793,7 @@ class CatboostGaussianProcessRegressorMother(CatBoostRegressor, _CatboostModelMo
         )
 
         if uncertainty_for_opt:
-            return pd.DataFrame(
-                {"knowledge_uncertainty": results["knowledge_uncertainty"]},
-                index=X.index if isinstance(X, pd.DataFrame) else None,
-            )
+            return np.asarray(knowledge_uncertainty, dtype=float)
 
         return results
 
@@ -2253,10 +2282,17 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         X: pd.DataFrame,
         n_ensembles: int = 10,
         n_threads: int = 1,
-        uncertainty_for_opt=False,
-    ) -> pd.DataFrame:
+        uncertainty_for_opt: bool = False,
+    ) -> pd.DataFrame | np.ndarray:
         """
         Predicts class labels and estimates uncertainty for classification.
+
+        The uncertainties come from CatBoost's virtual ensembles (``posterior_sampling``) and are entropies in
+        nats: data uncertainty is the mean entropy of the virtual ensembles, total uncertainty the entropy of their
+        mean prediction, and knowledge uncertainty the difference. Binary and multiclass models use CatBoost's
+        TotalUncertainty; multi-label models use the binary entropy of every label (see
+        ``utils.get_virtual_prediction``). Classifiers report no ``mean_predictions``; the class probabilities
+        are in the ``proba_<i>`` columns.
 
         Args:
             X : pd.DataFrame
@@ -2266,23 +2302,25 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             n_threads : int, optional
                 Number of threads.
             uncertainty_for_opt : bool, optional
-                If True, return only uncertainty for optimization.
+                If True, return only the ``knowledge_uncertainty`` values for optimization as a one-dimensional
+                numpy array; for several labels their maximum over the labels.
 
         Returns:
-            pd.DataFrame: Predictions with uncertainty and probabilities,
-            including the standard model prediction in column "pred".
+            pd.DataFrame | np.ndarray: For binary and multiclass classification the columns ``pred`` (the standard model
+            prediction), ``proba_<i>`` (positional in ``classes_``), ``knowledge_uncertainty``,
+            ``data_uncertainty`` and ``total_uncertainty``. For multi-label classification
+            (``target_type="multi_target"`` or ``MultiLogloss``) the same columns per label with the prefix
+            ``target_<idx>_``, where ``proba_0`` and ``proba_1`` are the probabilities of the label being 0 and 1.
+            A single label keeps the ``target_0_`` prefix. With ``uncertainty_for_opt=True`` a one-dimensional
+            numpy array.
         """
-        if str(self.target_type) == "multi_target" or str(self.model_type) == "classification_multiclass":
-            module_logger.warning(
-                "Uncertainty prediction for MULTICLASS or MULTI-TARGET is not yet supported. "
-                "Please check CatBoost docs for compatibility."
-            )
-
         uncertainty_df = utils.get_virtual_prediction(
             X, model=self, virtual_ensembles_count=n_ensembles, thread_count=n_threads
         )
 
-        # Supports only single
+        if utils._is_multi_label(self):
+            return self._multi_label_uncertainty(X, uncertainty_df, uncertainty_for_opt)
+
         # Keep standard model predictions separate from virtual-ensemble mean_predictions.
         model_predictions = np.asarray(self.predict(X)).flatten()
         pred_df = pd.DataFrame({"pred": model_predictions}, index=X.index)
@@ -2318,12 +2356,54 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         uncertainty_df = pd.concat([pred_df, proba_df, uncertainty_df], axis=1)
 
         if uncertainty_for_opt:
-            return pd.DataFrame(
-                {"knowledge_uncertainty": uncertainty_df["knowledge_uncertainty"]},
-                index=X.index,
-            )
+            return np.asarray(uncertainty_df["knowledge_uncertainty"], dtype=float)
 
         return uncertainty_df
+
+    def _multi_label_uncertainty(
+        self, X: pd.DataFrame, uncertainty_df: pd.DataFrame, uncertainty_for_opt: bool
+    ) -> pd.DataFrame | np.ndarray:
+        """
+        Per label ``pred``, ``proba_0``, ``proba_1`` and the uncertainties of ``uncertainty_df``, with the prefix
+        ``target_<idx>_``.
+
+        The prefix is applied for every label the multi-label model was fit on, including a single label. CatBoost
+        returns ``predict_proba`` of shape ``(n_samples, 2)`` for one binary label, ``[P(0), P(1)]``. That width is
+        the two classes of label 0. The columns stay ``target_0_*``.
+        """
+        if uncertainty_for_opt:
+            # The most uncertain label, as for multi-target regression and the other multi-label classifiers
+            knowledge_columns = [
+                column for column in uncertainty_df.columns if column.endswith("_knowledge_uncertainty")
+            ]
+            return uncertainty_df[knowledge_columns].astype(float).max(axis=1).to_numpy()
+
+        predictions = np.asarray(self.predict(X)).reshape(len(X.index), -1)
+        # Probability of every label being 1
+        probabilities = np.asarray(self.predict_proba(X)).reshape(len(X.index), -1)
+        if predictions.shape[1] == 1 and probabilities.shape[1] == 2:
+            # One label: CatBoost returns [P(0), P(1)], the two classes of that label.
+            # Keep P(1). The columns below stay target_0_*, the multi-label layout for one label.
+            probabilities = probabilities[:, 1:]
+        frames = []
+        for idx in range(probabilities.shape[1]):
+            prefix = f"target_{idx}_"
+            frames.append(
+                pd.DataFrame(
+                    {
+                        f"{prefix}pred": predictions[:, idx],
+                        f"{prefix}proba_0": 1.0 - probabilities[:, idx],
+                        f"{prefix}proba_1": probabilities[:, idx],
+                    },
+                    index=X.index,
+                )
+            )
+            frames.append(
+                uncertainty_df[
+                    [f"{prefix}{name}" for name in ("knowledge_uncertainty", "data_uncertainty", "total_uncertainty")]
+                ]
+            )
+        return pd.concat(frames, axis=1)
 
 
 def _is_meaningful_loss_param(value: Optional[int]) -> bool:
@@ -3062,7 +3142,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         normalize_by_group_size: bool = False,
         return_quantiles: bool = False,
         return_raw: bool = False,
-    ) -> pd.DataFrame | tuple[pd.DataFrame, np.ndarray]:
+    ) -> pd.DataFrame | np.ndarray | tuple[pd.DataFrame, np.ndarray]:
         """
         Estimate rank uncertainty using virtual ensembles.
 
@@ -3088,7 +3168,8 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 with ``knowledge_uncertainty`` as their standard deviation.
                 If False (default), quantities stay on the raw score scale.
             uncertainty_for_opt : bool, optional
-                If True, return only ``knowledge_uncertainty`` for optimisation.
+                If True, return only the ``knowledge_uncertainty`` values for optimisation as a
+                one-dimensional numpy array.
             normalize_by_group_size : bool, optional
                 If True, divide ``knowledge_uncertainty`` and ``mean_predictions``
                 by ``len(X)``.  This is also forwarded to :meth:`predict` for the
@@ -3114,7 +3195,9 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 Ignored when ``uncertainty_for_opt=True``.  Default is ``False``.
 
         Returns:
-            pd.DataFrame | tuple[pd.DataFrame, np.ndarray]:
+            pd.DataFrame | np.ndarray | tuple[pd.DataFrame, np.ndarray]:
+                If ``uncertainty_for_opt=True``: a one-dimensional numpy array of the
+                ``knowledge_uncertainty`` values.
                 If ``return_raw=False`` (default): returns pd.DataFrame with columns:
                     - ``pred``: full-model prediction (raw score, or 1-based rank when
                       ``use_ranks=True``). Also normalised by group size when both
@@ -3143,19 +3226,16 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         quantile_levels = sorted({float(q) for q in DEFAULT_QUANTILES})
         quantile_columns = [f"score_q{int(q * 100):02d}" for q in quantile_levels]
 
-        if uncertainty_for_opt:
-            result_df = pd.DataFrame(index=result_index, columns=["knowledge_uncertainty"])
-        else:
-            base_cols = [
-                "pred",
-                "mean_predictions",
-                "knowledge_uncertainty",
-                "data_uncertainty",
-                "total_uncertainty",
-            ]
-            if return_quantiles:
-                base_cols += quantile_columns
-            result_df = pd.DataFrame(index=result_index, columns=base_cols)
+        base_cols = [
+            "pred",
+            "mean_predictions",
+            "knowledge_uncertainty",
+            "data_uncertainty",
+            "total_uncertainty",
+        ]
+        if return_quantiles and not uncertainty_for_opt:
+            base_cols += quantile_columns
+        result_df = pd.DataFrame(index=result_index, columns=base_cols)
 
         uncertainty_df, raw_scores = cast(
             tuple[pd.DataFrame, np.ndarray],
@@ -3194,26 +3274,26 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
             mean_predictions = np.round(mean_predictions / n, 4)
 
         if uncertainty_for_opt:
-            result_df["knowledge_uncertainty"] = knowledge_uncertainty
-        else:
-            # `normalize_by_group_size` is forwarded as-is: when combined with `use_ranks=True`
-            # this also divides `pred`'s ranks by len(X) (see docstring for normalize_by_group_size).
-            result_df["pred"] = self.predict(
-                X,
-                use_ranks=use_ranks,
-                normalize_by_group_size=normalize_by_group_size,
-            )
-            result_df["mean_predictions"] = mean_predictions
-            result_df["knowledge_uncertainty"] = knowledge_uncertainty
-            result_df["data_uncertainty"] = None
-            result_df["total_uncertainty"] = None
+            return np.asarray(knowledge_uncertainty, dtype=float)
 
-            if return_quantiles:
-                quantile_values = np.percentile(quantile_source, [q * 100 for q in quantile_levels], axis=1)
-                if normalize_by_group_size:
-                    quantile_values = np.round(quantile_values / len(X), 4)
-                for col_name, col_values in zip(quantile_columns, quantile_values):
-                    result_df[col_name] = col_values
+        # `normalize_by_group_size` is forwarded as-is: when combined with `use_ranks=True`
+        # this also divides `pred`'s ranks by len(X) (see docstring for normalize_by_group_size).
+        result_df["pred"] = self.predict(
+            X,
+            use_ranks=use_ranks,
+            normalize_by_group_size=normalize_by_group_size,
+        )
+        result_df["mean_predictions"] = mean_predictions
+        result_df["knowledge_uncertainty"] = knowledge_uncertainty
+        result_df["data_uncertainty"] = None
+        result_df["total_uncertainty"] = None
+
+        if return_quantiles:
+            quantile_values = np.percentile(quantile_source, [q * 100 for q in quantile_levels], axis=1)
+            if normalize_by_group_size:
+                quantile_values = np.round(quantile_values / len(X), 4)
+            for col_name, col_values in zip(quantile_columns, quantile_values):
+                result_df[col_name] = col_values
 
         # Keep numeric columns numeric after incremental assignment through loc.
         for col in result_df.columns:
@@ -3473,7 +3553,7 @@ def ranker_predict_uncertainty_for_groups(
     X: pd.DataFrame,
     group_id: np.ndarray,
     **kwargs,
-) -> pd.DataFrame:
+) -> pd.DataFrame | np.ndarray:
     """Estimate uncertainty for a dataset containing multiple ranking groups.
 
     Calls :meth:`CatboostRankerMother.predict_uncertainty` independently for
@@ -3495,9 +3575,11 @@ def ranker_predict_uncertainty_for_groups(
 
     Returns
     -------
-    pd.DataFrame
+    pd.DataFrame | np.ndarray
         Concatenated uncertainty DataFrame in the original row order of ``X``,
         with the same columns as :meth:`~CatboostRankerMother.predict_uncertainty`.
+        With ``uncertainty_for_opt=True`` a one-dimensional numpy array of the
+        ``knowledge_uncertainty`` values in the original row order.
     """
     if kwargs.get("return_raw", False) and not kwargs.get("uncertainty_for_opt", False):
         raise ValueError(
@@ -3518,11 +3600,18 @@ def ranker_predict_uncertainty_for_groups(
         # CatBoost call per group.
         return model.predict_uncertainty(X, **kwargs)
 
+    if kwargs.get("uncertainty_for_opt", False):
+        uncertainty: np.ndarray = np.empty(len(X), dtype=float)
+        for _, idx in utils.iter_group_indices(group_arr):
+            X_group = X.iloc[idx] if isinstance(X, pd.DataFrame) else X[idx]
+            uncertainty[idx] = np.ravel(model.predict_uncertainty(X_group, **kwargs))
+        return uncertainty
+
     frames: list[pd.DataFrame] = []
 
     for _, idx in utils.iter_group_indices(group_arr):
         X_group = X.iloc[idx] if isinstance(X, pd.DataFrame) else X[idx]
-        group_frame = model.predict_uncertainty(X_group, **kwargs)
+        group_frame = cast(pd.DataFrame, model.predict_uncertainty(X_group, **kwargs))
         group_frame.index = idx
         frames.append(group_frame)
 

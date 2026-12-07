@@ -2,6 +2,7 @@ import pickle
 from datetime import datetime
 
 import numpy as np
+import pandas as pd
 import pytest
 import sklearn.base as skl_base
 import sklearn.exceptions
@@ -283,6 +284,14 @@ class TestTanimoto:
         assert "tanimoto-group" in groups.columns, "Failed to generate clustering data"
         assert groups["tanimoto-group"].isnull().sum() == 0, "Failed to assign compounds to the clusters"
         assert not groups.empty, "Clustering result is empty"
+
+    def test_tanimoto_on_series_with_gapped_index(self, test_cases) -> None:
+        """A Series index is not a position. RDKit must still see every molecule."""
+        gapped = pd.Series(test_cases, index=[0, 1, *range(3, len(test_cases) + 1)])
+        engine = core.TanimotoGroupingFromMols(similarity_threshold=0.3)
+        from_series = engine.fit_transform(gapped)
+        from_list = engine.fit_transform(test_cases)
+        assert np.array_equal(from_series, from_list)
 
 
 class TestTimeSeriesGrouping:

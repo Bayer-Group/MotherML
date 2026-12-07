@@ -2573,7 +2573,7 @@ class NODERegressor(_BaseNODEEstimator):
         num_mc_samples: Optional[int] = None,
         num_flow_samples: int = 100,
         **kwargs: Any,
-    ) -> Union[pd.DataFrame, Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
+    ) -> Union[pd.DataFrame, npt.NDArray[np.float64], Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
         """Predict uncertainty, optionally overriding custom NODE dropout rates.
 
         By default, both override parameters are ``None`` and the model uses the
@@ -2596,6 +2596,13 @@ class NODERegressor(_BaseNODEEstimator):
             num_mc_samples: Dropout passes for flow decomposition. ``None`` uses
                 ``num_samples`` for backwards compatibility.
             num_flow_samples: Density samples per dropout pass for flow decomposition.
+
+        Both sample counts control the cost of a flow head with dropout. BALD (the
+        default ``knowledge_method``) evaluates the density of every dropout pass on the
+        samples of all passes, i.e. ``num_mc_samples**2 * num_flow_samples`` density
+        evaluations per row, while ``"balsa_emd"`` needs ``num_mc_samples * num_flow_samples``.
+        For large candidate pools, lower ``num_mc_samples`` first, since it enters the
+        BALD cost quadratically.
 
         Raises:
             ValueError: If either supplied rate is outside ``[0.0, 1.0)``.
@@ -2626,7 +2633,7 @@ class NODERegressor(_BaseNODEEstimator):
         num_mc_samples: Optional[int] = None,
         num_flow_samples: int = 100,
         **kwargs: Any,
-    ) -> Union[pd.DataFrame, Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
+    ) -> Union[pd.DataFrame, npt.NDArray[np.float64], Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
         """
         Predict with uncertainty estimation for regression (Mother framework compatible).
 
@@ -2651,20 +2658,17 @@ class NODERegressor(_BaseNODEEstimator):
                 interquartile levels are reported, and the levels are sorted; the
                 returned columns are therefore ``sorted(set(quantiles) | {0.25, 0.5, 0.75})``.
                 Use :meth:`predict_quantiles` to get exactly the requested levels.
-            uncertainty_for_opt: If True, return only a single uncertainty column
-                for optimisation / active learning (default False). Returns the
+            uncertainty_for_opt: If True, return only a single uncertainty as a one-dimensional
+                numpy array for optimisation / active learning (default False). Returns the
                 epistemic ``knowledge_uncertainty`` when available, falling back to
                 ``total_uncertainty`` for a flow head without dropout, which exposes
                 no epistemic estimate.
-                For a flow head **with** dropout the score is *always* the sampled
-                BALSA-EMD disagreement (``knowledge_method`` is overridden to
-                ``"balsa_emd"``), following a distribution-disagreement acquisition
-                strategy. This is a design choice, not a guarantee of better
-                rankings on every dataset. BALD also uses the predictive mixture
-                and captures disagreement between densities. These
-                scores are Wasserstein distances on the target scale (not nats), so
-                they are only meaningful as a *relative ranking* signal and are not
-                additive with ``data_uncertainty``.
+                For a flow head **with** dropout the score is the one selected by
+                ``knowledge_method``, the same as in the full output: BALD mutual
+                information in nats by default, or the sampled BALSA-EMD
+                disagreement with ``knowledge_method="balsa_emd"``. BALSA-EMD scores
+                are Wasserstein distances on the target scale (not nats), so they are
+                only meaningful as a *relative ranking* signal.
             num_samples: Number of samples for uncertainty estimation (default 100).
             use_std: If True, use standard deviation; if False, use IQR
                 for uncertainty (default True).
@@ -2672,8 +2676,8 @@ class NODERegressor(_BaseNODEEstimator):
                 dropout. ``"bald"`` (default) uses the entropy decomposition
                 ``total - data``. ``"balsa_emd"`` uses a sampled BALSA-EMD style
                 disagreement score computed from consecutive MC-dropout flow
-                samples. Ignored for non-flow heads and overridden to
-                ``"balsa_emd"`` when ``uncertainty_for_opt=True``.
+                samples. Ignored for non-flow heads; also selects the score
+                returned with ``uncertainty_for_opt=True``.
             **kwargs: Additional keyword arguments (ignored, for pipeline compatibility).
 
         Returns:
@@ -2705,13 +2709,13 @@ class NODERegressor(_BaseNODEEstimator):
                     - ``np.ndarray`` of quantile values with shape ``(n_samples, n_levels)``
                       (``(n_samples, n_levels, n_targets)`` for multi-target), one column per
                       level in ``sorted(set(quantiles) | {0.25, 0.5, 0.75})``.
-                - If ``uncertainty_for_opt=True``: a ``pd.DataFrame`` with exactly one column
-                  (like CatBoost and RandomForest): ``knowledge_uncertainty`` (epistemic) —
-                  BALSA-EMD scores for a flow head with dropout, MC-dropout std/IQR for a
+                - If ``uncertainty_for_opt=True``: a one-dimensional numpy array, like all other
+                  models: ``knowledge_uncertainty`` (epistemic) — BALD or BALSA-EMD scores
+                  (``knowledge_method``) for a flow head with dropout, MC-dropout std/IQR for a
                   non-flow head — or ``total_uncertainty`` when no epistemic estimate is
                   available (flow head without dropout). For multi-target regression with a
-                  non-flow head the ``knowledge_uncertainty`` column holds the maximum
-                  per-target value, the same reduction CatBoost applies.
+                  non-flow head it holds the maximum per-target knowledge uncertainty, the same
+                  reduction CatBoost applies.
 
         Example:
             >>> # Flow head with dropout (both uncertainties)
@@ -2734,9 +2738,6 @@ class NODERegressor(_BaseNODEEstimator):
 
         # For flow heads, only input/tree dropout influence MC uncertainty.
         has_dropout = self._has_active_dropout(include_mlp=not is_flow_head)
-
-        if uncertainty_for_opt and is_flow_head and has_dropout:
-            knowledge_method = "balsa_emd"
 
         if return_quantiles and not is_flow_head:
             raise ValueError(
@@ -2855,17 +2856,15 @@ class NODERegressor(_BaseNODEEstimator):
             )
 
         if uncertainty_for_opt:
-            # One-column DataFrame, as returned by CatBoost and RandomForest.
             if n_targets > 1 and not is_flow_head:
-                # Multi-target: the max of the per-target epistemic scores, named for what it holds.
+                # Multi-target: the max of the per-target epistemic scores.
                 knowledge_columns = [f"target_{i}_knowledge_uncertainty" for i in range(n_targets)]
-                acquisition = results[knowledge_columns].astype(float).max(axis=1)
-                return pd.DataFrame({"knowledge_uncertainty": acquisition}, index=results.index)
+                return results[knowledge_columns].astype(float).max(axis=1).to_numpy()
             # Epistemic (knowledge) uncertainty is the active-learning acquisition
-            # signal (BALSA-EMD for flow+dropout); fall back to total_uncertainty for
-            # a flow head without dropout, which exposes no epistemic estimate.
+            # signal (BALD or BALSA-EMD for flow+dropout, as selected by knowledge_method); fall back to
+            # total_uncertainty for a flow head without dropout, which exposes no epistemic estimate.
             column = "knowledge_uncertainty" if results["knowledge_uncertainty"].notna().any() else "total_uncertainty"
-            return results[[column]]
+            return results[column].to_numpy(dtype=float)
 
         if return_quantiles:
             return results, quantile_predictions
@@ -3044,7 +3043,10 @@ class NODERegressor(_BaseNODEEstimator):
 
         Args:
             X: Input features [n_samples, n_features]
-            num_mc_samples: MC Dropout forward passes (default: 50)
+            num_mc_samples: MC Dropout forward passes (default: 50). BALD evaluates every
+                pass's density on the samples of all passes, so its cost grows with
+                ``num_mc_samples**2 * num_flow_samples`` per row; BALSA-EMD grows with
+                ``num_mc_samples * num_flow_samples``.
             num_flow_samples: Samples from flow per pass (default: 100)
             knowledge_method: Epistemic uncertainty method for flow+dropout.
                 ``"bald"`` uses the entropy decomposition ``total - data``
@@ -3732,7 +3734,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
         input_dropout: Optional[float] = None,
         tree_dropout: Optional[float] = None,
         **kwargs: Any,
-    ) -> Union[pd.DataFrame, Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
+    ) -> Union[pd.DataFrame, npt.NDArray[np.float64], Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
         """Predict uncertainty, optionally overriding custom NODE dropout rates.
 
         ``None`` preserves the rate fitted during training. A supplied rate in
@@ -3767,7 +3769,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
         uncertainty_for_opt: bool = False,
         num_samples: int = 100,
         **kwargs,
-    ) -> Union[pd.DataFrame, Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
+    ) -> Union[pd.DataFrame, npt.NDArray[np.float64], Tuple[pd.DataFrame, npt.NDArray[np.float32]]]:
         """
         Predict with uncertainty estimation for classification (Mother framework compatible).
 
@@ -3775,21 +3777,19 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
         returning predictions along with uncertainty estimates in a standardised
         DataFrame.
 
-        For multi-label classification, ``pred`` and deterministic probabilities from
-        ``predict_proba`` are reported per label as ``target_{i}_pred`` /
-        ``proba_target_{i}``. ``mean_predictions`` is unset for classifiers. The
-        uncertainty columns are calculated from MC-dropout samples and sum the per-label
-        Bernoulli entropies and mutual information; these are marginal-label summaries,
-        not joint-label entropy, so they stay single columns that describe all labels
-        together.
+        Multi-label output uses CatBoost's columns, including a fit on one label. Each label has
+        ``target_{i}_pred``, ``target_{i}_proba_0``, ``target_{i}_proba_1`` and its own
+        ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``. ``proba_1`` is
+        the probability that the label is 1, and ``proba_0`` is its complement. The uncertainties
+        are the Bernoulli entropy of that label. Classifiers report no ``mean_predictions``.
 
         Args:
             X: Input features.
             return_quantiles: Not supported for classification. Quantiles are only
                 available for flow (regression) heads; passing True raises ``ValueError``.
             quantiles: Accepted for interface compatibility but unused.
-            uncertainty_for_opt: If True, return only ``knowledge_uncertainty``
-                for optimisation (default False).
+            uncertainty_for_opt: If True, return only the ``knowledge_uncertainty`` values
+                as a one-dimensional numpy array for optimisation (default False).
             num_samples: Number of MC Dropout forward passes (default 100).
             use_std: If True, use std; if False, use IQR for uncertainty (default True).
             **kwargs: Additional keyword arguments (ignored, for pipeline compatibility).
@@ -3801,17 +3801,16 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
                   deterministic class probabilities, positional in ``classes_`` order — then the
                   terms below):
                     - ``'pred'``: Predicted class label (from deterministic softmax, consistent with predict()).
-                    - ``'mean_predictions'``: Unset (``None``) for classifiers.
-                    - Multi-label probabilities: deterministic per-label probabilities
-                      from ``predict_proba``, reported as ``proba_target_{i}``.
+                    - Multi-label: the same columns per label, prefixed ``target_{i}_``, including a
+                      fit on one label. ``proba_1`` comes from ``predict_proba``.
                     - ``'knowledge_uncertainty'``: Epistemic uncertainty — mutual
                       information ``total - data`` (matches CatBoost).
                     - ``'data_uncertainty'``: Aleatoric uncertainty — mean per-pass
                       entropy (expected entropy) across MC-dropout passes.
                     - ``'total_uncertainty'``: Entropy of the mean predictive
                       distribution.
-                - If ``uncertainty_for_opt=True``: ``pd.DataFrame`` with 1 column
-                    ``'knowledge_uncertainty'`` (for multi-label classification the
+                - If ``uncertainty_for_opt=True``: one-dimensional numpy array of the
+                    ``'knowledge_uncertainty'`` values (for multi-label classification the
                     highest per-label epistemic uncertainty of each row).
 
         Raises:
@@ -3852,26 +3851,19 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             per_label_total = entropy(mean_bernoulli, axis=-1)  # (n_datapoints, n_labels)
             per_label_data = entropy(per_pass_bernoulli, axis=-1).mean(axis=0)
             per_label_knowledge = np.maximum(per_label_total - per_label_data, 0.0)
-            total_uncertainty = per_label_total.sum(axis=-1)
-            per_pass_entropy = entropy(per_pass_bernoulli, axis=-1).sum(axis=-1)
-            # For multi-label, aggregate uncertainties: sum per-label entropies
-            data_uncertainty = per_label_data.sum(axis=-1)
-            knowledge_uncertainty = per_label_knowledge.sum(axis=-1)
 
             n_labels = pred.shape[1]
             results_dict: Dict[str, Any] = {}
             for i in range(n_labels):
-                results_dict[f"target_{i}_pred"] = _prepare_for_dataframe(pred[:, i])
-            # Preserve backward compatibility: mean_predictions is unset for classifiers (NaN columns).
-            # Probabilities are reported separately as proba_target_{i} for compatibility with mother_cv.
-            for i in range(n_labels):
-                results_dict[f"target_{i}_mean_predictions"] = np.full(len(pred), np.nan)
-            for i in range(n_labels):
-                results_dict[f"proba_target_{i}"] = _prepare_for_dataframe(deterministic_probs[:, i])
-
-            results_dict["knowledge_uncertainty"] = knowledge_uncertainty
-            results_dict["data_uncertainty"] = data_uncertainty
-            results_dict["total_uncertainty"] = total_uncertainty
+                # Same columns as CatBoost multi-label, including one label. proba_1 is P(label = 1).
+                label_probability = deterministic_probs[:, i]
+                prefix = f"target_{i}_"
+                results_dict[f"{prefix}pred"] = _prepare_for_dataframe(pred[:, i])
+                results_dict[f"{prefix}proba_0"] = _prepare_for_dataframe(1.0 - label_probability)
+                results_dict[f"{prefix}proba_1"] = _prepare_for_dataframe(label_probability)
+                results_dict[f"{prefix}knowledge_uncertainty"] = per_label_knowledge[:, i]
+                results_dict[f"{prefix}data_uncertainty"] = per_label_data[:, i]
+                results_dict[f"{prefix}total_uncertainty"] = per_label_total[:, i]
             results = pd.DataFrame(results_dict, index=index)
         else:
             # Binary/multiclass: use deterministic predictions for consistency
@@ -3894,7 +3886,6 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results_dict = {
                 "pred": _prepare_for_dataframe(pred),
                 **{f"proba_{i}": proba[f"proba_{i}"] for i in range(proba.shape[1])},
-                "mean_predictions": None,  # Unset for classifiers, as in CatBoost
                 "knowledge_uncertainty": knowledge_uncertainty,
                 "data_uncertainty": data_uncertainty,
                 "total_uncertainty": total_uncertainty,
@@ -3902,10 +3893,9 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results = pd.DataFrame(results_dict, index=index)
 
         if uncertainty_for_opt:
-            # Multi-label: the most uncertain label (max per-label epistemic score), as CatBoost does for
-            # multi-target; the reported knowledge_uncertainty column is the sum over labels.
+            # Multi-label: the most uncertain label, as CatBoost and Random Forest do.
             acquisition = knowledge_uncertainty if per_label_knowledge is None else per_label_knowledge.max(axis=1)
-            return pd.DataFrame({"knowledge_uncertainty": acquisition}, index=index)
+            return np.asarray(acquisition, dtype=float)
 
         return results
 

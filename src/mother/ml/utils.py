@@ -7,6 +7,7 @@ import pandas as pd
 from catboost import CatBoost, CatBoostClassifier, CatBoostRanker, CatBoostRegressor
 from optuna.trial import Trial
 from scipy.sparse import csr_matrix, issparse
+from scipy.special import expit, xlogy
 from scipy.stats import rankdata
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import TransformedTargetRegressor
@@ -466,8 +467,12 @@ def get_virtual_prediction(
     Returns
     -------
     pd.DataFrame or tuple[pd.DataFrame, np.ndarray]
-        For ``CatBoostRegressor`` and ``CatBoostClassifier``: a DataFrame with columns
-        ``mean_predictions``, ``knowledge_uncertainty``, ``data_uncertainty``, ``total_uncertainty``.
+        For ``CatBoostRegressor``: a DataFrame with columns ``mean_predictions``, ``knowledge_uncertainty``,
+        ``data_uncertainty``, ``total_uncertainty``. For ``CatBoostClassifier`` the same columns without
+        ``mean_predictions``, which classifiers do not report. For a multi-label ``CatBoostClassifier``
+        (``MultiLogloss`` or ``MultiCrossEntropy``) the three uncertainty columns per label, with the prefix
+        ``target_<idx>_``, including a model fit on one label (``target_0_``). CatBoost returns both class
+        probabilities for that label; those two values are its two classes, and the caller keeps the prefix.
 
         For ``CatBoostRanker``: a tuple ``(uncertainty_df, raw_scores)`` where
         ``uncertainty_df`` has the same columns as above and ``raw_scores`` is a float
@@ -482,7 +487,13 @@ def get_virtual_prediction(
         to improve interpretability. For regression models not using 'RMSEWithUncertainty' loss,
         only mean_predictions and knowledge_uncertainty will have values.
     Classification:
-        Uncertainties are entropy-based as defined by CatBoost and are returned without transformation.
+        Uncertainties are entropy-based as defined by CatBoost and are returned without transformation, for
+        binary and multiclass models: data uncertainty is the mean entropy of the virtual ensembles, total
+        uncertainty the entropy of their mean prediction, knowledge uncertainty the difference.
+        For multi-label models CatBoost's TotalUncertainty applies a softmax across the labels, as if they were
+        exclusive classes. Their uncertainties are therefore computed from the raw scores of the virtual
+        ensembles, per label with a sigmoid and the binary entropy
+        (https://github.com/catboost/catboost/discussions/2926).
     Ranking:
         Returns mean raw ranking scores and epistemic uncertainty from virtual ensembles.
         Knowledge uncertainty is the standard deviation of the virtual-ensemble scores.
@@ -542,6 +553,37 @@ def get_virtual_prediction(
 
         return uncertainty_df, raw_scores
 
+    if isinstance(model, CatBoostClassifier) and _is_multi_label(model):
+        # Raw scores of shape (n_samples, n_ensembles, n_labels); every label is a Bernoulli variable
+        probabilities = expit(
+            np.asarray(
+                model.virtual_ensembles_predict(
+                    X,
+                    prediction_type="VirtEnsembles",
+                    ntree_end=0,
+                    virtual_ensembles_count=virtual_ensembles_count,
+                    thread_count=thread_count,
+                    verbose=None,
+                )
+            )
+        )
+        data_uncertainty = _binary_entropy(probabilities).mean(axis=1)
+        total_uncertainty = _binary_entropy(probabilities.mean(axis=1))
+        # The difference is a mutual information and only negative through rounding
+        knowledge_uncertainty = np.maximum(total_uncertainty - data_uncertainty, 0.0)
+        return pd.DataFrame(
+            {
+                f"target_{idx}_{name}": values[:, idx]
+                for idx in range(probabilities.shape[-1])
+                for name, values in (
+                    ("knowledge_uncertainty", knowledge_uncertainty),
+                    ("data_uncertainty", data_uncertainty),
+                    ("total_uncertainty", total_uncertainty),
+                )
+            },
+            index=X.index,
+        )
+
     virtual_prediction = model.virtual_ensembles_predict(
         X,
         prediction_type="TotalUncertainty",
@@ -577,14 +619,13 @@ def get_virtual_prediction(
                 index=X.index,
             )
     elif isinstance(model, CatBoostClassifier):
-        # only for binary classification
+        # Binary and multiclass: CatBoost returns the data and the total uncertainty
         data_uncertainty = virtual_prediction[:, 0]
         total_uncertainty = virtual_prediction[:, 1]
         knowledge_uncertainty = total_uncertainty - data_uncertainty
 
         return pd.DataFrame(
             {
-                "mean_predictions": None,
                 "knowledge_uncertainty": knowledge_uncertainty,
                 "data_uncertainty": data_uncertainty,
                 "total_uncertainty": total_uncertainty,
@@ -594,6 +635,21 @@ def get_virtual_prediction(
 
     else:
         raise ValueError("The model must inherit CatBoostClassifier, CatBoostRegressor, or CatBoostRanker")
+
+
+# CatBoost losses that treat every target column as an independent binary label
+_MULTI_LABEL_LOSSES = ("MultiLogloss", "MultiCrossEntropy")
+
+
+def _is_multi_label(model: CatBoostClassifier) -> bool:
+    """Whether the classifier predicts independent binary labels (one sigmoid per target column)."""
+    loss_function = model.get_params().get("loss_function") or ""
+    return str(loss_function).partition(":")[0] in _MULTI_LABEL_LOSSES
+
+
+def _binary_entropy(probability: np.ndarray) -> np.ndarray:
+    """Entropy in nats of Bernoulli variables with the given probabilities; 0 for probabilities 0 and 1."""
+    return -(xlogy(probability, probability) + xlogy(1.0 - probability, 1.0 - probability))
 
 
 def scores_to_ranks(scores: np.ndarray) -> np.ndarray:

@@ -302,8 +302,9 @@ def test_uncertainty_for_opt_returns_only_knowledge_uncertainty_on_fitted_model(
     X_group = fitted_ranker_data["X_group"]
     result_opt = model.predict_uncertainty(X_group, uncertainty_for_opt=True)
     result_full = model.predict_uncertainty(X_group)
-    assert list(result_opt.columns) == ["knowledge_uncertainty"]
-    pd.testing.assert_series_equal(result_opt["knowledge_uncertainty"], result_full["knowledge_uncertainty"])
+    assert isinstance(result_opt, np.ndarray)
+    assert result_opt.ndim == 1
+    np.testing.assert_array_equal(result_opt, result_full["knowledge_uncertainty"].to_numpy(dtype=float))
 
 
 @pytest.mark.slow
@@ -599,8 +600,8 @@ def test_uncertainty_for_opt_returns_only_knowledge_uncertainty(
         with patch.object(model, "predict", return_value=np.array([0.2, 0.9, 0.1, 0.6])):
             result = model.predict_uncertainty(mock_X, uncertainty_for_opt=True)
 
-    assert list(result.columns) == ["knowledge_uncertainty"]
-    np.testing.assert_allclose(result["knowledge_uncertainty"].to_numpy(), np.array([0.25, 0.5, 0.1, 0.75]))
+    assert isinstance(result, np.ndarray)
+    np.testing.assert_allclose(result, np.array([0.25, 0.5, 0.1, 0.75]))
 
 
 def test_invalid_n_ensembles_raises(mock_ranker_uncertainty_inputs):
@@ -772,6 +773,32 @@ def test_ranker_predict_uncertainty_for_groups_score_mode_calls_predict_uncertai
     call_args, _ = mock_pu.call_args
     pd.testing.assert_frame_equal(call_args[0], mock_X)
     pd.testing.assert_frame_equal(result, expected)
+
+
+@pytest.mark.parametrize("column_vector", [False, True])
+def test_ranker_predict_uncertainty_for_groups_uncertainty_for_opt_places_each_group(
+    mock_ranker_uncertainty_inputs, column_vector
+):
+    """Per-group 1-D uncertainty arrays are written back in the original row order."""
+    model = CatboostRankerMother()
+    mock_X = mock_ranker_uncertainty_inputs["mock_X"]
+    group_ids = np.array([0, 1, 0, 1])
+
+    def _per_group(X_group, **kwargs):
+        assert kwargs["uncertainty_for_opt"] is True
+        values = np.asarray(X_group["feature_0"], dtype=float)
+        if column_vector:
+            return values.reshape(-1, 1)
+        return values
+
+    with patch.object(model, "predict_uncertainty", side_effect=_per_group):
+        result = m_catboost.ranker_predict_uncertainty_for_groups(
+            model, mock_X, group_ids, use_ranks=True, uncertainty_for_opt=True
+        )
+
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(mock_X),)
+    np.testing.assert_allclose(result, mock_X["feature_0"].to_numpy(dtype=float))
 
 
 def test_ranker_predict_uncertainty_for_groups_use_ranks_still_loops_per_group(mock_ranker_uncertainty_inputs):

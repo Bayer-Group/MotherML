@@ -252,6 +252,34 @@ model.fit(features, targets)
 Here, we use the extended sklearn pipeline `PipelineWithHyperparameterRooting` for some additional methods for hyperparameter
 tuning.
 
+With `DROP_UNIMPORTANT` in `feature_selection_flags`, unimportant features are dropped by an importance threshold
+(`feature_selection_type` is `"catboost"` or `"permutation"`). Optuna tunes that threshold. Pass `use_boruta=True` to
+select with Boruta instead. Boruta then decides how many features to keep, so the threshold and
+`feature_selection_max_features` are not used and the selection step is not re-tuned.
+
+`use_boruta=True` uses Greedy Boruta (`MotherGreedyBorutaPy`), because `greedy_boruta` defaults to `True`. It still
+compares each feature with shuffled shadow copies, but confirms a feature as soon as it beats the best shadow once and
+runs a fixed number of iterations taken from `alpha` and the number of features (9 for 20 features), instead of up to
+100. There are no tentative features. It keeps the relevant features and also lets some noise features through. That is
+usually enough: the downstream model still weights the remaining features, and the selection is much faster.
+
+`use_boruta=True, greedy_boruta=False` uses standard Boruta (`MotherBorutaPy`). It confirms or rejects each feature
+with a statistical test over up to 100 iterations and rejects noise features reliably. Use it when the selected
+features themselves are interpreted or reported. `greedy_boruta` has no effect when `use_boruta` is `False`.
+
+```python
+mother_takes_care.get_feature_selection_pipeline(
+    settings=model_settings,
+    pipeline_settings=pipeline_settings,
+    data=features,
+    cv=cv,
+    use_boruta=True,  # Greedy Boruta; pass greedy_boruta=False for standard Boruta
+)
+```
+
+The comparison is in the
+[Boruta notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/02_boruta_feature_selection.ipynb).
+
 Without feature selection, this is simplified:
 
 ```python
@@ -267,11 +295,11 @@ preprocessing step is added to the model, can be found in the
 | Algorithm key | Model class | Unique selling points | Extra |
 |---------------|-------------|-----------------------|-------|
 | `catboost` | `CatboostRegressorMother` | Strong, fast default for tabular and fingerprint data; handles categorical features and missing values natively; multi-target regression with missing labels (`MultiRMSEWithMissingValues`); data and knowledge uncertainty with `RMSEWithUncertainty` and virtual ensembles | — |
-| `catboost` | `CatboostClassifierMother` | Binary, multiclass and multi-label classification; tunes Logloss against Focal loss for imbalanced data; balanced class weights by default; knowledge uncertainty from virtual ensembles (binary, single target) | — |
+| `catboost` | `CatboostClassifierMother` | Binary, multiclass and multi-label classification; tunes Logloss against Focal loss for imbalanced data; balanced class weights by default; knowledge and data uncertainty from the entropy of the virtual ensemble, per label for multi-label | — |
 | `catboost` | `CatboostGaussianProcessRegressorMother` | Gaussian-process-like knowledge uncertainty from an ensemble of posterior samples ([Ustimenko et al.](https://arxiv.org/abs/2206.05608)); scales to large datasets and many or mixed features where an exact Gaussian process becomes impractical | — |
 | `catboost` | `CatboostRankerMother` | Learning-to-rank within groups (e.g. series or assays) with YetiRank, PairLogit and other ranking losses; returns ranks and uncertainty; useful when only the order matters or measurements are not comparable across groups | — |
 | `randomforest` | `RandomForestRegressorMother` | Robust baseline that needs little tuning; quantile regression forest, so it predicts arbitrary quantiles and prediction intervals without assuming a distribution | — |
-| `randomforest` | `RandomForestClassifierMother` | Robust, low-variance classification baseline with balanced class weights; hard to overfit on small datasets | — |
+| `randomforest` | `RandomForestClassifierMother` | Robust, low-variance classification baseline with balanced class weights; hard to overfit on small datasets; knowledge and data uncertainty from the entropy of the trees | — |
 | `lasso` | `LassoRegressorMother`, `LassoClassifierMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
 | `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
 | `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
@@ -294,7 +322,23 @@ Own models can be registered with the `@ml.register_model` decorator; see the
 
 Models that support it implement `predict_uncertainty`, which returns one table with the same columns for every backend:
 `pred`, `mean_predictions`, `knowledge_uncertainty` (epistemic: lack of similar training data),
-`data_uncertainty` (aleatoric: noise in the labels) and `total_uncertainty`. Columns a model does not estimate are left empty.
+`data_uncertainty` (aleatoric: noise in the labels) and `total_uncertainty`. Classifiers report no `mean_predictions`;
+their class probabilities follow `pred` as `proba_0`, `proba_1`, …. Columns a model does not estimate are left empty.
+For several targets every column gets the prefix `target_<idx>_`. A CatBoost multi-label model keeps that prefix even
+for a single label: CatBoost returns both class probabilities for the label, and those two values are the two classes
+of `target_0_`, so the columns stay `target_0_proba_0` and `target_0_proba_1`. A Random Forest prefixes a column only
+when the forest was fit on more than one output; a single output has no prefix. NODE multi-label uses that same
+per-label block, including the three uncertainty columns. A NODE flow regressor keeps one unprefixed uncertainty
+triple, because the flow is one density. Lasso, TabPFN and TabICL classifiers, and the CV ensembles, write
+`proba_<i>` for one target.
+
+`predict_uncertainty(X, uncertainty_for_opt=True)` returns a one-dimensional float numpy array of shape `(n_samples,)`,
+in the row order of `X`, for every model and for the cross-validation ensembles. It holds `knowledge_uncertainty` when
+the model can separate it, otherwise `total_uncertainty`, and for several targets the maximum over the targets. A NODE
+flow regressor is the exception and returns its joint score. A model with no uncertainty estimate, such as `LassoRegressorMother(uncertainty=False)`,
+raises `NotImplementedError`. `mother_cv` rejects this flag, because the array contains no predictions, and aligns each
+fold's `proba_<i>` columns to the classes of the full target. The column layout, the NODE exceptions and the migrations
+are in the [prediction and uncertainty interface](https://github.com/Bayer-Group/MotherML/blob/main/docs/mother/models.md#prediction-and-uncertainty-interface).
 
 ```python
 uncertainty_model = ml.CatboostRegressorMother(
@@ -308,7 +352,8 @@ uncertainty = uncertainty_model.predict_uncertainty(features)
 ```
 
 Which uncertainty a model provides depends on the backend. CatBoost uses virtual ensembles and, with `RMSEWithUncertainty`,
-also a data uncertainty. `CatboostGaussianProcessRegressorMother` gives a Gaussian-process knowledge uncertainty. The random
+also a data uncertainty. CatBoost and random forest classifiers decompose the predictive entropy into data and knowledge
+uncertainty. `CatboostGaussianProcessRegressorMother` gives a Gaussian-process knowledge uncertainty. The random
 forest regressor is a quantile regression forest, TabPFN and TabICL predict quantiles, and NODE uses MC dropout or a normalising-flow head.
 See the [uncertainty interface notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/01_basics/06_predict_predict_uncertainty_interface.ipynb).
 
@@ -469,7 +514,7 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`01_basics`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/01_basics) | Framework overview, configuration with `MotherSettings`, custom preprocessing, compound clustering, the prediction and uncertainty interface |
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
-| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
+| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Greedy Boruta (standard Boruta with `greedy_boruta=False`), RNA preprocessing, CheMeleon fingerprints |
 | [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings |
 
 ## Contributing

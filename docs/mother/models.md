@@ -181,14 +181,61 @@ Starting with the 1.0.1 release line, model wrappers expose a more consistent pr
 - `predict(...)` returns aligned outputs across model backends.
 - `predict_uncertainty(...)` provides uncertainty outputs for models that support it.
 
-For regression models with uncertainty support, output columns follow a common naming pattern:
+`predict_uncertainty(X)` returns a DataFrame with the same index as `X` and these columns:
 
-- `prediction`
-- `uncertainty_data`
-- `uncertainty_knowledge`
-- `uncertainty_total`
+| Model type | Columns |
+|---|---|
+| Regressors | `pred`, `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
+| Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 
-Depending on model capabilities, one or more uncertainty columns can be present. The returned DataFrame keeps index alignment with the input rows to make downstream merging and analysis robust.
+Uncertainty columns a model does not estimate are left empty. Classifier uncertainties are entropies in nats:
+`data_uncertainty` is the mean entropy of the ensemble members, `total_uncertainty` the entropy of their mean
+prediction, and `knowledge_uncertainty` the difference.
+
+CatBoost sets the probability names. `proba_<i>` is class `i` in `classes_`. For a binary label, `proba_1` is the
+probability that the label is 1 and `proba_0` is `1 - proba_1`.
+
+| Classifier | Probability columns |
+|---|---|
+| CatBoost, Random Forest and NODE, binary or multiclass | `proba_0` … `proba_<C-1>` |
+| CatBoost and NODE multi-label, including one label | `target_<idx>_proba_0`, `target_<idx>_proba_1` |
+| Random Forest with several outputs | `target_<idx>_proba_<i>` for each output |
+| Random Forest with one output | `proba_0` … `proba_<C-1>`, as a single-target CatBoost classifier |
+| Lasso, TabPFN and TabICL classifiers | `proba_0` … `proba_<C-1>`. Each classifies one target, and the shared fallback writes `predict_proba` |
+| `EnsembleDerivedUncertaintyClassifier` and `EnsembleAverageUncertaintyClassifier` | `proba_0` … `proba_<C-1>` |
+
+A single CatBoost or NODE label stays on `target_0_`. CatBoost's `predict_proba` returns `[P(0), P(1)]` for that
+label, and Mother stores `P(1)`. CatBoost's own `TotalUncertainty` would softmax across the labels
+([catboost#2926](https://github.com/catboost/catboost/discussions/2926)). Multi-target regression repeats the
+regressor block under `target_<idx>_`.
+
+`CatboostRegressorMother` with `target_type="multi_target"` trains with `MultiRMSE`, which rejects
+`virtual_ensembles_predict`. Knowledge uncertainty is the standard deviation of the virtual ensembles CatBoost builds
+for a single target. Every member shares the first half of the trees and then adds one more slice of the second half,
+and every member except the last is unshrunk. The last member is the full model. `mean_predictions` is the mean of the
+members. Data and total uncertainty stay empty, as they do for single-target RMSE. CatBoost needs two trees per
+ensemble, so a smaller model uses the largest count that call accepts, at most `n_ensembles`.
+
+NODE classifiers, including multi-label, use the CatBoost columns. A multi-label label has its own
+`knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`, the Bernoulli entropy of that label.
+`uncertainty_for_opt=True` returns the highest per-label knowledge. NODE multi-target regressors with a non-flow head
+use the per-target regressor columns.
+
+A multi-target flow regressor reports `target_<idx>_pred` and `target_<idx>_mean_predictions`. The three uncertainty
+columns stay unprefixed, because the flow is one density over all targets. `uncertainty_for_opt=True` returns that
+joint knowledge, or the joint total uncertainty when the flow has no dropout.
+
+With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
+active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
+packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
+`total_uncertainty`; for several targets the maximum over the targets, except for a NODE flow regressor as above. The fallback of
+`AbstractMotherPipeline` raises `NotImplementedError` when no uncertainty is available, e.g. for
+`LassoRegressorMother(uncertainty=False)`, ensuring that optimization workflows fail visibly rather than silently
+receiving an unusable full-table output.
+
+`mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
+trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that
+output contains no predictions.
 
 !!! note
 
