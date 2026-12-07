@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.7.14 (2026-12-07)
+
+### Chores
+
+- **deps**: Bump filelock from 4.2.1 to 4.3.0
+  ([#182](https://github.com/Bayer-Group/MotherML/pull/182),
+  [`18d5554`](https://github.com/Bayer-Group/MotherML/commit/18d55543485054175ddfd2bba056c78d6c3d935c))
+
+
 ## v3.7.13 (2026-12-04)
 
 ### Bug Fixes
