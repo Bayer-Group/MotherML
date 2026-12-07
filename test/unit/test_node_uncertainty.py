@@ -369,18 +369,22 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
 
     result = model.predict_uncertainty(np.zeros((2, 3), dtype=np.float32), num_samples=2)
 
-    expected_data = (
-        -(probabilities * np.log(probabilities) + (1 - probabilities) * np.log1p(-probabilities))
-        .sum(axis=-1)
-        .mean(axis=0)
+    expected_data = (-(probabilities * np.log(probabilities) + (1 - probabilities) * np.log1p(-probabilities))).mean(
+        axis=0
     )
     expected_total = -(
         mean_probabilities * np.log(mean_probabilities) + (1 - mean_probabilities) * np.log1p(-mean_probabilities)
-    ).sum(axis=-1)
+    )
     labels = range(deterministic_probabilities.shape[1])
-    expected_columns = [
-        name for i in labels for name in (f"target_{i}_pred", f"target_{i}_proba_0", f"target_{i}_proba_1")
-    ] + ["knowledge_uncertainty", "data_uncertainty", "total_uncertainty"]
+    fields = (
+        "pred",
+        "proba_0",
+        "proba_1",
+        "knowledge_uncertainty",
+        "data_uncertainty",
+        "total_uncertainty",
+    )
+    expected_columns = [f"target_{i}_{name}" for i in labels for name in fields]
     assert list(result.columns) == expected_columns
 
     np.testing.assert_array_equal(
@@ -392,9 +396,13 @@ def test_multilabel_uncertainty_uses_bernoulli_entropies(monkeypatch, experts): 
         + result[[f"target_{i}_proba_1" for i in labels]].to_numpy(),
         1.0,
     )
-    np.testing.assert_allclose(result["data_uncertainty"], expected_data)
-    np.testing.assert_allclose(result["total_uncertainty"], expected_total)
-    np.testing.assert_allclose(result["knowledge_uncertainty"], (expected_total - expected_data), atol=1e-12)
+    np.testing.assert_allclose(result[[f"target_{i}_data_uncertainty" for i in labels]], expected_data)
+    np.testing.assert_allclose(result[[f"target_{i}_total_uncertainty" for i in labels]], expected_total)
+    np.testing.assert_allclose(
+        result[[f"target_{i}_knowledge_uncertainty" for i in labels]],
+        np.maximum(expected_total - expected_data, 0.0),
+        atol=1e-12,
+    )
 
     def bernoulli_entropy(p):
         return -(p * np.log(p) + (1 - p) * np.log1p(-p))
@@ -1097,7 +1105,8 @@ def test_multilabel_and_multitarget_outputs_work_in_mother_cv():
         criterion=torch.nn.BCEWithLogitsLoss, model_type="classification_multilabel", **_NODE_CV_PARAMS
     )
     result = mother_cv(classifier, X=X, y=labels, cv=cv, num_samples=10)
-    assert {"pred_target_0_pred", "pred_target_1_pred", "pred_knowledge_uncertainty"} <= set(result.columns)
+    assert {"pred_target_0_pred", "pred_target_1_pred", "pred_target_0_knowledge_uncertainty"} <= set(result.columns)
+    assert "pred_knowledge_uncertainty" not in result.columns
     assert not any(result[f"pred_target_{i}_pred"].map(lambda v: hasattr(v, "__len__")).any() for i in range(2))
     assert {"pred_target_0_proba_0", "pred_target_0_proba_1", "pred_target_1_proba_0", "pred_target_1_proba_1"} <= set(
         result.columns

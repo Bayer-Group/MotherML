@@ -3709,11 +3709,11 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
         returning predictions along with uncertainty estimates in a standardised
         DataFrame.
 
-        Multi-label probabilities use CatBoost's names, including a fit on one label:
-        ``target_{i}_pred``, ``target_{i}_proba_0`` and ``target_{i}_proba_1``. ``proba_1`` is
-        the probability that the label is 1, and ``proba_0`` is its complement. Classifiers
-        report no ``mean_predictions``. The uncertainty columns sum the per-label Bernoulli
-        entropies and stay single unprefixed columns for the whole label vector.
+        Multi-label output uses CatBoost's columns, including a fit on one label. Each label has
+        ``target_{i}_pred``, ``target_{i}_proba_0``, ``target_{i}_proba_1`` and its own
+        ``knowledge_uncertainty``, ``data_uncertainty`` and ``total_uncertainty``. ``proba_1`` is
+        the probability that the label is 1, and ``proba_0`` is its complement. The uncertainties
+        are the Bernoulli entropy of that label. Classifiers report no ``mean_predictions``.
 
         Args:
             X: Input features.
@@ -3733,8 +3733,8 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
                   deterministic class probabilities, positional in ``classes_`` order — then the
                   terms below):
                     - ``'pred'``: Predicted class label (from deterministic softmax, consistent with predict()).
-                    - Multi-label probabilities: ``target_{i}_proba_0`` and ``target_{i}_proba_1``,
-                      from ``predict_proba``, including a fit on one label.
+                    - Multi-label: the same columns per label, prefixed ``target_{i}_``, including a
+                      fit on one label. ``proba_1`` comes from ``predict_proba``.
                     - ``'knowledge_uncertainty'``: Epistemic uncertainty — mutual
                       information ``total - data`` (matches CatBoost).
                     - ``'data_uncertainty'``: Aleatoric uncertainty — mean per-pass
@@ -3783,24 +3783,19 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             per_label_total = entropy(mean_bernoulli, axis=-1)  # (n_datapoints, n_labels)
             per_label_data = entropy(per_pass_bernoulli, axis=-1).mean(axis=0)
             per_label_knowledge = np.maximum(per_label_total - per_label_data, 0.0)
-            total_uncertainty = per_label_total.sum(axis=-1)
-            per_pass_entropy = entropy(per_pass_bernoulli, axis=-1).sum(axis=-1)
-            # For multi-label, aggregate uncertainties: sum per-label entropies
-            data_uncertainty = per_label_data.sum(axis=-1)
-            knowledge_uncertainty = per_label_knowledge.sum(axis=-1)
 
             n_labels = pred.shape[1]
             results_dict: Dict[str, Any] = {}
             for i in range(n_labels):
-                # Same names as CatBoost multi-label, including one label. proba_1 is P(label = 1).
+                # Same columns as CatBoost multi-label, including one label. proba_1 is P(label = 1).
                 label_probability = deterministic_probs[:, i]
-                results_dict[f"target_{i}_pred"] = _prepare_for_dataframe(pred[:, i])
-                results_dict[f"target_{i}_proba_0"] = _prepare_for_dataframe(1.0 - label_probability)
-                results_dict[f"target_{i}_proba_1"] = _prepare_for_dataframe(label_probability)
-
-            results_dict["knowledge_uncertainty"] = knowledge_uncertainty
-            results_dict["data_uncertainty"] = data_uncertainty
-            results_dict["total_uncertainty"] = total_uncertainty
+                prefix = f"target_{i}_"
+                results_dict[f"{prefix}pred"] = _prepare_for_dataframe(pred[:, i])
+                results_dict[f"{prefix}proba_0"] = _prepare_for_dataframe(1.0 - label_probability)
+                results_dict[f"{prefix}proba_1"] = _prepare_for_dataframe(label_probability)
+                results_dict[f"{prefix}knowledge_uncertainty"] = per_label_knowledge[:, i]
+                results_dict[f"{prefix}data_uncertainty"] = per_label_data[:, i]
+                results_dict[f"{prefix}total_uncertainty"] = per_label_total[:, i]
             results = pd.DataFrame(results_dict, index=index)
         else:
             # Binary/multiclass: use deterministic predictions for consistency
@@ -3830,8 +3825,7 @@ class NODEClassifier(_BaseNODEEstimator, NeuralNetClassifier):
             results = pd.DataFrame(results_dict, index=index)
 
         if uncertainty_for_opt:
-            # Multi-label: the most uncertain label (max per-label epistemic score), as CatBoost does for
-            # multi-target; the reported knowledge_uncertainty column is the sum over labels.
+            # Multi-label: the most uncertain label, as CatBoost and Random Forest do.
             acquisition = knowledge_uncertainty if per_label_knowledge is None else per_label_knowledge.max(axis=1)
             return np.asarray(acquisition, dtype=float)
 

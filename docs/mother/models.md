@@ -216,20 +216,19 @@ and every member except the last is unshrunk. The last member is the full model.
 members. Data and total uncertainty stay empty, as they do for single-target RMSE. CatBoost needs two trees per
 ensemble, so a smaller model uses the largest count that call accepts, at most `n_ensembles`.
 
-NODE binary and multiclass classifiers, and NODE multi-target regressors with a non-flow head, use the CatBoost
-columns. Two NODE fits keep their own uncertainty columns:
+NODE classifiers, including multi-label, use the CatBoost columns. A multi-label label has its own
+`knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`, the Bernoulli entropy of that label.
+`uncertainty_for_opt=True` returns the highest per-label knowledge. NODE multi-target regressors with a non-flow head
+use the per-target regressor columns.
 
-- A multi-label classifier reports `target_<idx>_pred`, `target_<idx>_proba_0` and `target_<idx>_proba_1`.
-  `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty` stay unprefixed and sum the per-label entropies.
-  Read them as `result["knowledge_uncertainty"]`. `uncertainty_for_opt=True` still returns the highest per-label knowledge.
-- A multi-target flow regressor reports `target_<idx>_pred` and `target_<idx>_mean_predictions`. The three uncertainty
-  columns stay unprefixed, because the flow is one density over all targets. `uncertainty_for_opt=True` returns that
-  joint knowledge, or the joint total uncertainty when the flow has no dropout.
+A multi-target flow regressor reports `target_<idx>_pred` and `target_<idx>_mean_predictions`. The three uncertainty
+columns stay unprefixed, because the flow is one density over all targets. `uncertainty_for_opt=True` returns that
+joint knowledge, or the joint total uncertainty when the flow has no dropout.
 
 With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
 active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
 packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
-`total_uncertainty`; for several targets the maximum over the targets, except for the NODE cases above. The fallback of
+`total_uncertainty`; for several targets the maximum over the targets, except for a NODE flow regressor as above. The fallback of
 `AbstractMotherPipeline` raises `NotImplementedError` when no uncertainty is available, e.g. for
 `LassoRegressorMother(uncertainty=False)`, ensuring that optimization workflows fail visibly rather than silently
 receiving an unusable full-table output.
@@ -265,12 +264,13 @@ output contains no predictions.
 
 ## Breaking Changes in v3.8.0+
 
-### NODE multi-label probability columns
-`proba_target_<idx>` is now `target_<idx>_proba_0` and `target_<idx>_proba_1`, including a fit on one label. `proba_1`
-is the probability that the label is 1. The summed `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`
-columns are unchanged.
+### NODE multi-label columns
+Each label now has CatBoost's block, including a fit on one label: `target_<idx>_pred`, `target_<idx>_proba_0`,
+`target_<idx>_proba_1`, and its own `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`. `proba_1` is
+the probability that the label is 1. The previous uncertainty columns were one sum over the labels.
 
-**Migration:** Read `target_<idx>_proba_1` where the previous column was `proba_target_<idx>`.
+**Migration:** Read `target_<idx>_proba_1` for the probability that the label is 1, and
+`target_<idx>_knowledge_uncertainty` for that label. The old uncertainty column was the sum of those values.
 
 ### Classifier schema: `mean_predictions` column removed
 Classifier `predict_uncertainty()` outputs no longer include `mean_predictions` (for several targets
