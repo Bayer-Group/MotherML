@@ -593,44 +593,48 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
         else:
             return super().predict(data=X, **kwargs)
 
-    def _multi_target_ensemble_members(self, X: pd.DataFrame, n_ensembles: int, n_threads: int) -> np.ndarray:
-        """Predictions of disjoint tree blocks, each scaled to the full model.
+    def _virtual_ensemble_members(self, X: pd.DataFrame, n_ensembles: int, n_threads: int) -> np.ndarray:
+        """CatBoost virtual-ensemble predictions, including for losses that reject the API.
 
-        CatBoost refuses ``virtual_ensembles_predict`` for MultiRMSE. The blocks
-        partition ``[0, tree_count_)``. Scaling a block by ``tree_count / block_length``
-        puts it on the same scale as the fitted model, so the standard deviation
-        across blocks is ensemble disagreement rather than the length of the block.
+        ``virtual_ensembles_predict`` refuses MultiRMSE. The members are still the ones
+        CatBoost builds for a single target (``ApplyVirtualEnsembles``): every member
+        contains the trees ``[0, begin)``, ``begin = tree_count - period * n_ensembles``
+        and ``period = tree_count // (2 * n_ensembles)``. Member ``k`` then adds the
+        slices ``[begin, begin + (k + 1) * period)`` and, except for the last member,
+        multiplies by ``(1 - learning_rate * model_shrink_rate) ** (end - tree_count)``.
+        The trees overlap. The last member is the full model.
 
         Returns:
-            Array of shape ``(n_members, n_samples, n_targets)``.
+            Array of shape ``(n_ensembles, n_samples, n_targets)``.
         """
         tree_count = int(self.tree_count_)
-        if tree_count < 1:
-            raise ValueError("The fitted model has no trees.")
         if n_ensembles < 1:
             raise ValueError(f"n_ensembles must be >= 1, got {n_ensembles}.")
-        n_members = min(int(n_ensembles), tree_count)
-        edges = np.linspace(0, tree_count, n_members + 1, dtype=int)
-        members: list[np.ndarray] = []
-        for start, end in zip(edges[:-1], edges[1:]):
-            start_tree = int(start)
-            end_tree = int(end)
-            if end_tree <= start_tree:
-                continue
-            block = np.asarray(
-                self.predict(
-                    X,
-                    ntree_start=start_tree,
-                    ntree_end=end_tree,
-                    thread_count=n_threads,
-                    verbose=False,
-                )
+        period = tree_count // (2 * int(n_ensembles))
+        if period < 1 or period * int(n_ensembles) >= tree_count:
+            raise ValueError(f"Not enough trees ({tree_count}) for {n_ensembles} virtual ensembles.")
+        begin = tree_count - period * int(n_ensembles)
+        params = self.get_all_params()
+        shrink = float(params["learning_rate"]) * float(params["model_shrink_rate"])
+
+        def prediction(start: int, end: int) -> np.ndarray:
+            values = np.asarray(
+                self.predict(X, ntree_start=start, ntree_end=end, thread_count=n_threads, verbose=False)
             )
-            if block.ndim == 1:
-                block = block.reshape(-1, 1)
-            members.append(block * (tree_count / (end_tree - start_tree)))
-        if not members:
-            raise ValueError("No tree blocks could be formed for multi-target uncertainty.")
+            if values.ndim == 1:
+                return values.reshape(-1, 1)
+            return values
+
+        cumulative = prediction(0, begin)
+        members: list[np.ndarray] = []
+        for member_index in range(int(n_ensembles)):
+            start = begin + member_index * period
+            end = start + period
+            cumulative = cumulative + prediction(start, end)
+            if member_index != int(n_ensembles) - 1:
+                members.append(cumulative * (1.0 - shrink) ** (end - tree_count))
+            else:
+                members.append(cumulative.copy())
         return np.stack(members, axis=0)
 
     def predict_uncertainty(
@@ -709,13 +713,12 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             uncertainty_df.insert(0, "pred", model_predictions)
 
         elif self.target_type == "multi_target":
-            # MultiRMSE rejects virtual_ensembles_predict. Cumulative staged_predict
-            # prefixes follow the boosting path, so their spread is not disagreement
-            # among ensemble members. Disjoint tree blocks are the members instead:
-            # each block is scaled to the full model, and knowledge uncertainty is
-            # their standard deviation, matching the single-target virtual-ensemble scale.
-            module_logger.info("Estimating multi-target knowledge uncertainty from disjoint tree blocks")
-            members = self._multi_target_ensemble_members(X, n_ensembles, n_threads)
+            # MultiRMSE rejects virtual_ensembles_predict. The members are the same
+            # overlapping virtual ensembles CatBoost uses for a single target, and
+            # knowledge uncertainty is their standard deviation. CatBoost reports that
+            # quantity as a variance; the single-target path returns its square root.
+            module_logger.info("Estimating multi-target knowledge uncertainty from virtual ensembles")
+            members = self._virtual_ensemble_members(X, n_ensembles, n_threads)
             mean_values = members.mean(axis=0)
             knowledge_values = members.std(axis=0, ddof=0)
             n_targets = mean_values.shape[1]

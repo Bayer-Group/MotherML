@@ -1004,26 +1004,42 @@ class TestCatboostModels(unittest.TestCase):
         self.assertIsInstance(predictions, np.ndarray)
 
 
-def test_multi_target_knowledge_is_the_spread_of_disjoint_tree_blocks():
-    """MultiRMSE has no virtual ensembles, so knowledge is the std of tree blocks, not of boosting prefixes."""
+def test_virtual_ensemble_members_match_catboost_for_a_single_target():
+    """The reproduced members are CatBoost's overlapping virtual ensembles."""
+    features, target = make_regression(n_samples=30, n_features=3, random_state=0)
+    X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(3)])
+    n_ensembles = 5
+    model = CatboostRegressorMother(iterations=40, verbose=False, random_seed=0)
+    model.fit(X, target, verbose=False)
+
+    reproduced = model._virtual_ensemble_members(X, n_ensembles, 1)
+    official = np.asarray(
+        model.virtual_ensembles_predict(X, prediction_type="VirtEnsembles", virtual_ensembles_count=n_ensembles)
+    )
+    official = official.reshape(len(X), n_ensembles, -1).transpose(1, 0, 2)
+    np.testing.assert_allclose(reproduced, official, atol=1e-4)
+    np.testing.assert_allclose(reproduced[-1, :, 0], model.predict(X), atol=1e-4)
+
+
+def test_multi_target_knowledge_uses_overlapping_virtual_ensembles():
+    """MultiRMSE rejects the API, so knowledge is the std of the same overlapping members."""
     features, targets = make_regression(n_samples=40, n_features=4, n_targets=2, random_state=0)
     X = pd.DataFrame(features, columns=[f"feature_{i}" for i in range(4)])
     y = pd.DataFrame(targets, columns=["a", "b"])
     n_ensembles = 4
-    model = CatboostRegressorMother(target_type="multi_target", iterations=16, verbose=False, random_seed=0)
+    model = CatboostRegressorMother(target_type="multi_target", iterations=40, verbose=False, random_seed=0)
     model.fit(X, y, verbose=False)
 
     result = model.predict_uncertainty(X, n_ensembles=n_ensembles, n_threads=1)
-    members = model._multi_target_ensemble_members(X, n_ensembles, 1)
+    members = model._virtual_ensemble_members(X, n_ensembles, 1)
     expected_mean = members.mean(axis=0)
     expected_knowledge = members.std(axis=0, ddof=0)
 
-    edges = np.linspace(0, int(model.tree_count_), n_ensembles + 1, dtype=int)
-    prefixes = [np.asarray(model.predict(X, ntree_end=int(end), thread_count=1, verbose=False)) for end in edges[1:]]
-    prefix_spread = np.stack(prefixes).std(axis=0, ddof=1)
-
-    for target in range(targets.shape[1]):
-        np.testing.assert_allclose(result[f"target_{target}_mean_predictions"], expected_mean[:, target])
-        np.testing.assert_allclose(result[f"target_{target}_knowledge_uncertainty"], expected_knowledge[:, target])
-        assert result[f"target_{target}_data_uncertainty"].isna().all()
-    assert not np.allclose(prefix_spread, expected_knowledge)
+    for target_index in range(targets.shape[1]):
+        np.testing.assert_allclose(result[f"target_{target_index}_mean_predictions"], expected_mean[:, target_index])
+        np.testing.assert_allclose(
+            result[f"target_{target_index}_knowledge_uncertainty"], expected_knowledge[:, target_index]
+        )
+        assert result[f"target_{target_index}_data_uncertainty"].isna().all()
+    np.testing.assert_allclose(members[-1], model.predict(X), atol=1e-4)
+    assert not np.allclose(members[0], members[-1])
