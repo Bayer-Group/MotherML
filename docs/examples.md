@@ -22,6 +22,7 @@ Here, you can find `.ipynb` files explaining how to effectively use Mother for c
 | Feature Generation | 04_chemeleon_fingerprints.ipynb         | Quick start: generate pretrained CheMeleon molecular embeddings from SMILES with `CheMeleonFingerprintFactory`. | [View Tutorial](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/04_chemeleon_fingerprints.ipynb) |
 | Feature Generation | 06_chemeleon.ipynb                      | Generate CheMeleon molecular fingerprints and use them for CatBoost regression. | [View Tutorial](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/06_chemeleon.ipynb) |
 | Model Training    | 07_tabicl_embedding_transformer.ipynb    | Extract TabICL embeddings from molecular data and visualize them with PCA. | [View Tutorial](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/07_tabicl_embedding_transformer.ipynb) |
+| Model Training    | 09_epicl_batch_active_learning.ipynb     | Label a batch with EpICL's integrated variance reduction. `return_quantiles` stays available. The per-row score and `acquisition_batch` are the two rules from the EpICL active-learning notebook. | [View Tutorial](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_epicl_batch_active_learning.ipynb) |
 
 
 Use [MotherSettings](https://github.com/Bayer-Group/MotherML/blob/main/src/mother/settings.py) to create a pipeline with Mother.

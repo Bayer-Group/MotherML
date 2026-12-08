@@ -92,11 +92,35 @@ chemprop = [
   "chemprop>=2.2,<3",
 ]
 
-### TabICL
+### Atom-JEPA 3D molecular embeddings
+atom_jepa = [
+  "atom-jepa[rdkit]>=0.3,<1",
+  "torch>=2.3.0,<3",
+]
+
+### TabICL (includes EpICL for epicl_uncertainty=True)
 tabicl = [
   "tabicl[shap]>=2.1.1",
+  "epicl>=0.1.0,<0.2",
   "torch>=2.11.0,<3",
   "matplotlib>3.7.0",
+]
+
+### NVIDIA Kumo Tabular (structured-data-models, includes EpICL for epicl_uncertainty=True)
+kumo = [
+  "structured-data-models>=0.2.1,<1",
+  "epicl>=0.1.0,<0.2",
+  "torch>=2.7.0,<3",
+]
+
+### EpICL, already part of the kumo and tabicl extras
+# Code is BSD-3-Clause. Weights include Kumo-Tabular weights (OpenMDW-1.1)
+# and are downloaded from Hugging Face, not vendored here.
+# Already part of the kumo and tabicl extras.
+epicl = [
+  "epicl>=0.1.0,<0.2",
+  "structured-data-models>=0.2.1,<1",
+  "torch>=2.7.0,<3",
 ]
 
 [dependency-groups]
