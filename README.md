@@ -452,11 +452,17 @@ models, see the [example notebook](https://github.com/Bayer-Group/MotherML/blob/
 
 TabICL models provide SHAP values directly (with the `tabicl` extra):
 
-```python notest
+```python
+import numpy as np
+import pandas as pd
 from mother.ml.models.m_tabicl import TabICLRegressorMother
 
+rng = np.random.default_rng(42)
+features = pd.DataFrame(rng.normal(size=(60, 4)), columns=[f"feature_{i}" for i in range(4)])
+targets = pd.Series(2 * features["feature_0"] + rng.normal(scale=0.1, size=60), name="target")
+
 tabicl_model = TabICLRegressorMother().fit(features, targets)
-tabicl_model.explain(features.iloc[:5], max_evals=2 * features.shape[1] + 1)
+tabicl_model.explain(features.iloc[:5])
 tabicl_model.plot_shap(kind="beeswarm")
 ```
 
