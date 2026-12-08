@@ -356,25 +356,20 @@ still there. For several targets every column gets the prefix `target_<idx>_`, f
 
 #### What each model provides
 
-| Model | Source of the uncertainty | Filled columns |
-|-------|---------------------------|----------------|
+Every model fills `pred`. The table lists the columns it fills in addition.
+
+| Model | Source of the uncertainty | Also filled |
+|-------|---------------------------|-------------|
 | `CatboostRegressorMother` | Virtual ensembles | `mean_predictions`, `knowledge_uncertainty`; with `data_uncertainty=True` also `data_uncertainty` and `total_uncertainty` |
 | `CatboostGaussianProcessRegressorMother` | Ensemble of posterior samples | `knowledge_uncertainty` |
-| `RandomForestRegressorMother`, `TabPFNRegressorMother`, `TabICLRegressorMother` | Predicted quantiles | `total_uncertainty`, the interquartile range. They have no mean and standard deviation, so `mean_predictions` stays empty for one target and for several |
-| `LassoRegressorMother(uncertainty=True)` | Bayesian ARD regression | All five columns. With the default `uncertainty=False` only `pred` is filled |
+| `RandomForestRegressorMother`, `TabPFNRegressorMother`, `TabICLRegressorMother` | Predicted quantiles | `total_uncertainty`, the interquartile range. They predict quantiles instead of a mean and a standard deviation, so `mean_predictions` stays empty |
+| `LassoRegressorMother(uncertainty=True)` | Bayesian ARD regression | `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 | `NODERegressor` | MC dropout or a normalising-flow head | Depends on the head, see the [interface documentation][interface] |
 | `CatboostClassifierMother`, `RandomForestClassifierMother`, `NODEClassifier` | Entropy of the virtual ensemble, the trees or the MC dropout samples | `proba_<i>` and all three uncertainty columns |
 | `LassoClassifierMother`, `TabPFNClassifierMother`, `TabICLClassifierMother` | Entropy of `predict_proba` | `proba_<i>` and `total_uncertainty` |
 
-Random Forest, TabPFN and TabICL also return the quantiles themselves with `return_quantiles=True`; pass
-`quantiles=[...]` to choose them.
-
-A few layouts differ from the rule above:
-
-- CatBoost and NODE multi-label classifiers keep one block per label, even for a single label: `target_0_proba_0`,
-  `target_0_proba_1` and that label's own uncertainty columns.
-- A Random Forest classifier prefixes its columns only when it was fit on more than one output.
-- A NODE flow regressor keeps one unprefixed uncertainty triple for all targets, because the flow is a single density.
+`LassoRegressorMother` estimates no uncertainty unless `uncertainty=True` is set. Random Forest, TabPFN and TabICL
+also return the quantiles themselves with `return_quantiles=True`; pass `quantiles=[...]` to choose them.
 
 #### Uncertainty for optimization
 
