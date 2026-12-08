@@ -73,7 +73,10 @@ class AtomPairFingerprintsParams(FingerprintParams):
         default=30,
         description="Maximum distance between atoms to be considered in a pair, default is maxPathLen-1 bonds",
     )
-    use2D: bool = Field(default=False, description=" if set, the 2D (topological) distance matrix will be used")
+    use2D: bool = Field(
+        default=True,
+        description="Use the 2D (topological) distance matrix, the RDKit default. False uses 3D distances.",
+    )
 
     model_config = SettingsConfigDict(
         env_prefix="mother_fingerprint_",

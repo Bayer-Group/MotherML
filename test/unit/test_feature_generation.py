@@ -318,10 +318,11 @@ def test_atom_pair_defaults_match_rdkit_and_the_generic_class(mols):
     assert np.array_equal(_finite_rows(fingerprint.fit_transform(mols)), _finite_rows(generic.fit_transform(mols)))
 
 
-def test_atom_pair_params_model_keeps_its_own_3d_default():
-    """Splatting AtomPairFingerprintsParams still uses its own default, use2D=False."""
+def test_atom_pair_params_model_uses_the_same_2d_default():
+    """AtomPairFingerprintsParams, the settings path, uses the same use2D=True default as the classes."""
+    assert fg_config.AtomPairFingerprintsParams().use2D is True
     from_dump = AtomPairFingerprints(**fg_config.AtomPairFingerprintsParams().model_dump())
-    assert from_dump.get_params()["use2D"] is False
+    assert from_dump.get_params()["use2D"] is True
     assert from_dump.get_params()["use_counts"] is True
     assert from_dump.get_params()["includeChirality"] is False
 

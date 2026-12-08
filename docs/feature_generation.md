@@ -81,7 +81,7 @@ morgan_binary = MorganFingerprints(radius=2, fpSize=2048, use_counts=False)
     Each convenience class accepts the arguments of the matching RDKit generator, under RDKit's names, with the same defaults as the corresponding params model. Splatting that model works:
 
     - `MorganFingerprints(**MorganFingerprintsParams(...).model_dump())` — also accepts `bondInvariantsGenerator`, which the params model does not list. `radius` stays `2`.
-    - `AtomPairFingerprints(**AtomPairFingerprintsParams(...).model_dump())` — the params model sets `use2D=False`, so RDKit uses a 3D conformer. `AtomPairFingerprints()` uses RDKit's `use2D=True` default (the same as `FingerprintsGeneric("AtomPairFP")`), which needs no conformer.
+    - `AtomPairFingerprints(**AtomPairFingerprintsParams(...).model_dump())` — `use2D=True` by default everywhere. Set `use2D=False` to use 3D conformer distances instead, which needs a conformer.
     - `RDKitFingerprints(**RDKitFingerprintsParams(...).model_dump())`
     - `TopologicalTorsionFingerprints(**TopologicalTorsionFingerprintsParams(...).model_dump())`
 
