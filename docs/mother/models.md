@@ -51,12 +51,13 @@ head (NodeFlow) for uncertainty-aware regression. `tabicl` wraps
 `kumo` wraps NVIDIA Kumo Tabular. `KumoEmbeddingTransformer` returns Kumo's per-row
 embeddings (512 dimensions for the default `small` size) from a hook on the network's
 `row_embedding`, with out-of-fold vectors for the training data like
-`TabICLEmbeddingTransformer`; it also works on a regressor with `epicl_uncertainty=True` (with `shared_trunk=True`), because EpICL runs Kumo's own `row_embedding`. On `KumoRegressorMother` and `TabICLRegressorMother`
-the default uncertainty is the interquartile range, and `return_quantiles=True` still
+`TabICLEmbeddingTransformer`; it also works on a regressor with `epicl_uncertainty=True` (with `shared_trunk=True`), because EpICL runs Kumo's own `row_embedding`. On `KumoRegressorMother`, `TabICLRegressorMother`
+and `TabPFNRegressorMother` the default uncertainty is the interquartile range, and `return_quantiles=True` still
 returns the quantile matrix. `epicl_uncertainty=True` is the other choice, the way CatBoost's
 `data_uncertainty=True` selects `RMSEWithUncertainty`: the quantiles stay, and EpICL
 fills the mean of the predictive distribution (`mean_predictions`) and the knowledge and
-data columns. EpICL is part of the `kumo` and `tabicl` extras. With `epicl_uncertainty=True`, `acquisition_batch`
+data columns. On TabICL and TabPFN, `pred` stays the model's own mean. EpICL is part of the
+`kumo`, `tabicl` and `tabpfn` extras. With `epicl_uncertainty=True`, `acquisition_batch`
 is the batch rule from EpICL's active-learning notebook: positions into a pool, chosen so the labels
 shrink the variance of the function at `X_score`. The worked example is
 [09_epicl_batch_active_learning.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_epicl_batch_active_learning.ipynb).

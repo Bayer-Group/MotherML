@@ -2832,6 +2832,7 @@ tabicl = [
     { name = "torch" },
 ]
 tabpfn = [
+    { name = "epicl" },
     { name = "tabpfn" },
     { name = "torch" },
 ]
@@ -2878,6 +2879,7 @@ requires-dist = [
     { name = "epicl", marker = "extra == 'epicl'", specifier = ">=0.1.0,<0.2" },
     { name = "epicl", marker = "extra == 'kumo'", specifier = ">=0.1.0,<0.2" },
     { name = "epicl", marker = "extra == 'tabicl'", specifier = ">=0.1.0,<0.2" },
+    { name = "epicl", marker = "extra == 'tabpfn'", specifier = ">=0.1.0,<0.2" },
     { name = "feature-engine", specifier = ">=1.8.0,<2" },
     { name = "greedyboruta", specifier = ">=1.0,<2" },
     { name = "igraph", marker = "extra == 'report'", specifier = ">=0.11.8,<0.12" },

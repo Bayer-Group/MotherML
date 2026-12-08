@@ -206,7 +206,8 @@ def make_kumo_epi(params: dict) -> Any:
     return require_epicl().KumoEpiRegressor(**params)
 
 
-def make_tabicl_copula(marginals: Any, params: dict) -> Any:
+def make_copula(marginals: Any, params: dict) -> Any:
+    """EpICL's copula on the quantiles of another fitted model (TabICL, TabPFN)."""
     return require_epicl().EpiCopulaRegressor(marginals=marginals, **params)
 
 
@@ -225,3 +226,20 @@ class TabICLQuantileMarginals:
         levels = [float(level) for level in alphas]
         quantiles = self.regressor.predict(np.asarray(X), output_type="quantiles", alphas=levels)
         return np.asarray(quantiles, dtype=np.float64)
+
+
+class TabPFNQuantileMarginals:
+    """Quantile view of an already fitted TabPFN regressor.
+
+    Same contract as :class:`TabICLQuantileMarginals`: no ``fit``, so the copula
+    is built with ``fit_marginals=False``. TabPFN returns one array per level,
+    so the result is transposed to ``(rows, levels)``.
+    """
+
+    def __init__(self, regressor: Any) -> None:
+        self.regressor = regressor
+
+    def predict_quantiles(self, X: Any, alphas: Sequence[float]) -> np.ndarray:
+        levels = [float(level) for level in alphas]
+        quantiles = self.regressor.predict(X, output_type="quantiles", quantiles=levels)
+        return np.asarray(quantiles, dtype=np.float64).T

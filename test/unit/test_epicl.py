@@ -162,7 +162,7 @@ def test_tabicl_epicl_uncertainty_keeps_return_quantiles_and_the_default_stays_i
         assert not hasattr(marginals, "fit")
         return _FakeLaw()
 
-    monkeypatch.setattr("mother.ml.models.m_tabicl.make_tabicl_copula", make_copula)
+    monkeypatch.setattr("mother.ml.models.m_tabicl.make_copula", make_copula)
 
     X = np.arange(18, dtype=float).reshape(6, 3)
     y = np.arange(6, dtype=float)
@@ -214,6 +214,110 @@ def test_tabicl_set_params_does_not_forward_epicl_keys(monkeypatch):
     assert "epicl_uncertainty" not in seen["params"]
     with pytest.raises(ValueError, match="Unknown parameter"):
         model.set_params(not_a_parameter=1)
+
+
+def _fake_tabpfn(monkeypatch):
+    pytest.importorskip("tabpfn")
+    from tabpfn import TabPFNRegressor
+
+    def fake_fit(self, X, y):
+        self.n_features_in_ = np.asarray(X).shape[1]
+        return self
+
+    def fake_predict(self, X, output_type="mean", quantiles=None, **kwargs):
+        del self, kwargs
+        rows = len(np.asarray(X))
+        per_level = [np.full(rows, float(level)) for level in (quantiles or [])]
+        if output_type == "quantiles":
+            return per_level  # one array per level, as TabPFN returns them
+        if output_type == "full":
+            return {"mean": np.full(rows, 0.7), "quantiles": per_level}
+        return np.full(rows, 0.7)
+
+    monkeypatch.setattr(TabPFNRegressor, "fit", fake_fit)
+    monkeypatch.setattr(TabPFNRegressor, "predict", fake_predict)
+    return TabPFNRegressor
+
+
+def test_tabpfn_quantile_marginals_are_rows_by_levels(monkeypatch):
+    TabPFNRegressor = _fake_tabpfn(monkeypatch)
+    from mother.ml.models._epicl import TabPFNQuantileMarginals
+
+    regressor = TabPFNRegressor()
+    quantiles = TabPFNQuantileMarginals(regressor).predict_quantiles(np.zeros((4, 2)), [0.1, 0.5, 0.9])
+    assert quantiles.shape == (4, 3)
+    assert np.allclose(quantiles[0], [0.1, 0.5, 0.9])
+
+
+def test_tabpfn_epicl_uncertainty_keeps_return_quantiles_and_the_default_stays_iqr(monkeypatch):
+    _fake_tabpfn(monkeypatch)
+    from mother.ml.models.m_tabpfn import TabPFNRegressorMother
+
+    captured = {}
+
+    def make_copula(marginals, params):
+        captured["params"] = params
+        assert not hasattr(marginals, "fit")
+        assert marginals.predict_quantiles(np.zeros((2, 3)), [0.25, 0.75]).shape == (2, 2)
+        return _FakeLaw()
+
+    monkeypatch.setattr("mother.ml.models.m_tabpfn.make_copula", make_copula)
+
+    X = pd.DataFrame(np.arange(18, dtype=float).reshape(6, 3), index=list("abcdef"))
+    y = np.arange(6, dtype=float)
+
+    default = TabPFNRegressorMother(n_estimators=2)
+    default.fit(X, y)
+    asked = [0.1]
+    iqr_frame, iqr_matrix = default.predict_uncertainty(X, return_quantiles=True, quantiles=asked)
+    assert asked == [0.1]  # the caller's list is not extended
+    assert iqr_matrix.shape == (6, 4)  # 0.1 plus 0.25, 0.5, 0.75
+    assert list(iqr_frame.index) == list("abcdef")
+    assert iqr_frame["knowledge_uncertainty"].iloc[0] is None
+    assert np.allclose(iqr_frame["total_uncertainty"], 0.75 - 0.25)
+    assert np.allclose(iqr_frame["pred"], 0.7)
+    assert np.allclose(default.predict_uncertainty(X, uncertainty_for_opt=True), 0.5)
+    with pytest.raises(ValueError, match="epicl_uncertainty=True"):
+        default.acquisition_batch(X, 2)
+
+    model = TabPFNRegressorMother(epicl_uncertainty=True, n_quantiles=9, n_estimators=2)
+    model.fit(X.to_numpy(), y)
+    assert captured["params"]["fit_marginals"] is False
+    assert captured["params"]["n_quantiles"] == 9
+    assert captured["params"]["n_estimators"] == 2
+    split_frame, split_matrix = model.predict_uncertainty(X.to_numpy(), return_quantiles=True, quantiles=[0.1])
+    assert np.allclose(split_matrix, iqr_matrix)
+    assert list(split_frame.index) == list(range(6))  # numpy input has no index to keep
+    assert np.allclose(split_frame["knowledge_uncertainty"], 1.0)
+    assert np.allclose(split_frame["data_uncertainty"], 2.0)
+    assert np.allclose(split_frame["pred"], 0.7)  # TabPFN's own mean
+    assert np.allclose(split_frame["mean_predictions"].astype(float), 0.3)  # EpICL's mean of the law
+    assert np.allclose(model.predict_uncertainty(X.to_numpy(), uncertainty_for_opt=True), 1.0)
+    assert model.predict_mean_quantiles(X.to_numpy()).shape == (6, 3)
+
+
+def test_tabpfn_epicl_keys_stay_on_the_wrapper(monkeypatch):
+    TabPFNRegressor = _fake_tabpfn(monkeypatch)
+    from sklearn.base import clone
+
+    from mother.ml.models.m_tabpfn import TabPFNRegressorMother
+
+    seen = {}
+
+    def spy_set_params(self, **params):
+        seen["params"] = params
+        return self
+
+    model = TabPFNRegressorMother(epicl_uncertainty=True, epicl_size="large", n_quantiles=9, n_estimators=3)
+    copy = clone(model)
+    assert (copy.epicl_uncertainty, copy.epicl_size, copy.n_quantiles, copy.n_estimators) == (True, "large", 9, 3)
+
+    monkeypatch.setattr(TabPFNRegressor, "set_params", spy_set_params)
+    model.set_params(softmax_temperature=0.8, epicl_uncertainty=False, n_quantiles=11)
+    assert model.epicl_uncertainty is False
+    assert model.n_quantiles == 11
+    assert model.get_params()["n_quantiles"] == 11
+    assert seen["params"] == {"softmax_temperature": 0.8}
 
 
 def test_kumo_medium_is_rejected_with_epicl_uncertainty():

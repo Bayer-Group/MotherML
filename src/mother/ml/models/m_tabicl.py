@@ -59,7 +59,7 @@ from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils
 from mother.ml.models._epicl import (
     TabICLQuantileMarginals,
-    make_tabicl_copula,
+    make_copula,
     row_index,
     select_batch,
     uncertainty_frame,
@@ -826,7 +826,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
             raise ValueError(f"n_quantiles must be at least 9, got {self.n_quantiles}.")
         # fit_marginals stays False: TabICL is already fitted, and passing self
         # would call this method again.
-        model = make_tabicl_copula(
+        model = make_copula(
             TabICLQuantileMarginals(self),
             {
                 "fit_marginals": False,
