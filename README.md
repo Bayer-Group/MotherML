@@ -344,7 +344,7 @@ it CatBoost reports the knowledge uncertainty only, taken from virtual ensembles
 | Column | Regressors | Classifiers |
 |--------|------------|-------------|
 | `pred` | Point prediction, the same values as `predict()` | Predicted class |
-| `mean_predictions` | Mean over ensemble members or posterior samples. Only some models report it, see the table below | Never reported |
+| `mean_predictions` | Mean of the distribution the uncertainty comes from, reported only when it differs from `pred` (for example CatBoost virtual ensembles and NODE samples), see the table below | Never reported |
 | `proba_<i>` | — | Probability of class `i` in `classes_` |
 | `knowledge_uncertainty` | Epistemic: lack of similar training data | Entropy of the mean prediction minus the mean entropy of the members |
 | `data_uncertainty` | Aleatoric: noise in the labels | Mean entropy of the members |
