@@ -237,8 +237,9 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
                 Passed to the generic fallback when ``uncertainty=False``.
 
         Returns:
-            pd.DataFrame: Columns ``pred``, ``mean_predictions``, ``knowledge_uncertainty``,
-            ``data_uncertainty`` and ``total_uncertainty``; a numpy array with ``uncertainty_for_opt=True``.
+            pd.DataFrame: Columns ``pred``, ``knowledge_uncertainty``, ``data_uncertainty`` and
+            ``total_uncertainty``, with ``mean_predictions`` empty because ``pred`` already is the
+            posterior mean; a numpy array with ``uncertainty_for_opt=True``.
 
         Raises:
             NotImplementedError: If ``uncertainty_for_opt=True`` with ``uncertainty=False``. The
@@ -254,7 +255,7 @@ class LassoRegressorMother(Lasso, AbstractMotherPipeline):
         result = pd.DataFrame(
             {
                 "pred": pred,
-                "mean_predictions": pred,
+                "mean_predictions": None,
                 "knowledge_uncertainty": knowledge,
                 "data_uncertainty": data,
                 "total_uncertainty": total,

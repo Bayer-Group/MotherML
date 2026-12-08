@@ -363,7 +363,7 @@ Every model fills `pred`. The table lists the columns it fills in addition.
 | `CatboostRegressorMother` | Virtual ensembles | `mean_predictions`, `knowledge_uncertainty`; with `data_uncertainty=True` also `data_uncertainty` and `total_uncertainty` |
 | `CatboostGaussianProcessRegressorMother` | Ensemble of posterior samples | `knowledge_uncertainty` |
 | `RandomForestRegressorMother`, `TabPFNRegressorMother`, `TabICLRegressorMother` | Predicted quantiles | `total_uncertainty`, the interquartile range. They predict quantiles instead of a mean and a standard deviation, so `mean_predictions` stays empty |
-| `LassoRegressorMother(uncertainty=True)` | Bayesian ARD regression | `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
+| `LassoRegressorMother(uncertainty=True)` | Bayesian ARD regression | `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty`; `mean_predictions` stays empty because `pred` already is the posterior mean |
 | `NODERegressor` | MC dropout or a normalising-flow head | Depends on the head, see the [interface documentation][interface] |
 | `CatboostClassifierMother`, `RandomForestClassifierMother`, `NODEClassifier` | Entropy of the virtual ensemble, the trees or the MC dropout samples | `proba_<i>` and all three uncertainty columns |
 | `LassoClassifierMother`, `TabPFNClassifierMother`, `TabICLClassifierMother` | Entropy of `predict_proba` | `proba_<i>` and `total_uncertainty` |

@@ -189,9 +189,11 @@ Starting with the 1.0.1 release line, model wrappers expose a more consistent pr
 | Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 
 Uncertainty columns a model does not estimate are left empty. `pred` is always the point prediction of `predict()`.
-`mean_predictions` is the mean over ensemble members or posterior samples, as for CatBoost, NODE and Lasso (ARD). Models
-that report quantiles instead of a mean and a standard deviation, namely Random Forest, TabPFN and TabICL, leave
-`mean_predictions` empty for one target and for several targets alike. Their `total_uncertainty` is the interquartile range.
+`mean_predictions` is the mean over ensemble members or posterior samples, as for CatBoost and NODE. It stays empty where
+the model has no such mean. Random Forest, TabPFN and TabICL report quantiles instead of a mean and a standard deviation,
+and their `total_uncertainty` is the interquartile range. `CatboostGaussianProcessRegressorMother` leaves it empty too.
+`LassoRegressorMother(uncertainty=True)` leaves it empty because `pred` already is the ARD posterior mean. This holds for
+one target and for several targets alike.
 Classifier uncertainties are entropies in nats:
 `data_uncertainty` is the mean entropy of the ensemble members, `total_uncertainty` the entropy of their mean
 prediction, and `knowledge_uncertainty` the difference.

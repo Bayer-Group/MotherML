@@ -465,6 +465,7 @@ def test_regressor_uncertainty_matches_ard(single_target_data):
         "total_uncertainty",
     ]
     assert result.index.equals(X.index)
+    assert result["mean_predictions"].isna().all()
     np.testing.assert_allclose(result["pred"], mean)
     np.testing.assert_allclose(result["total_uncertainty"], std)
     np.testing.assert_allclose(
