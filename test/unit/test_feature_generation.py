@@ -377,3 +377,65 @@ def test_other_fingerprint_options_survive_clone_and_set_params(mols):
     assert torsion.parameters["torsionAtomCount"] == 3
     assert torsion.parameters["includeChirality"] is True
     assert torsion.include_chirality is True
+
+
+# --- include_chirality from a settings file, through the config model and the pipeline ---
+
+# Butan-2-ol has a 4-atom torsion, so all three chirality-aware generators can see the stereocentre.
+_CHIRAL_SMILES = ["CC[C@H](C)O", "CC[C@@H](C)O"]
+
+
+@pytest.mark.parametrize(
+    "params_class",
+    [
+        fg_config.MorganFingerprintsParams,
+        fg_config.AtomPairFingerprintsParams,
+        fg_config.TopologicalTorsionFingerprintsParams,
+    ],
+)
+def test_config_maps_include_chirality_to_the_rdkit_name(params_class):
+    """The snake_case key is renamed, not stored as an extra field that RDKit rejects."""
+    dumped = params_class(include_chirality=True).model_dump()
+    assert dumped["includeChirality"] is True
+    assert "include_chirality" not in dumped
+    assert params_class(include_chirality=False, includeChirality=True).model_dump()["includeChirality"] is True
+    with pytest.raises(ValueError, match="disagree"):
+        params_class(include_chirality=True, includeChirality=False)
+
+
+def test_config_keeps_include_chirality_extra_where_the_generator_has_no_such_option():
+    """RDKitFP has no chirality option, so the key is left alone and not silently renamed."""
+    dumped = fg_config.RDKitFingerprintsParams(include_chirality=True).model_dump()
+    assert dumped["include_chirality"] is True
+    assert "includeChirality" not in dumped
+
+
+@pytest.mark.parametrize("fp_type", ["MorganFP", "AtomPairFP", "TopologicalTorsionFP"])
+def test_pipeline_include_chirality_from_settings_changes_the_fingerprint(fp_type):
+    """A YAML ``include_chirality`` reaches RDKit through the feature-generation pipeline."""
+    from mother import pipeline_utils
+
+    molecules = pd.Series([Chem.MolFromSmiles(smiles) for smiles in _CHIRAL_SMILES])
+
+    def run(key: str, value: bool) -> np.ndarray:
+        options = {key: value, "fpSize": 256, **({"use2D": True} if fp_type == "AtomPairFP" else {})}
+        config = fg_config.FeatureGenerationConfig(fingerprints=[{fp_type: options}])
+        settings = type("Settings", (), {"feature_generation": config})()
+        return pipeline_utils.get_feature_generation_pipeline(settings).fit_transform(molecules)
+
+    plain = run("includeChirality", False)
+    from_snake_case = run("include_chirality", True)
+    from_rdkit_name = run("includeChirality", True)
+    np.testing.assert_array_equal(from_snake_case, from_rdkit_name)
+    assert not np.array_equal(from_snake_case, plain)
+
+
+def test_fingerprints_generic_accepts_include_chirality_in_parameters():
+    """Direct use with a snake_case key also reaches RDKit, and the estimator can still be cloned."""
+    molecules = [Chem.MolFromSmiles(smiles) for smiles in _CHIRAL_SMILES]
+    snake = FingerprintsGeneric("MorganFP", {"include_chirality": True, "fpSize": 256})
+    camel = FingerprintsGeneric("MorganFP", {"includeChirality": True, "fpSize": 256})
+    plain = FingerprintsGeneric("MorganFP", {"fpSize": 256})
+    np.testing.assert_array_equal(snake.fit_transform(molecules), camel.fit_transform(molecules))
+    assert not np.array_equal(snake.transform(molecules), plain.fit_transform(molecules))
+    clone(snake)

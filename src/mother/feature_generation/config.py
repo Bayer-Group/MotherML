@@ -1,11 +1,11 @@
 from typing import Any, Dict, List, Optional, Tuple, Type
 
 import dotenv
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import SettingsConfigDict
 from rdkit.Chem import rdFingerprintGenerator as rdFG
 
-from .fp_gen import FingerprintFactory
+from .fp_gen import FingerprintFactory, normalize_chirality_alias
 
 
 class MaccsFingerprintsParams(BaseModel):
@@ -23,6 +23,14 @@ class FingerprintParams(BaseModel):
     atomInvariantsGenerator: Optional[Any] = Field(
         default=None, description="atom invariants to be used during fingerprint generation"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _map_include_chirality(cls, data: Any) -> Any:
+        """Accept ``include_chirality`` for generators with RDKit's ``includeChirality`` option."""
+        if isinstance(data, dict) and "includeChirality" in cls.model_fields:
+            return normalize_chirality_alias(dict(data))
+        return data
 
     model_config = SettingsConfigDict(
         env_prefix="mother_fingerprint_",
