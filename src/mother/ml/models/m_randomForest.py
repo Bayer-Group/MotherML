@@ -429,10 +429,12 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
                 - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the
                   `total_uncertainty` values.
                 - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
-                    - 'knowledge_uncertainty' : None.
-                    - 'data_uncertainty' : None.
+                    - 'pred': The point prediction for each sample, the same values as `predict()`.
+                    - 'mean_predictions': Empty. The forest reports quantiles, not a mean and a standard deviation.
+                    - 'knowledge_uncertainty' : Empty.
+                    - 'data_uncertainty' : Empty.
                     - 'total_uncertainty': The uncertainty quantified for each sample (interquartile range).
+                  For several targets every column carries the prefix ``target_<idx>_``.
                 - If `return_quantiles=True`: A tuple containing:
                     - The DataFrame described above.
                     - A quantile table (`pd.DataFrame` for single-target or
@@ -496,7 +498,7 @@ class RandomForestRegressorMother(RandomForestQuantileRegressor, _RandomForestMo
                 index=index,
                 output_sections={
                     "pred": point_predictions,
-                    "mean_predictions": point_predictions,
+                    "mean_predictions": None,
                     "knowledge_uncertainty": None,
                     "data_uncertainty": None,
                     "total_uncertainty": total_uncertainty,
