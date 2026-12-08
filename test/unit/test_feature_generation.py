@@ -308,12 +308,18 @@ def test_count_simulation_changes_bit_fingerprints(mols):
         assert not np.array_equal(_finite_rows(binary), _finite_rows(simulated))
 
 
-def test_atom_pair_defaults_match_the_params_model():
-    """Count fingerprints stay on, and use2D follows AtomPairFingerprintsParams (False)."""
+def test_atom_pair_defaults_match_rdkit_and_the_generic_class(mols):
+    """The default AtomPairFingerprints() is the same fingerprint as FingerprintsGeneric("AtomPairFP")."""
     fingerprint = AtomPairFingerprints()
     assert fingerprint.use_counts is True
-    assert fingerprint.use2D is False
+    assert fingerprint.use2D is True
     assert fingerprint.countSimulation is False
+    generic = FingerprintsGeneric(fp_type="AtomPairFP", parameters={"fpSize": 2048})
+    assert np.array_equal(_finite_rows(fingerprint.fit_transform(mols)), _finite_rows(generic.fit_transform(mols)))
+
+
+def test_atom_pair_params_model_keeps_its_own_3d_default():
+    """Splatting AtomPairFingerprintsParams still uses its own default, use2D=False."""
     from_dump = AtomPairFingerprints(**fg_config.AtomPairFingerprintsParams().model_dump())
     assert from_dump.get_params()["use2D"] is False
     assert from_dump.get_params()["use_counts"] is True

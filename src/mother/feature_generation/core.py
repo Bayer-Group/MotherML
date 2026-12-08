@@ -232,10 +232,12 @@ class MorganFingerprints(_ChiralityAliasMixin):
 class AtomPairFingerprints(_ChiralityAliasMixin):
     """Atom-pair fingerprints, including the generator options of ``GetAtomPairGenerator``.
 
-    Defaults match ``AtomPairFingerprintsParams``, including ``use2D=False`` and
-    ``countSimulation=False``. ``use_counts=True`` is the default, so the transform returns a
-    count vector. ``includeChirality`` is the RDKit spelling of ``include_chirality``. An unknown
-    keyword raises ``TypeError``.
+    Defaults match RDKit's ``GetAtomPairGenerator`` and ``FingerprintsGeneric("AtomPairFP")``:
+    ``use2D=True`` (2D distance matrix, no conformer needed). ``countSimulation=False`` is set
+    explicitly. ``AtomPairFingerprintsParams`` keeps its own default of ``use2D=False``; pass it
+    through ``model_dump()`` to use that. ``use_counts=True`` is the default, so the transform
+    returns a count vector. ``includeChirality`` is the RDKit spelling of ``include_chirality``.
+    An unknown keyword raises ``TypeError``.
     """
 
     def __init__(
@@ -245,7 +247,7 @@ class AtomPairFingerprints(_ChiralityAliasMixin):
         fpSize: int = 2048,
         include_chirality: bool = False,
         use_counts: bool = True,
-        use2D: bool = False,
+        use2D: bool = True,
         countSimulation: bool = False,
         countBounds: Optional[Any] = None,
         atomInvariantsGenerator: Optional[Any] = None,
