@@ -13,7 +13,13 @@ import numpy as np
 import pytest
 from rdkit.Chem import MolFromSmiles
 
-from mother.feature_generation.core import FingerprintsGeneric, MorganFingerprints
+from mother.feature_generation.core import (
+    AtomPairFingerprints,
+    FingerprintsGeneric,
+    MorganFingerprints,
+    RDKitFingerprints,
+    TopologicalTorsionFingerprints,
+)
 
 
 @pytest.fixture
@@ -176,3 +182,22 @@ class TestUseCountsMorganFingerprints:
         params = fg.get_params()
         assert "use_counts" in params
         assert params["use_counts"] is True
+
+
+@pytest.mark.parametrize(
+    "fingerprint",
+    [
+        MorganFingerprints(radius=2, fpSize=2048),
+        AtomPairFingerprints(fpSize=2048, use2D=True),
+        RDKitFingerprints(fpSize=2048),
+        TopologicalTorsionFingerprints(fpSize=2048),
+        FingerprintsGeneric(fp_type="RDKitFP", parameters={"fpSize": 2048}),
+    ],
+)
+def test_count_fingerprints_are_the_default(fingerprint, mols_with_repeated_substructures):
+    """Every RDKit fingerprint path returns a count vector unless use_counts is turned off."""
+    assert fingerprint.use_counts is True
+    assert fingerprint.get_params()["use_counts"] is True
+    fingerprint.fit()
+    result = fingerprint.transform(mols_with_repeated_substructures)
+    assert np.nanmax(result) > 1

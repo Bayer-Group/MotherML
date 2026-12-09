@@ -153,9 +153,9 @@ features: pd.DataFrame = feature_generator.fit_transform(mol_data["Molecule"])
 ```
 
 The `FeatureUnion` class is used to combine the feature generators. Each feature generator can be configured.
-Morgan and generic fingerprints are count-based by default; set `use_counts=False` for bit vectors.
+Count fingerprints are the default for `MorganFingerprints`, `AtomPairFingerprints`, `RDKitFingerprints`, `TopologicalTorsionFingerprints`, and `FingerprintsGeneric`. Set `use_counts=False` for bit vectors. Each convenience class forwards its RDKit generator options (`includeChirality` is also accepted as `include_chirality`).
 
-Other RDKit fingerprints (`RDKitFP`, `MorganFP`, `AtomPairFP`, `TopologicalTorsionFP`) are available through `FingerprintsGeneric`:
+The same fingerprint types (`RDKitFP`, `MorganFP`, `AtomPairFP`, `TopologicalTorsionFP`) are available through `FingerprintsGeneric`:
 
 ```python
 from mother.feature_generation import FingerprintsGeneric
@@ -294,7 +294,7 @@ preprocessing step is added to the model, can be found in the
 
 | Algorithm key | Model class | Unique selling points | Extra |
 |---------------|-------------|-----------------------|-------|
-| `catboost` | `CatboostRegressorMother` | Strong, fast default for tabular and fingerprint data; handles categorical features and missing values natively; multi-target regression with missing labels (`MultiRMSEWithMissingValues`); data and knowledge uncertainty with `RMSEWithUncertainty` and virtual ensembles | — |
+| `catboost` | `CatboostRegressorMother` | Strong, fast default for tabular and fingerprint data; handles categorical features and missing values natively; multi-target regression with missing labels (`MultiRMSEWithMissingValues`); knowledge uncertainty from virtual ensembles, plus data uncertainty with `data_uncertainty=True` | — |
 | `catboost` | `CatboostClassifierMother` | Binary, multiclass and multi-label classification; tunes Logloss against Focal loss for imbalanced data; balanced class weights by default; knowledge and data uncertainty from the entropy of the virtual ensemble, per label for multi-label | — |
 | `catboost` | `CatboostGaussianProcessRegressorMother` | Gaussian-process-like knowledge uncertainty from an ensemble of posterior samples ([Ustimenko et al.](https://arxiv.org/abs/2206.05608)); scales to large datasets and many or mixed features where an exact Gaussian process becomes impractical | — |
 | `catboost` | `CatboostRankerMother` | Learning-to-rank within groups (e.g. series or assays) with YetiRank, PairLogit and other ranking losses; returns ranks and uncertainty; useful when only the order matters or measurements are not comparable across groups | — |
@@ -320,42 +320,79 @@ Own models can be registered with the `@ml.register_model` decorator; see the
 
 ### 🎯 Uncertainty
 
-Models that support it implement `predict_uncertainty`, which returns one table with the same columns for every backend:
-`pred`, `mean_predictions`, `knowledge_uncertainty` (epistemic: lack of similar training data),
-`data_uncertainty` (aleatoric: noise in the labels) and `total_uncertainty`. Classifiers report no `mean_predictions`;
-their class probabilities follow `pred` as `proba_0`, `proba_1`, …. Columns a model does not estimate are left empty.
-For several targets every column gets the prefix `target_<idx>_`. A CatBoost multi-label model keeps that prefix even
-for a single label: CatBoost returns both class probabilities for the label, and those two values are the two classes
-of `target_0_`, so the columns stay `target_0_proba_0` and `target_0_proba_1`. A Random Forest prefixes a column only
-when the forest was fit on more than one output; a single output has no prefix. NODE multi-label uses that same
-per-label block, including the three uncertainty columns. A NODE flow regressor keeps one unprefixed uncertainty
-triple, because the flow is one density. Lasso, TabPFN and TabICL classifiers, and the CV ensembles, write
-`proba_<i>` for one target.
-
-`predict_uncertainty(X, uncertainty_for_opt=True)` returns a one-dimensional float numpy array of shape `(n_samples,)`,
-in the row order of `X`, for every model and for the cross-validation ensembles. It holds `knowledge_uncertainty` when
-the model can separate it, otherwise `total_uncertainty`, and for several targets the maximum over the targets. A NODE
-flow regressor is the exception and returns its joint score. A model with no uncertainty estimate, such as `LassoRegressorMother(uncertainty=False)`,
-raises `NotImplementedError`. `mother_cv` rejects this flag, because the array contains no predictions, and aligns each
-fold's `proba_<i>` columns to the classes of the full target. The column layout, the NODE exceptions and the migrations
-are in the [prediction and uncertainty interface](https://github.com/Bayer-Group/MotherML/blob/main/docs/mother/models.md#prediction-and-uncertainty-interface).
+Models that estimate uncertainty implement `predict_uncertainty(X)`. It returns one table with the index of `X` and the
+same column names for every backend, so a model can be swapped without changing the code around it.
 
 ```python
 uncertainty_model = ml.CatboostRegressorMother(
     target_type="single_target",
-    loss_function="RMSEWithUncertainty",
+    data_uncertainty=True,
     logging_level="Silent",
     iterations=100,
 )
 uncertainty_model.fit(features, targets)
 uncertainty = uncertainty_model.predict_uncertainty(features)
+print(uncertainty.columns.tolist())
+# ['pred', 'mean_predictions', 'knowledge_uncertainty', 'data_uncertainty', 'total_uncertainty']
 ```
 
-Which uncertainty a model provides depends on the backend. CatBoost uses virtual ensembles and, with `RMSEWithUncertainty`,
-also a data uncertainty. CatBoost and random forest classifiers decompose the predictive entropy into data and knowledge
-uncertainty. `CatboostGaussianProcessRegressorMother` gives a Gaussian-process knowledge uncertainty. The random
-forest regressor is a quantile regression forest, TabPFN and TabICL predict quantiles, and NODE uses MC dropout or a normalising-flow head.
-See the [uncertainty interface notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/01_basics/06_predict_predict_uncertainty_interface.ipynb).
+`data_uncertainty=True` trains CatBoost with `RMSEWithUncertainty`, which adds the data and total uncertainty. Without
+it CatBoost reports the knowledge uncertainty only, taken from virtual ensembles, and leaves the other two empty.
+
+#### Columns
+
+| Column | Regressors | Classifiers |
+|--------|------------|-------------|
+| `pred` | Point prediction, the same values as `predict()` | Predicted class |
+| `mean_predictions` | Mean of the distribution the uncertainty comes from, reported only when it differs from `pred` (for example CatBoost virtual ensembles and NODE samples), see the table below | Never reported |
+| `proba_<i>` | — | Probability of class `i` in `classes_` |
+| `knowledge_uncertainty` | Epistemic: lack of similar training data | Entropy of the mean prediction minus the mean entropy of the members |
+| `data_uncertainty` | Aleatoric: noise in the labels | Mean entropy of the members |
+| `total_uncertainty` | Knowledge and data uncertainty together | Entropy of the mean prediction |
+
+Classifier uncertainties are entropies in nats. A column a model does not estimate is left empty, and the column is
+still there. For several targets every column gets the prefix `target_<idx>_`, for example `target_0_pred` and
+`target_1_total_uncertainty`.
+
+#### What each model provides
+
+Every model fills `pred`. The table lists the columns it fills in addition.
+
+| Model | Source of the uncertainty | Also filled |
+|-------|---------------------------|-------------|
+| `CatboostRegressorMother` | Virtual ensembles | `mean_predictions`, `knowledge_uncertainty`; with `data_uncertainty=True` also `data_uncertainty` and `total_uncertainty` |
+| `CatboostGaussianProcessRegressorMother` | Ensemble of posterior samples | `knowledge_uncertainty` |
+| `RandomForestRegressorMother`, `TabPFNRegressorMother`, `TabICLRegressorMother` | Predicted quantiles | `total_uncertainty`, the interquartile range. They predict quantiles instead of a mean and a standard deviation, so `mean_predictions` stays empty |
+| `LassoRegressorMother(uncertainty=True)` | Bayesian ARD regression | `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty`; `mean_predictions` stays empty because `pred` already is the posterior mean |
+| `NODERegressor` | MC dropout or a normalising-flow head | Depends on the head, see the [interface documentation][interface] |
+| `CatboostClassifierMother`, `RandomForestClassifierMother`, `NODEClassifier` | Entropy of the virtual ensemble, the trees or the MC dropout samples | `proba_<i>` and all three uncertainty columns |
+| `LassoClassifierMother`, `TabPFNClassifierMother`, `TabICLClassifierMother` | Entropy of `predict_proba` | `proba_<i>` and `total_uncertainty` |
+
+`LassoRegressorMother` estimates no uncertainty unless `uncertainty=True` is set. Random Forest, TabPFN and TabICL
+also return the quantiles themselves with `return_quantiles=True`; pass `quantiles=[...]` to choose them.
+
+#### Uncertainty for optimization
+
+For active learning and Bayesian optimization, `predict_uncertainty(X, uncertainty_for_opt=True)` returns one score per
+row as a one-dimensional float numpy array of shape `(n_samples,)`, in the row order of `X`:
+
+```python
+scores = uncertainty_model.predict_uncertainty(features, uncertainty_for_opt=True)
+print(scores.shape)
+```
+
+The score is `knowledge_uncertainty` where the model can separate it and `total_uncertainty` otherwise. For several
+targets it is the maximum over the targets. A model without any uncertainty estimate, such as
+`LassoRegressorMother(uncertainty=False)`, raises `NotImplementedError`, so an optimization loop fails visibly instead
+of receiving an unusable table. `mother_cv` rejects the flag because the array holds no predictions, and it aligns the
+`proba_<i>` columns of every fold to the classes of the full target.
+
+The full column layout, the NODE exceptions and the migration notes are in the
+[prediction and uncertainty interface][interface] documentation. A walk-through with runnable examples for regression,
+classification and several targets is in the
+[uncertainty interface notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/01_basics/06_predict_predict_uncertainty_interface.ipynb).
+
+[interface]: https://github.com/Bayer-Group/MotherML/blob/main/docs/mother/models.md#prediction-and-uncertainty-interface
 
 ### Cross-validation
 
@@ -458,11 +495,17 @@ and the
 
 TabICL models provide SHAP values directly (with the `tabicl` extra):
 
-```python notest
+```python
+import numpy as np
+import pandas as pd
 from mother.ml.models.m_tabicl import TabICLRegressorMother
 
+rng = np.random.default_rng(42)
+features = pd.DataFrame(rng.normal(size=(60, 4)), columns=[f"feature_{i}" for i in range(4)])
+targets = pd.Series(2 * features["feature_0"] + rng.normal(scale=0.1, size=60), name="target")
+
 tabicl_model = TabICLRegressorMother().fit(features, targets)
-tabicl_model.explain(features.iloc[:5], max_evals=2 * features.shape[1] + 1)
+tabicl_model.explain(features.iloc[:5])
 tabicl_model.plot_shap(kind="beeswarm")
 ```
 
