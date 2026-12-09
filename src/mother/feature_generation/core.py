@@ -1,6 +1,6 @@
 import logging
 from abc import abstractmethod
-from typing import Iterable, List, Optional, Tuple, final
+from typing import Any, Iterable, List, Optional, Tuple, final
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -118,36 +118,260 @@ class FingerprintsGeneric(BaseEstimator, TransformerMixin, _TransformOnlyValidMo
         return compound
 
 
-class MorganFingerprints(FingerprintsGeneric):
+def _resolve_include_chirality(include_chirality: bool, include_chirality_alias: Optional[bool]) -> bool:
+    """Map ``include_chirality`` and the RDKit name ``includeChirality`` onto one value.
+
+    ``MorganFingerprintsParams.model_dump()`` always sends ``includeChirality``. ``False`` is also
+    the default of ``include_chirality``, so a lone ``includeChirality`` value is used in that case.
+    Passing both names with different values, when ``include_chirality`` is ``True``, is an error.
+    """
+    if include_chirality_alias is None or include_chirality_alias == include_chirality:
+        return include_chirality
+    if not include_chirality:
+        return include_chirality_alias
+    raise ValueError(
+        "include_chirality and includeChirality disagree "
+        f"({include_chirality} vs {include_chirality_alias}). Pass only one."
+    )
+
+
+class _ChiralityAliasMixin(FingerprintsGeneric):
+    """Keep ``include_chirality`` and RDKit's ``includeChirality`` as one value."""
+
+    include_chirality: bool
+    includeChirality: bool
+    parameters: dict
+
+    def _generator_parameters(self) -> dict:
+        raise NotImplementedError
+
+    def set_params(self, **params: Any) -> BaseEstimator:
+        if "includeChirality" in params and "include_chirality" in params:
+            if params["includeChirality"] != params["include_chirality"]:
+                raise ValueError(
+                    "include_chirality and includeChirality disagree "
+                    f"({params['include_chirality']} vs {params['includeChirality']}). Pass only one."
+                )
+        elif "includeChirality" in params:
+            params["include_chirality"] = params["includeChirality"]
+        elif "include_chirality" in params:
+            params["includeChirality"] = params["include_chirality"]
+        return BaseEstimator.set_params(self, **params)
+
+    def fit(self, *args: Any, **kwargs: Any) -> BaseEstimator:
+        if self.includeChirality != self.include_chirality:
+            raise ValueError(
+                "include_chirality and includeChirality disagree "
+                f"({self.include_chirality} vs {self.includeChirality}). Pass only one."
+            )
+        self.parameters = self._generator_parameters()
+        return super().fit(*args, **kwargs)
+
+
+class MorganFingerprints(_ChiralityAliasMixin):
+    """Morgan fingerprints, including the generator options of ``GetMorganGenerator``.
+
+    ``radius``, ``fpSize``, ``include_chirality``, and ``use_counts`` keep their previous
+    defaults. The remaining arguments are RDKit Morgan generator options and use RDKit's names,
+    matching ``MorganFingerprintsParams``. ``includeChirality`` is the RDKit spelling of
+    ``include_chirality``. ``use_counts`` chooses a count vector or a bit vector and is separate
+    from ``countSimulation``. Count fingerprints (``use_counts=True``) are the default.
+
+    An unknown keyword raises ``TypeError``. These options are constructor parameters, so
+    ``set_params``, ``get_params``, and ``sklearn.base.clone`` keep them.
+    """
+
     def __init__(
         self,
         radius: int = 2,
         fpSize: int = 2048,
         include_chirality: bool = False,
         use_counts: bool = True,
-        **kwargs,
+        countSimulation: bool = False,
+        useBondTypes: bool = True,
+        includeRedundantEnvironments: bool = False,
+        includeRingMembership: bool = True,
+        onlyNonzeroInvariants: bool = False,
+        countBounds: Optional[Any] = None,
+        atomInvariantsGenerator: Optional[Any] = None,
+        bondInvariantsGenerator: Optional[Any] = None,
+        includeChirality: Optional[bool] = None,
     ) -> None:
-        super().__init__(
-            "MorganFP",
-            {
-                "radius": radius,
-                "fpSize": fpSize,
-                "includeChirality": include_chirality,
-            },
-            use_counts=use_counts,
-        )
-
+        resolved_chirality = _resolve_include_chirality(include_chirality, includeChirality)
         self.radius = radius
         self.fpSize = fpSize
-        self.include_chirality = include_chirality
+        self.include_chirality = resolved_chirality
+        self.includeChirality = resolved_chirality
+        self.use_counts = use_counts
+        self.countSimulation = countSimulation
+        self.useBondTypes = useBondTypes
+        self.includeRedundantEnvironments = includeRedundantEnvironments
+        self.includeRingMembership = includeRingMembership
+        self.onlyNonzeroInvariants = onlyNonzeroInvariants
+        self.countBounds = countBounds
+        self.atomInvariantsGenerator = atomInvariantsGenerator
+        self.bondInvariantsGenerator = bondInvariantsGenerator
+        super().__init__("MorganFP", self._generator_parameters(), use_counts=use_counts)
 
-    def fit(self, *args, **kwargs) -> BaseEstimator:
-        self.parameters = {
+    def _generator_parameters(self) -> dict:
+        return {
             "radius": self.radius,
             "fpSize": self.fpSize,
             "includeChirality": self.include_chirality,
+            "countSimulation": self.countSimulation,
+            "useBondTypes": self.useBondTypes,
+            "includeRedundantEnvironments": self.includeRedundantEnvironments,
+            "includeRingMembership": self.includeRingMembership,
+            "onlyNonzeroInvariants": self.onlyNonzeroInvariants,
+            "countBounds": self.countBounds,
+            "atomInvariantsGenerator": self.atomInvariantsGenerator,
+            "bondInvariantsGenerator": self.bondInvariantsGenerator,
         }
+
+
+class AtomPairFingerprints(_ChiralityAliasMixin):
+    """Atom-pair fingerprints, including the generator options of ``GetAtomPairGenerator``.
+
+    Defaults match RDKit's ``GetAtomPairGenerator``, ``AtomPairFingerprintsParams``, and
+    ``FingerprintsGeneric("AtomPairFP")``: ``use2D=True`` (2D distance matrix, no conformer needed).
+    ``countSimulation=False`` is set explicitly. ``use_counts=True`` is the default, so the transform
+    returns a count vector. ``includeChirality`` is the RDKit spelling of ``include_chirality``.
+    An unknown keyword raises ``TypeError``.
+    """
+
+    def __init__(
+        self,
+        minDistance: int = 1,
+        maxDistance: int = 30,
+        fpSize: int = 2048,
+        include_chirality: bool = False,
+        use_counts: bool = True,
+        use2D: bool = True,
+        countSimulation: bool = False,
+        countBounds: Optional[Any] = None,
+        atomInvariantsGenerator: Optional[Any] = None,
+        includeChirality: Optional[bool] = None,
+    ) -> None:
+        resolved_chirality = _resolve_include_chirality(include_chirality, includeChirality)
+        self.minDistance = minDistance
+        self.maxDistance = maxDistance
+        self.fpSize = fpSize
+        self.include_chirality = resolved_chirality
+        self.includeChirality = resolved_chirality
+        self.use_counts = use_counts
+        self.use2D = use2D
+        self.countSimulation = countSimulation
+        self.countBounds = countBounds
+        self.atomInvariantsGenerator = atomInvariantsGenerator
+        super().__init__("AtomPairFP", self._generator_parameters(), use_counts=use_counts)
+
+    def _generator_parameters(self) -> dict:
+        return {
+            "minDistance": self.minDistance,
+            "maxDistance": self.maxDistance,
+            "fpSize": self.fpSize,
+            "includeChirality": self.include_chirality,
+            "use2D": self.use2D,
+            "countSimulation": self.countSimulation,
+            "countBounds": self.countBounds,
+            "atomInvariantsGenerator": self.atomInvariantsGenerator,
+        }
+
+
+class RDKitFingerprints(FingerprintsGeneric):
+    """RDKit path fingerprints, including the generator options of ``GetRDKitFPGenerator``.
+
+    Defaults match ``RDKitFingerprintsParams``. ``use_counts=True`` is the default, so the
+    transform returns a count vector. ``countSimulation`` folds counts into a bit fingerprint and
+    does not replace ``use_counts``. An unknown keyword raises ``TypeError``.
+    """
+
+    def __init__(
+        self,
+        minPath: int = 1,
+        maxPath: int = 7,
+        fpSize: int = 2048,
+        useHs: bool = True,
+        branchedPaths: bool = True,
+        useBondOrder: bool = True,
+        numBitsPerFeature: int = 2,
+        use_counts: bool = True,
+        countSimulation: bool = False,
+        countBounds: Optional[Any] = None,
+        atomInvariantsGenerator: Optional[Any] = None,
+    ) -> None:
+        self.minPath = minPath
+        self.maxPath = maxPath
+        self.fpSize = fpSize
+        self.useHs = useHs
+        self.branchedPaths = branchedPaths
+        self.useBondOrder = useBondOrder
+        self.numBitsPerFeature = numBitsPerFeature
+        self.use_counts = use_counts
+        self.countSimulation = countSimulation
+        self.countBounds = countBounds
+        self.atomInvariantsGenerator = atomInvariantsGenerator
+        super().__init__("RDKitFP", self._generator_parameters(), use_counts=use_counts)
+
+    def _generator_parameters(self) -> dict:
+        return {
+            "minPath": self.minPath,
+            "maxPath": self.maxPath,
+            "fpSize": self.fpSize,
+            "useHs": self.useHs,
+            "branchedPaths": self.branchedPaths,
+            "useBondOrder": self.useBondOrder,
+            "numBitsPerFeature": self.numBitsPerFeature,
+            "countSimulation": self.countSimulation,
+            "countBounds": self.countBounds,
+            "atomInvariantsGenerator": self.atomInvariantsGenerator,
+        }
+
+    def fit(self, *args: Any, **kwargs: Any) -> BaseEstimator:
+        self.parameters = self._generator_parameters()
         return super().fit(*args, **kwargs)
+
+
+class TopologicalTorsionFingerprints(_ChiralityAliasMixin):
+    """Topological-torsion fingerprints from ``GetTopologicalTorsionGenerator``.
+
+    Defaults match ``TopologicalTorsionFingerprintsParams``, including ``countSimulation=False``.
+    ``use_counts=True`` is the default, so the transform returns a count vector.
+    ``includeChirality`` is the RDKit spelling of ``include_chirality``. An unknown keyword raises
+    ``TypeError``.
+    """
+
+    def __init__(
+        self,
+        torsionAtomCount: int = 4,
+        fpSize: int = 2048,
+        include_chirality: bool = False,
+        use_counts: bool = True,
+        countSimulation: bool = False,
+        countBounds: Optional[Any] = None,
+        atomInvariantsGenerator: Optional[Any] = None,
+        includeChirality: Optional[bool] = None,
+    ) -> None:
+        resolved_chirality = _resolve_include_chirality(include_chirality, includeChirality)
+        self.torsionAtomCount = torsionAtomCount
+        self.fpSize = fpSize
+        self.include_chirality = resolved_chirality
+        self.includeChirality = resolved_chirality
+        self.use_counts = use_counts
+        self.countSimulation = countSimulation
+        self.countBounds = countBounds
+        self.atomInvariantsGenerator = atomInvariantsGenerator
+        super().__init__("TopologicalTorsionFP", self._generator_parameters(), use_counts=use_counts)
+
+    def _generator_parameters(self) -> dict:
+        return {
+            "torsionAtomCount": self.torsionAtomCount,
+            "fpSize": self.fpSize,
+            "includeChirality": self.include_chirality,
+            "countSimulation": self.countSimulation,
+            "countBounds": self.countBounds,
+            "atomInvariantsGenerator": self.atomInvariantsGenerator,
+        }
 
 
 class ChemicalDescriptors(BaseEstimator, TransformerMixin, _TransformOnlyValidMols):

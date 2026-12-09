@@ -1,3 +1,5 @@
+import logging
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -559,6 +561,18 @@ class TestTabICLExplainability:
 
         reg.plot_shap(kind="bar")
         reg.plot_shap(kind="beeswarm")
+
+    def test_explain_ignores_max_evals_for_few_features(self, caplog):
+        """With 10 or fewer features shap.Explainer is exact and takes no max_evals, so the argument is ignored."""
+        X = self.X.iloc[:, :4]
+        reg = TabICLRegressorMother(n_estimators=1).fit(X, self.regression_y)
+
+        with caplog.at_level(logging.WARNING, logger="mother.ml.models.m_tabicl"):
+            shap_values = reg.explain(X, max_evals=2 * X.shape[1] + 1)
+
+        assert "max_evals" in caplog.text
+        assert shap_values.values.shape[0] == X.shape[0]
+        assert list(shap_values.feature_names) == list(X.columns)
 
     def test_explain_with_numpy_input_has_no_feature_names(self):
         reg = TabICLRegressorMother(n_estimators=1).fit(self.X, self.regression_y)
