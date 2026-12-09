@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14"]
       fail-fast: true
     steps:
       - name: Checkout 🛎
@@ -358,7 +358,7 @@ jobs:
       - name: Setup uv environment 📚
         uses: ./.github/actions/setup-uv-env
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           install-args: "--group docs"
 
       - name: Build docs

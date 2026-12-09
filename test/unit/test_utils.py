@@ -450,6 +450,17 @@ def test_get_categorical_column_names_with_nan():
     assert result == expected
 
 
+def test_get_categorical_column_names_includes_string_dtype():
+    df = pd.DataFrame(
+        {
+            "text": pd.Series(["x", "y", None], dtype="string"),
+            "number": [1, 2, 3],
+        }
+    )
+    result = utils.get_categorical_column_names(df)
+    assert result == ["text"]
+
+
 @pytest.mark.parametrize(
     "model_class, params, expected_depth",
     [

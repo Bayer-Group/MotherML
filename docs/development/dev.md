@@ -289,7 +289,7 @@ has been removed. See the [CI/CD overview](ci_cd_overview.md#cicd-pipeline) for 
 full job dependency order.
 
 1. **Checks**: `style` runs first, followed by `release-preflight`, the Python
-    3.11-3.14 test matrix, and `test-slow`. Preflight uploads a report and fails
+    3.12-3.14 test matrix, and `test-slow`. Preflight uploads a report and fails
     on non-conventional commit subjects before the tests start.
 2. **Release setup**: the `release` job uses the `release` environment, checks out
     the full Git history without persisting checkout credentials, and sets up uv.

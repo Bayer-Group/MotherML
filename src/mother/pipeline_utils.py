@@ -984,7 +984,9 @@ def mother_cv(
             )
 
         elif "pred" in intermediate_performance_data.columns:
-            intermediate_performance_data.rename(columns={"pred": prediction_columns[0]}, inplace=True)
+            intermediate_performance_data = intermediate_performance_data.rename(
+                columns={"pred": prediction_columns[0]}
+            )
 
         elif intermediate_performance_data.shape[1] == len(prediction_columns):
             intermediate_performance_data.columns = prediction_columns
@@ -1067,7 +1069,7 @@ def mother_cv(
 
     performance_data: pd.DataFrame = pd.concat(performance_data_list, verify_integrity=True).convert_dtypes()
     performance_data.columns = performance_data.columns.astype(str)
-    performance_data.dropna(axis=1, how="all", inplace=True)
+    performance_data = performance_data.dropna(axis=1, how="all")
     if "cv_group" in performance_data.columns:
         performance_data = performance_data.astype({"cv_group": int, "iteration": int, "test_index": int})
 
