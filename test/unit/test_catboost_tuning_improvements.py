@@ -21,9 +21,10 @@ import numpy as np
 import optuna
 import pandas as pd
 import pytest
+import sklearn
 from optuna.trial import FixedTrial
 from sklearn.base import clone
-from sklearn.model_selection import KFold
+from sklearn.model_selection import GroupKFold, KFold
 
 from mother import pipeline_utils
 from mother import utils as mother_utils
@@ -33,6 +34,7 @@ from mother.ml.core import PipelineWithHyperparameterRooting
 from mother.ml.models.m_catboost import (
     CatboostClassifierMother,
     CatboostGaussianProcessRegressorMother,
+    CatboostRankerMother,
     CatboostRegressorMother,
     _catboost_automatic_learning_rate,
     _catboost_learning_rate_bounds,
@@ -192,7 +194,7 @@ class TestLossFunctionTuningValidation:
 class TestTuningFlagDefaults:
     """All tune_* flags are opt-in."""
 
-    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother, CatboostRankerMother])
     def test_default_tuning_flags_false(self, model_class):
         model = model_class(iterations=10)
         assert model.tune_tree_structure_type is False
@@ -200,7 +202,7 @@ class TestTuningFlagDefaults:
         assert model.tune_boosting_type is False
         assert model.tune_bootstrap_level is False
 
-    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother, CatboostRankerMother])
     def test_tuning_flags_round_trip_through_get_params(self, model_class):
         model = model_class(
             iterations=10, tune_tree_structure_type=True, tune_loss_function=True, tune_boosting_type=True
@@ -283,6 +285,18 @@ class TestSearchSpaceRanges:
 
 class TestLossTuning:
     """Choosing the loss vs. tuning the settings of a fixed loss."""
+
+    def test_multiclass_single_target_keeps_its_loss(self):
+        model = CatboostClassifierMother(model_type="classification_multiclass", target_type="single_target")
+        params = model.suggested_params_loss(optuna.create_study().ask(), {}, None, "")
+        assert params == {}
+
+    def test_multiclass_multi_target_is_not_supported(self):
+        # the constructor rejects the combination too; set the target type afterwards to reach the tuning code
+        model = CatboostClassifierMother(model_type="classification_multiclass", target_type="single_target")
+        model.target_type = "multi_target"
+        with pytest.raises(NotImplementedError, match="multi_target cannot be used"):
+            model.suggested_params_loss(optuna.create_study().ask(), {}, None, "")
 
     def test_classifier_chooses_between_logloss_and_focal_by_default(self, X, y_binary):
         trial = optuna.create_study().ask()
@@ -502,7 +516,7 @@ class TestSettingsKeptWhenNotTuned:
 class TestAdditionalDefaultParameters:
     """One starting configuration per option of every enabled tune_* flag."""
 
-    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother])
+    @pytest.mark.parametrize("model_class", [CatboostClassifierMother, CatboostRegressorMother, CatboostRankerMother])
     def test_no_starts_without_flags(self, model_class):
         assert model_class().additional_default_parameters() == []
 
@@ -937,3 +951,248 @@ class TestGaussianProcessDepth:
         )
         candidate = clone(model).set_params(**model.get_hyperparameter_space(X, y_positive, trial))
         assert candidate.gp_params["max_depth"] == 3
+
+
+class TestRankerStarts:
+    """``CatboostRankerMother`` follows the same opt-in flags and starting configurations as the other models."""
+
+    @pytest.mark.parametrize(
+        "flags, expected_overrides",
+        [
+            (
+                {"tune_tree_structure_type": True},
+                [{"grow_policy": "Depthwise"}, {"grow_policy": "Lossguide", "max_leaves": 31}],
+            ),
+            ({"tune_boosting_type": True}, [{"grow_policy": "SymmetricTree", "boosting_type": "Ordered"}]),
+            (
+                {"tune_bootstrap_level": True},
+                [
+                    {"bootstrap_type": "Bayesian", "bagging_temperature": 1.0},
+                    {"bootstrap_type": "Bernoulli", "subsample": 0.66},
+                ],
+            ),
+        ],
+    )
+    def test_starts_per_flag(self, flags, expected_overrides):
+        model = CatboostRankerMother(**flags)
+        defaults = model.default_parameters(prefix="rank__")
+
+        starts = model.additional_default_parameters(prefix="rank__")
+
+        assert starts == [{**defaults, **{"rank__" + k: v for k, v in o.items()}} for o in expected_overrides]
+
+    @pytest.mark.parametrize(
+        "kwargs, expected_losses",
+        [
+            ({}, [("PairLogit", "Classic"), ("YetiRank", "NDCG")]),
+            (
+                {"tune_pairwise_type": True},
+                [
+                    ("PairLogit", "Classic"),
+                    ("YetiRank", "NDCG"),
+                    ("YetiRankPairwise", "Classic"),
+                    ("PairLogitPairwise", "Classic"),
+                ],
+            ),
+            # With top the base loss is fixed to YetiRank, unless pairwise tuning offers YetiRankPairwise
+            ({"top": 3}, []),
+            ({"top": 3, "tune_pairwise_type": True}, [("YetiRankPairwise", "NDCG")]),
+        ],
+    )
+    def test_loss_starts(self, kwargs, expected_losses):
+        model = CatboostRankerMother(tune_loss_function=True, **kwargs)
+
+        starts = model.additional_default_parameters()
+
+        assert [(start["base_loss"], start["mode"]) for start in starts] == expected_losses
+
+    def test_loss_starts_need_loss_tuning(self):
+        model = CatboostRankerMother(tune_loss_function=False, tune_pairwise_type=True)
+
+        assert model.additional_default_parameters() == []
+
+    def test_no_pairwise_start_when_the_tree_structure_is_not_symmetric(self):
+        model = CatboostRankerMother(tune_loss_function=True, tune_pairwise_type=True, grow_policy="Depthwise")
+
+        assert [start["base_loss"] for start in model.additional_default_parameters()] == ["PairLogit", "YetiRank"]
+
+    def test_fixed_lossguide_max_leaves_is_in_the_defaults(self):
+        model = CatboostRankerMother(grow_policy="Lossguide")
+
+        defaults = model.default_parameters(prefix="rank__")
+
+        assert (defaults["rank__grow_policy"], defaults["rank__max_leaves"]) == ("Lossguide", 31)
+
+    @pytest.mark.parametrize("target", ["continuous", "binary"])
+    @pytest.mark.parametrize("top", [0, 3])
+    @pytest.mark.parametrize(
+        "flags",
+        [
+            {"tune_tree_structure_type": True, "tune_boosting_type": True, "tune_bootstrap_level": True},
+            {"tune_loss_function": True},
+            {"tune_loss_function": True, "tune_pairwise_type": True},
+            {"tune_loss_function": True, "tune_tree_structure_type": True, "tune_bootstrap_level": True},
+        ],
+    )
+    def test_every_start_lies_in_the_search_space(self, X, y_binary, y_positive, flags, top, target):
+        y = y_binary if target == "binary" else y_positive
+        model = CatboostRankerMother(top=top, **flags)
+
+        for start in [model.default_parameters()] + model.additional_default_parameters():
+            trial = _enqueued_trial(start)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")  # Optuna warns about enqueued values outside the search space
+                model.get_hyperparameter_space(X, y, trial)
+            assert all(start[name] == value for name, value in trial.params.items() if name in start), trial.params
+
+    def test_learning_rate_range_follows_the_rows(self, X, y_positive):
+        # Ranking has no automatic rate of its own and uses the regression coefficients
+        low, high = _catboost_learning_rate_bounds(len(X), 1000, "ranking")
+        trial = _enqueued_trial({"learning_rate": 0.03})
+        params = CatboostRankerMother().get_hyperparameter_space(X, y_positive, trial)
+
+        assert (low, high) == _catboost_learning_rate_bounds(len(X), 1000, "regression")
+        assert low <= params["learning_rate"] <= high
+
+    def test_old_pickles_without_flags_get_the_new_defaults(self):
+        state = CatboostRankerMother().__getstate__()
+        for name in ("tune_tree_structure_type", "tune_loss_function"):
+            state.pop(name)
+        restored = CatboostRankerMother.__new__(CatboostRankerMother)
+
+        restored.__setstate__(state)
+
+        assert restored.tune_tree_structure_type is False
+        assert restored.tune_loss_function is False
+
+
+class TestRankerLossTuning:
+    """Loss tuning of ``CatboostRankerMother`` follows the rules of the regressor and the classifier."""
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {},
+            {"top": 3},
+            {"loss_function": "YetiRank"},
+            {"loss_function": "YetiRank", "top": 3},
+            {"loss_function": "YetiRank:mode=Classic"},
+            {"loss_function": "YetiRank:mode=NDCG;top=3"},
+            {"target_type": "multi_target", "loss_function": "PairLogit"},
+        ],
+    )
+    def test_the_default_loss_is_accepted(self, kwargs):
+        CatboostRankerMother(tune_loss_function=True, **kwargs)
+
+    @pytest.mark.parametrize(
+        "loss_function",
+        [
+            "PairLogit",
+            "PairLogit:max_pairs=5",
+            "QueryRMSE",
+            "QuerySoftMax",
+            "YetiRankPairwise",
+            "YetiRank:mode=NDCG",
+            "YetiRank:mode=NDCG;dcg_denominator=Position;top=3",
+            "YetiRank:mode=MAP",
+        ],
+    )
+    def test_any_other_loss_raises_a_configuration_error(self, loss_function):
+        with pytest.raises(ConfigurationError, match="not compatible with loss function tuning"):
+            CatboostRankerMother(tune_loss_function=True, loss_function=loss_function)
+
+    @pytest.mark.parametrize("loss_function", ["PairLogit:max_pairs=5", "QueryRMSE", "YetiRank:mode=NDCG"])
+    def test_any_loss_is_kept_without_loss_tuning(self, loss_function):
+        model = CatboostRankerMother(tune_loss_function=False, loss_function=loss_function)
+
+        assert model.get_params()["loss_function"].startswith(loss_function.split(":")[0])
+
+    @pytest.mark.parametrize("top, mode", [(0, "Classic"), (3, "NDCG")])
+    def test_the_first_trial_is_the_loss_of_the_estimator(self, X, y_positive, top, mode):
+        model = CatboostRankerMother(top=top, tune_loss_function=True)
+
+        params = model.get_hyperparameter_space(X, y_positive, _enqueued_trial(model.default_parameters()))
+
+        assert params["loss_function"].startswith(f"YetiRank:mode={mode}")
+        if top == 0:
+            assert params["loss_function"] == model.get_params()["loss_function"]
+        assert params["loss_function_before_tuning"] == model.get_params()["loss_function"]
+
+    def test_the_first_trial_with_top_trains_like_the_estimator(self, X, y_positive):
+        # CatBoost's NDCG default is LogPosition/Base, which the first trial must use. Position would train differently.
+        groups = np.repeat(np.arange(len(X) // 10), 10)
+        model = CatboostRankerMother(top=3, tune_loss_function=True, iterations=10, random_seed=0, thread_count=1)
+        params = model.get_hyperparameter_space(X, y_positive, _enqueued_trial(model.default_parameters()))
+        trial_model = clone(model).set_params(
+            loss_function=params["loss_function"], loss_function_before_tuning=params["loss_function_before_tuning"]
+        )
+        labels = np.digitize(y_positive, np.quantile(y_positive, [0.33, 0.66]))
+
+        own = model.fit(X, labels, group_id=groups).predict(X)
+        first_trial = trial_model.fit(X, labels, group_id=groups).predict(X)
+
+        np.testing.assert_allclose(first_trial, own)
+
+    def test_a_sampled_loss_survives_cloning_and_is_checked_in_the_search_space(self, X, y_positive):
+        model = CatboostRankerMother(tune_loss_function=True)
+        model.set_params(loss_function="PairLogit")  # skips the check of the constructor
+
+        assert clone(model).get_params()["loss_function"] == "PairLogit"
+        with pytest.raises(ConfigurationError, match="not compatible with loss function tuning"):
+            model.get_hyperparameter_space(X, y_positive, _enqueued_trial({"learning_rate": 0.03}))
+
+    def test_the_loss_before_tuning_keeps_a_tuned_estimator_tunable(self, X, y_positive):
+        model = CatboostRankerMother(top=3, tune_loss_function=True)
+        model.set_params(loss_function="PairLogit", loss_function_before_tuning="YetiRank:mode=NDCG;top=3")
+
+        params = model.get_hyperparameter_space(X, y_positive, _enqueued_trial({"learning_rate": 0.03}))
+
+        assert clone(model).get_params()["loss_function_before_tuning"] == "YetiRank:mode=NDCG;top=3"
+        assert params["loss_function_before_tuning"] == "YetiRank:mode=NDCG;top=3"
+
+    def test_setting_a_new_loss_clears_the_request_of_an_earlier_tuning(self):
+        model = CatboostRankerMother(loss_function_before_tuning="YetiRank")
+
+        model.set_params(top=5)
+        assert model.get_params()["loss_function_before_tuning"] == "YetiRank"
+
+        model.set_params(loss_function="PairLogit")
+        assert model.get_params()["loss_function_before_tuning"] is None
+
+    def test_a_rejected_set_params_leaves_the_request_unchanged(self):
+        model = CatboostRankerMother(top=3, loss_function_before_tuning="YetiRank")
+
+        with pytest.raises(ValueError):
+            model.set_params(loss_function="YetiRank:mode=Classic;top=3")
+
+        assert model.get_params()["loss_function_before_tuning"] == "YetiRank"
+
+    def test_the_loss_before_tuning_survives_pickling_and_old_pickles_lack_it(self):
+        model = CatboostRankerMother(loss_function_before_tuning="YetiRank")
+        assert pickle.loads(pickle.dumps(model)).get_params()["loss_function_before_tuning"] == "YetiRank"
+
+        state = model.__getstate__()
+        state.pop("loss_function_before_tuning")
+        restored = CatboostRankerMother.__new__(CatboostRankerMother)
+        restored.__setstate__(state)
+
+        assert restored.loss_function_before_tuning is None
+
+    @pytest.mark.serial  # enables sklearn metadata routing, a global setting
+    def test_a_tuned_ranker_inside_a_pipeline_can_be_tuned_again(self, X):
+        n_groups = 10
+        groups = np.repeat(np.arange(n_groups), len(X) // n_groups)
+        y = pd.Series(np.digitize(X["a"], [-1, 0, 1]))
+
+        with sklearn.config_context(enable_metadata_routing=True):
+            ranker = CatboostRankerMother(iterations=10, verbose=0, thread_count=1, top=3, tune_loss_function=True)
+            pipeline = PipelineWithHyperparameterRooting([("model", ranker.set_fit_request(group_id=True))])
+            for seed in (0, 1):
+                tuner = MotherTuner(
+                    scorer="neg_root_mean_squared_error", n_trials_optuna=3, n_startup_trials=3, seed=seed
+                )
+                pipeline = tuner.optimize(
+                    pipeline, X=X, y=y, cross_validation=GroupKFold(2), groups=groups, ranking_groups=groups
+                )
+
+        assert pipeline.get_params()["model__loss_function_before_tuning"] == "YetiRank:mode=NDCG;top=3"

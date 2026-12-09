@@ -141,6 +141,17 @@ def _parse_loss_function_with_settings(loss_function: str) -> tuple[str, dict[st
     return base_loss, settings
 
 
+def _as_dataframe(X: Any, model: Any) -> pd.DataFrame:
+    """
+    Return X as a DataFrame with the feature names the model was fitted with.
+
+    Pipeline steps such as sklearn transformers without ``set_output(transform="pandas")`` pass numpy arrays, which
+    have no index for the uncertainty tables. CatBoost compares the feature names of a DataFrame with the fitted ones,
+    so a plain ``pd.DataFrame(X)`` would be rejected.
+    """
+    return X if isinstance(X, pd.DataFrame) else pd.DataFrame(X, columns=model.feature_names_)
+
+
 # Losses whose settings are tuned when the user fixes the loss and sets tune_loss_function=True.
 # CatBoost stores the settings in the loss string ("Focal:focal_alpha=0.5;focal_gamma=2").
 _LOSSES_WITH_TUNABLE_SETTINGS: dict[tuple[str, str], tuple[str, ...]] = {
@@ -222,6 +233,51 @@ def _validate_loss_function_tuning(
             f"Do not pass loss_function to let Optuna choose the loss, or pass loss_function='{base_loss}' "
             f"with tune_loss_function=False to train with this loss without tuning it."
         )
+
+
+def _validate_ranker_loss_tuning(loss_function: Optional[str], tune_loss_function: bool, target_type: str) -> None:
+    """
+    Validate that the loss of a ranker is compatible with ``tune_loss_function=True``.
+
+    With loss tuning, every trial builds its own loss from ``base_loss``, ``mode``, ``dcg_denominator`` and
+    ``dcg_type``, and only ``top`` and ``max_pairs`` survive. The ranker's default loss, YetiRank (Classic mode, or
+    NDCG mode with ``top``), is therefore the only loss that tuning starts from without discarding a setting. It is
+    accepted bare, with ``mode=Classic``, or with ``mode=NDCG`` when ``top`` is given. Any other loss or loss setting
+    would be replaced in the first trial, so it is rejected, as for the regressor and the classifier.
+
+    Args
+    ----
+    loss_function : str or None
+        The loss function the tuning starts from.
+    tune_loss_function : bool
+        Whether loss function tuning is enabled.
+    target_type : str
+        Target type; multi-target rankers do not tune the loss.
+
+    Raises
+    ------
+    ConfigurationError
+        If the loss is not the default loss of the ranker while tune_loss_function=True.
+    """
+    if loss_function is None or not tune_loss_function or target_type != "single_target":
+        return
+
+    base_loss, _, settings = loss_function.partition(":")
+    pairs = [pair.strip() for pair in settings.split(";") if pair.strip()]
+    kept = [pair for pair in pairs if pair.partition("=")[0].strip() not in ("top", "max_pairs")]
+    has_top = len(kept) < len(pairs) and any(pair.partition("=")[0].strip() == "top" for pair in pairs)
+
+    if base_loss.strip() == "YetiRank" and (
+        not kept or kept == ["mode=Classic"] or (kept == ["mode=NDCG"] and has_top)
+    ):
+        return
+    raise errors.ConfigurationError(
+        f"Loss function '{loss_function}' is not compatible with loss function tuning of the ranker "
+        f"(tune_loss_function=True). Every trial builds its own loss from base_loss, mode, dcg_denominator and "
+        f"dcg_type, so only the default loss YetiRank (settings come from top and max_pairs) can be tuned. "
+        f"Do not pass loss_function to let Optuna choose the loss, or pass loss_function='{loss_function}' "
+        f"with tune_loss_function=False to train with this loss without tuning it."
+    )
 
 
 class _CatboostModelMotherBase(AbstractMotherPipeline):
@@ -389,10 +445,26 @@ class _CatboostHyperParams(AbstractMotherPipeline):
     ``n_startup_trials`` of MotherTuner (e.g. ``n_startup_trials`` by the number of extra starts and
     ``n_trials_optuna`` to 60-100 instead of 40).
 
+    ``tune_boosting_type`` is the outlier among the flags. The other flags change what is searched at about the
+    same cost per trial. Ordered boosting changes the cost: CatBoost computes the gradient of every object with
+    models that have not seen that object, which avoids prediction shift and usually gives better quality on
+    small data sets, but it has to maintain several supporting models during training. CatBoost's documentation
+    says it "may slow down the training". In a test with 300 trees of depth 6 and 50 features on 1,000 to 50,000
+    rows, an Ordered fit took about 3.5 to 4 times as long as a Plain fit; the factor depends on the data and
+    the number of threads. Every Ordered trial of a tuning run costs that much, the enqueued Ordered start always
+    runs one, and about half of the random trials with symmetric trees draw Ordered. Switching the flag on can
+    therefore make a whole tuning run, and with nested cross-validation every fold, several times slower, for
+    every CatBoost model that has it. Enable it only if that budget is available.
+    Ordered boosting only works with symmetric trees. CatBoost rejects it for Depthwise and Lossguide trees, so
+    ``boosting_type`` is sampled for SymmetricTree trials only and trials with another ``grow_policy`` use Plain.
+    The pairwise ranking losses (YetiRankPairwise, PairLogitPairwise) require Plain as well.
+
     Attributes
     ----------
     tune_boosting_type : bool
-        Whether to include the "boosting_type" parameter in the hyperparameter space for tuning.
+        Whether to include the "boosting_type" parameter (Plain or Ordered) in the hyperparameter space for
+        tuning. Ordered boosting only works with symmetric trees and makes every trial that uses it several times
+        slower, see above.
     tune_tree_structure_type : bool
         Whether to include the "grow_policy" parameter in the hyperparameter space for tuning.
         If False the grow policy of the estimator (by default Symmetric Trees) is kept, which allows the use
@@ -428,7 +500,9 @@ class _CatboostHyperParams(AbstractMotherPipeline):
             tune_boosting_type : bool, optional
                 Whether to include the "boosting_type" parameter (Plain or Ordered) in the hyperparameter
                 space for tuning. Default is ``False`` (keeps the boosting type of the estimator, "Plain" by
-                default). Adds one start with ``boosting_type="Ordered"``.
+                default). Adds one start with ``boosting_type="Ordered"``. Use with care: Ordered boosting
+                needs symmetric trees and trains about 3.5 to 4 times slower than Plain in our test, so
+                every Ordered trial makes the tuning run longer.
 
             tune_tree_structure_type : bool, optional
                 Whether to include the "grow_policy" parameter in the hyperparameter space for tuning.
@@ -577,6 +651,9 @@ class _CatboostHyperParams(AbstractMotherPipeline):
         enqueues the configurations after the default parameters, so that TPE judges every option by a sensible
         configuration and not only by random samples.
 
+        The Ordered boosting start (``tune_boosting_type``) is much more expensive than the other starts: Ordered
+        boosting trains several times slower than Plain, so this one trial takes that much longer.
+
         Args:
             prefix : str, optional
                 Optional prefix for parameter names.
@@ -701,7 +778,9 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
             Default: ``False`` (uses SymmetricTree which allows feature importance).
 
         tune_boosting_type : bool, optional
-            Whether to tune boosting_type. Default: ``False``.
+            Whether to tune boosting_type (Plain or Ordered). Default: ``False``. Ordered boosting only works with
+            symmetric trees and makes every trial that uses it several times slower, so enable it only if the
+            time is available (see ``_CatboostHyperParams``).
 
         tune_bootstrap_level : bool, optional
             Whether to tune bootstrap level parameters. Default: ``False``.
@@ -1123,6 +1202,7 @@ class CatboostRegressorMother(CatBoostRegressor, _CatboostModelMotherBase, _Catb
                 uncertainty_for_opt=True; otherwise returns pd.DataFrame.
         """
         quantile_array = None
+        X = _as_dataframe(X, self)
         # Get predictions from the model's predict method
         model_predictions = self.predict(X)
 
@@ -1910,7 +1990,8 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
     target_type : props.TargetType
         Target variable type.
     tune_boosting_type : bool
-        Whether boosting type tuning is enabled.
+        Whether boosting type tuning is enabled. Ordered boosting only works with symmetric trees and is several
+        times slower than Plain.
     tune_bootstrap_level : bool
         Whether bootstrap level parameter tuning is enabled.
 
@@ -1957,7 +2038,9 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             Target type ("single_target" or "multi_target"). Default: "single_target".
 
         tune_boosting_type : bool, optional
-            Whether to tune boosting_type. Default: ``False`` (uses "Plain" for SymmetricTree).
+            Whether to tune boosting_type (Plain or Ordered). Default: ``False`` (uses "Plain" for SymmetricTree).
+            Ordered boosting only works with symmetric trees and makes every trial that uses it several times
+            slower, so enable it only if the time is available (see ``_CatboostHyperParams``).
 
         model_type : str, optional
             Model type ("classification_binary" or "classification_multiclass").
@@ -2146,7 +2229,9 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
         For binary classification with single_target:
         - With the default loss (Logloss), the loss is chosen from Logloss and Focal; Focal trials switch off
           the balanced class weights, because the focal term already down-weights the easy examples
-        - With a fixed ``loss_function="Focal"``, only its settings are tuned
+        - With a fixed ``loss_function="Focal"``, only its settings are tuned. Its ``auto_class_weights`` are kept
+          as given: the constructor adds balanced weights only for Logloss, so weights next to a fixed Focal loss
+          are the user's choice
         - Focal parameter ranges (Lin et al., 2017, use gamma=2 and explore gamma 0-5; alpha weights the
           positive class):
           * focal_alpha: 0.1 - 0.9 (instead of 1e-6 - 0.999999)
@@ -2314,6 +2399,7 @@ class CatboostClassifierMother(CatBoostClassifier, _CatboostModelMotherBase, _Ca
             A single label keeps the ``target_0_`` prefix. With ``uncertainty_for_opt=True`` a one-dimensional
             numpy array.
         """
+        X = _as_dataframe(X, self)
         uncertainty_df = utils.get_virtual_prediction(
             X, model=self, virtual_ensembles_count=n_ensembles, thread_count=n_threads
         )
@@ -2619,6 +2705,10 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
     invert this. If your target is a lower-is-better metric (e.g. an error), negate it
     yourself (e.g. ``y = -y``) before passing it to ``fit()``.
 
+    Like the other CatBoost models, all ``tune_*`` flags default to ``False``, so the estimator keeps its own
+    setting for each of them. Every flag that is switched on adds one starting configuration per option, see
+    ``additional_default_parameters``.
+
     Attributes
     ----------
     model_type : str
@@ -2626,9 +2716,18 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
     target_type : props.TargetType
         The type of target variable, typically "single_target" for ranking.
     tune_boosting_type : bool
-        Whether to include the "boosting_type" parameter in the hyperparameter space for tuning.
+        Whether to include the "boosting_type" parameter in the hyperparameter space for tuning. Ordered boosting
+        only works with symmetric trees, is several times slower than Plain, and is not available for the
+        pairwise losses.
     tune_tree_structure_type : bool
         Whether to include the "grow_policy" parameter in the hyperparameter space for tuning.
+    tune_loss_function : bool
+        Whether to include the ranking loss (``YetiRank``, ``PairLogit``, ``QueryRMSE``/``QuerySoftMax`` and its
+        settings) in the hyperparameter space for tuning. The estimator's loss must then be the default loss,
+        ``YetiRank``; see ``__init__``.
+    loss_function_before_tuning : str or None
+        Set by loss tuning, not by the user: the loss the tuning started from, kept next to the sampled
+        ``loss_function`` so that a tuned estimator can be cloned and tuned again.
     tune_bootstrap_level : bool
         Whether to tune subsample for Bernoulli or bagging_temperature for Bayesian bootstrap.
         MVS sampling levels are intentionally left unchanged.
@@ -2671,17 +2770,20 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
       immediately at construction time.
     """
 
+    _validates_loss_tuning_on_init = True
+
     def __init__(
         self,
         target_type: props.TargetType = "single_target",
         tune_pairwise_type: bool = False,
         tune_boosting_type: bool = False,
-        tune_tree_structure_type: bool = True,
-        tune_loss_function: bool = True,
+        tune_tree_structure_type: bool = False,
+        tune_loss_function: bool = False,
         model_type: props.ModelType = "ranking",
         top: Optional[int] = 0,
         max_pairs: Optional[int] = None,
         tune_bootstrap_level: bool = False,
+        loss_function_before_tuning: Optional[str] = None,
         **kwargs,
     ):
         """
@@ -2709,20 +2811,28 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 ``tune_boosting_type=False``; otherwise automatically
                 disabled with a warning.
             tune_boosting_type : bool, optional
-                Whether to tune ``boosting_type``.
+                Whether to tune ``boosting_type`` (Plain or Ordered). Defaults to ``False``. Ordered boosting
+                only works with symmetric trees, makes every trial that uses it several times slower, and is not
+                available for the pairwise losses (see ``_CatboostHyperParams``).
             tune_tree_structure_type : bool, optional
                 Whether to include the ``grow_policy`` parameter in
-                hyperparameter tuning.
+                hyperparameter tuning. Defaults to ``False``, so the estimator keeps its own
+                tree structure; this follows the other CatBoost models. Adds one starting
+                configuration per alternative tree structure.
             tune_loss_function : bool, optional
                 Whether to include the loss function in the hyperparameter
                 search space.  If ``False``, the loss function is fixed at
                 construction time and ``suggested_params_loss`` is not called
-                during Optuna tuning.  Defaults to ``True``.  If ``True``, every
+                during Optuna tuning.  Defaults to ``False``.  If ``True``, every
                 trial builds a fresh loss string (Optuna suggests its own
-                ``mode``/``dcg_denominator``/``dcg_type``/base loss each trial),
-                overwriting whatever was embedded in an explicit ``loss_function``
-                string; only ``top``/``max_pairs`` survive into tuning, since
-                ``suggested_params_loss`` re-splices those two directly.
+                ``mode``/``dcg_denominator``/``dcg_type``/base loss each trial);
+                only ``top``/``max_pairs`` survive into tuning, since
+                ``suggested_params_loss`` re-splices those two directly.  The loss
+                of the estimator must therefore be the default loss: do not pass
+                ``loss_function``, or pass ``YetiRank``, which is the loss the first
+                trial uses.  Any other loss, or a ``YetiRank`` with other settings, raises a
+                ``ConfigurationError``, as for the regressor and the classifier; pass it with
+                ``tune_loss_function=False`` to train with it without tuning it.
             top : Optional[int], optional
                 Maximum number of top samples for NDCG calculation.
                 Works with ``YetiRank`` and ``YetiRankPairwise`` in any mode except ``Classic``.
@@ -2730,6 +2840,10 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 Maximum number of pairs to generate for PairLogit losses.
             tune_bootstrap_level : bool, optional
                 Whether to tune bootstrap sampling or weighting levels. Defaults to ``False``.
+            loss_function_before_tuning : str or None, optional
+                Set by loss tuning, not by the user: the loss the tuning started from. A tuned estimator
+                carries the sampled ``loss_function`` and keeps this request, so it passes the loss check
+                when it is cloned or tuned again.
             **kwargs
                 Additional CatBoostRanker parameters.
 
@@ -2738,6 +2852,8 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 If an explicit Pairwise ``loss_function`` is passed with an
                 incompatible ``grow_policy`` (not ``SymmetricTree``) or
                 ``boosting_type`` (not ``Plain``).
+            ConfigurationError
+                If ``tune_loss_function=True`` and the loss is not the default loss ``YetiRank``.
         """
         # Initialize hyperparameter tuning configuration
         _CatboostHyperParams.__init__(
@@ -2750,6 +2866,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         self.model_type: props.ModelType = model_type
         self.target_type: props.TargetType = target_type
         self.tune_pairwise_type: bool = tune_pairwise_type
+        self.loss_function_before_tuning: Optional[str] = loss_function_before_tuning
         self.top: Optional[int] = _validate_ranking_int_param("top", top)
         self.max_pairs: Optional[int] = _validate_ranking_int_param("max_pairs", max_pairs)
 
@@ -2838,6 +2955,11 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
             self.top = _sync_from_loss_function(loss_function, "top", self.top)
             self.max_pairs = _sync_from_loss_function(loss_function, "max_pairs", self.max_pairs)
 
+        # With loss tuning the request is the loss before tuning, which is the loss of a tuned estimator
+        _validate_ranker_loss_tuning(
+            loss_function_before_tuning or kwargs.get("loss_function"), tune_loss_function, self.target_type
+        )
+
         # Always enable posterior_sampling for uncertainty estimation
         if "posterior_sampling" not in kwargs:
             kwargs["posterior_sampling"] = True
@@ -2845,7 +2967,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         # Apply defaults, excluding building block parameters that are only for Optuna
         # These parameters (base_loss, mode, dcg_denominator, dcg_type) are combined into loss_function
         tuning_building_blocks = ("base_loss", "mode", "dcg_denominator", "dcg_type")
-        for key, val in self.default_parameters().items():
+        for key, val in self._catboost_default_parameters().items():
             if key not in list(kwargs) and key not in tuning_building_blocks:
                 kwargs[key] = val
 
@@ -2867,6 +2989,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 "tune_bootstrap_level": self.tune_bootstrap_level,
                 "top": self.top,
                 "max_pairs": self.max_pairs,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
             }
         )
         return params
@@ -2899,6 +3022,12 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         # be left exactly as it was before this call, not partially updated.
         staged_top = params.pop("top") if top_changed else self.top
         staged_max_pairs = params.pop("max_pairs") if max_pairs_changed else self.max_pairs
+        # A loss set without the loss tuning started from replaces the request of an earlier tuning
+        staged_loss_before_tuning = (
+            params.pop("loss_function_before_tuning")
+            if "loss_function_before_tuning" in params
+            else (None if explicit_loss_function else self.loss_function_before_tuning)
+        )
 
         staged_custom_attrs = {
             param: params.pop(param) if param in params else getattr(self, param)
@@ -3019,6 +3148,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
 
         self.top = staged_top
         self.max_pairs = staged_max_pairs
+        self.loss_function_before_tuning = staged_loss_before_tuning
         for param, value in staged_custom_attrs.items():
             setattr(self, param, value)
 
@@ -3044,6 +3174,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
                 "tune_bootstrap_level": self.tune_bootstrap_level,
                 "top": self.top,
                 "max_pairs": self.max_pairs,
+                "loss_function_before_tuning": self.loss_function_before_tuning,
             }
         )
         return state
@@ -3060,11 +3191,12 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         self.model_type = state.pop("model_type", "ranking")
         self.tune_pairwise_type = state.pop("tune_pairwise_type", False)
         self.tune_boosting_type = state.pop("tune_boosting_type", False)
-        self.tune_tree_structure_type = state.pop("tune_tree_structure_type", True)
-        self.tune_loss_function = state.pop("tune_loss_function", True)
+        self.tune_tree_structure_type = state.pop("tune_tree_structure_type", False)
+        self.tune_loss_function = state.pop("tune_loss_function", False)
         self.tune_bootstrap_level = state.pop("tune_bootstrap_level", False)
         self.top = state.pop("top", 0)
         self.max_pairs = state.pop("max_pairs", None)
+        self.loss_function_before_tuning = state.pop("loss_function_before_tuning", None)
         super().__setstate__(state)
 
     def predict(
@@ -3221,6 +3353,7 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         if n_ensembles < 1:
             raise ValueError(f"n_ensembles must be >= 1, got {n_ensembles}.")
 
+        X = _as_dataframe(X, self)
         result_index = X.index
 
         quantile_levels = sorted({float(q) for q in DEFAULT_QUANTILES})
@@ -3329,6 +3462,9 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         would conflict, so the runtime check here only inspects the actual
         trial values.
 
+        The loss that tuning started from is returned as ``loss_function_before_tuning``, so the tuned
+        estimator keeps the request and passes the loss check when it is tuned again.
+
         Args:
             trial : optuna.trial.Trial
                 Optuna trial object.
@@ -3341,9 +3477,19 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
 
         Returns:
             dict[str, Any]: Updated suggested parameters.
+
+        Raises:
+            ConfigurationError: If the loss of the estimator is not the default loss (for example after
+                ``set_params``, which skips the check of the constructor).
         """
         if self.target_type == "multi_target":
             return suggested_params
+
+        params_before_trial: dict = cast(Any, self).get_params(deep=False)
+        loss_function_before_tuning: Optional[str] = params_before_trial.get(
+            "loss_function_before_tuning"
+        ) or params_before_trial.get("loss_function")
+        _validate_ranker_loss_tuning(loss_function_before_tuning, True, self.target_type)
 
         # Check if target is binary (only contains 0 and 1)
         is_binary: bool = bool(np.array_equal(np.unique(y), [0, 1]))
@@ -3445,6 +3591,8 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         for param in ["base_loss", "mode", "dcg_denominator", "dcg_type"]:
             suggested_params.pop(prefix + param, None)
 
+        suggested_params[prefix + "loss_function_before_tuning"] = loss_function_before_tuning
+
         return suggested_params
 
     def default_parameters(self, prefix: str = "") -> dict[str, Any]:
@@ -3457,9 +3605,12 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         keys are **not** passed directly to CatBoost — they are consumed and removed
         by :meth:`suggested_params_loss`.
 
-        When ``top`` is set, the default mode is ``NDCG`` with
-        ``dcg_denominator=Position`` and ``dcg_type=Base``; otherwise the default
-        mode is ``Classic``.
+        The default trial is the loss of the estimator: YetiRank in ``Classic`` mode, or in ``NDCG`` mode
+        with CatBoost's own defaults ``dcg_denominator=LogPosition`` and ``dcg_type=Base`` when ``top`` is
+        set.
+
+        Besides the CatBoost defaults, they contain the starting value of the settings of branches the estimator
+        fixes: ``max_leaves`` for a Lossguide policy.
 
         Args:
             prefix : str, optional
@@ -3468,24 +3619,60 @@ class CatboostRankerMother(CatBoostRanker, _CatboostModelMotherBase, _CatboostHy
         Returns:
             dict[str, Any]: Default parameters for the ranker.
         """
+        return models_utils.add_prefix_to_dict_keys(
+            {**self._catboost_default_parameters(), **self._fixed_branch_parameters()}, prefix=prefix
+        )
+
+    def _catboost_default_parameters(self) -> dict[str, Any]:
+        """CatBoost parameters (without prefix) that the constructor sets unless they are given, plus the loss
+        building blocks."""
         defaults: dict[str, Any] = {
-            prefix + "learning_rate": 0.03,
-            prefix + "bootstrap_type": "MVS",
-            prefix + "random_strength": 1,
-            prefix + "grow_policy": "SymmetricTree",
-            prefix + "boosting_type": "Plain",
-            prefix + "max_depth": 6,
-            prefix + "base_loss": "YetiRank",
+            "learning_rate": 0.03,
+            "bootstrap_type": "MVS",
+            "random_strength": 1,
+            "grow_policy": "SymmetricTree",
+            "boosting_type": "Plain",
+            "max_depth": 6,
+            "base_loss": "YetiRank",
         }
 
         if self.top is not None and self.top > 0:
-            defaults[prefix + "mode"] = "NDCG"
-            defaults[prefix + "dcg_denominator"] = "Position"
-            defaults[prefix + "dcg_type"] = "Base"
+            defaults["mode"] = "NDCG"
+            defaults["dcg_denominator"] = "LogPosition"
+            defaults["dcg_type"] = "Base"
         else:
-            defaults[prefix + "mode"] = "Classic"
+            defaults["mode"] = "Classic"
 
         return defaults
+
+    def _loss_starting_parameters(self) -> list[dict]:
+        """
+        Starting configurations for loss tuning, one per loss family that ``suggested_params_loss`` can choose.
+
+        The default trial is YetiRank. Without ``top`` the starts are PairLogit and YetiRank in NDCG mode (CatBoost's
+        ``LogPosition`` and ``Base`` settings), and, when pairwise tuning is possible, YetiRankPairwise and
+        PairLogitPairwise. With ``top`` only YetiRankPairwise is offered, so that is the only extra start.
+        QueryRMSE and QuerySoftMax get no start, because which of them is offered depends on the target, which is
+        unknown here. Pairwise losses need ``SymmetricTree`` and ``Plain``, which are fixed whenever pairwise
+        tuning is enabled.
+        """
+        if self.target_type == "multi_target":
+            return []
+        params: dict = cast(Any, self).get_params(deep=False)
+        pairwise_possible: bool = bool(
+            self.tune_pairwise_type
+            and (params.get("grow_policy") or "SymmetricTree") == "SymmetricTree"
+            and (params.get("boosting_type") or "Plain") == "Plain"
+        )
+        if _is_meaningful_loss_param(self.top):
+            return [{"base_loss": "YetiRankPairwise"}] if pairwise_possible else []
+        starts: list[dict] = [
+            {"base_loss": "PairLogit"},
+            {"base_loss": "YetiRank", "mode": "NDCG", "dcg_denominator": "LogPosition", "dcg_type": "Base"},
+        ]
+        if pairwise_possible:
+            starts.extend([{"base_loss": "YetiRankPairwise"}, {"base_loss": "PairLogitPairwise"}])
+        return starts
 
 
 def ranker_predict_for_groups(
@@ -3588,6 +3775,7 @@ def ranker_predict_uncertainty_for_groups(
         )
 
     group_arr = _validate_ranking_group_id(group_id, len(X))
+    X = _as_dataframe(X, model)
 
     use_ranks = kwargs.get("use_ranks", False)
     normalize_by_group_size = kwargs.get("normalize_by_group_size", False)

@@ -897,8 +897,9 @@ def test_get_params_default_values():
     assert not params["tune_pairwise_type"]
     assert not params["tune_boosting_type"]
     assert not params["tune_bootstrap_level"]
-    assert params["tune_tree_structure_type"]
-    assert params["tune_loss_function"]
+    # All tune_* flags are opt-in, like on the other CatBoost models
+    assert not params["tune_tree_structure_type"]
+    assert not params["tune_loss_function"]
     assert params["top"] == 0
     assert params["max_pairs"] is None
 
