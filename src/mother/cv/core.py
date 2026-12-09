@@ -198,15 +198,17 @@ class TanimotoGroupingFromMols(
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
         check_is_fitted(self, "generator")
 
+        # RDKit indexes this sequence by position. A pandas Series indexes by label, so a
+        # gap in the index (for example after dropna) raises KeyError. A list is positional.
+        molecules = list(valid_compounds)
         fingerprints: tuple[DataStructs.ExplicitBitVect, ...] = self.generator.GetFingerprints(
-            valid_compounds, kwargs.get("numThreads", 1)
+            molecules, kwargs.get("numThreads", 1)
         )
 
         clusters: dict[int, List[int]] = cv_methods.tanimoto_sphere_exclusion_clustering(
             fingerprints, similarity_threshold=self.similarity_threshold
         )
 
-        # Use fingerprints: GetFingerprints already consumed valid_compounds if it was an iterator.
         y: npt.NDArray[np.float64] = np.full((len(fingerprints), 1), np.nan)
         for cluster, member in clusters.items():
             y[member, 0] = cluster

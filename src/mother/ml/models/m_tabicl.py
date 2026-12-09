@@ -46,8 +46,14 @@ from sklearn.model_selection import (
 )
 from sklearn.utils import check_X_y
 from sklearn.utils.validation import check_is_fitted
-from tabicl import TabICLClassifier, TabICLRegressor
-from tabicl.shap import get_shap_values, plot_shap
+
+from mother.errors import ExtrasDependencyImportError
+
+try:
+    from tabicl import TabICLClassifier, TabICLRegressor
+    from tabicl.shap import get_shap_values, plot_shap
+except ImportError as import_error:
+    raise ExtrasDependencyImportError("tabicl", import_error) from import_error
 
 from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils
@@ -317,8 +323,12 @@ class _TabICLExplainerMother(BaseEstimator):
         max_evals : int or None, default=None
             Number of model evaluations per sample allowed to estimate the
             SHAP values.  ``tabicl.shap`` recommends ``2 * n_features + 1``.
-            Forwarded to ``shap.Explainer.__call__`` via
-            :func:`tabicl.shap.get_shap_values`.
+            Forwarded to ``shap.Explainer`` via
+            :func:`tabicl.shap.get_shap_values`.  It only applies to the
+            sampling-based (permutation) algorithm that SHAP selects for more
+            than 10 features.  With 10 or fewer features SHAP computes exact
+            values, which takes ``2 ** n_features`` evaluations, so
+            ``max_evals`` is ignored and a warning is logged.
         **kwargs
             Additional keyword arguments forwarded to
             :func:`tabicl.shap.get_shap_values`.
@@ -331,16 +341,25 @@ class _TabICLExplainerMother(BaseEstimator):
         check_is_fitted(self)
 
         attribute_names = X.columns.tolist() if isinstance(X, pd.DataFrame) else None
+        X_values = X.values if isinstance(X, pd.DataFrame) else X
 
-        if max_evals is not None:
-            kwargs["max_evals"] = max_evals
+        def compute(**explainer_kwargs: Any) -> Any:
+            return get_shap_values(estimator=self, X_test=X_values, attribute_names=attribute_names, **explainer_kwargs)
 
-        self.shap_values_ = get_shap_values(
-            estimator=self,
-            X_test=X.values if isinstance(X, pd.DataFrame) else X,
-            attribute_names=attribute_names,
-            **kwargs,
-        )
+        if max_evals is None:
+            self.shap_values_ = compute(**kwargs)
+        else:
+            try:
+                self.shap_values_ = compute(max_evals=max_evals, **kwargs)
+            except TypeError as error:
+                # shap.Explainer picks the exact algorithm for 10 or fewer features. Its constructor has no
+                # max_evals, because it evaluates all 2 ** n_features coalitions anyway.
+                if "max_evals" not in str(error):
+                    raise
+                module_logger.warning(
+                    "max_evals=%s is ignored: SHAP computes exact values for this explainer.", max_evals
+                )
+                self.shap_values_ = compute(**kwargs)
         return self.shap_values_
 
     def plot_shap(self, kind: Union[str, Tuple[str, ...]] = "bar", shap_values: Optional[Any] = None) -> None:
@@ -756,7 +775,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
         quantiles: Optional[List[float]] = None,
         uncertainty_for_opt: bool = False,
         **kwargs,
-    ) -> Union[pd.DataFrame, pd.Series, tuple[pd.DataFrame, np.ndarray]]:
+    ) -> Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.ndarray]]:
         """
         Predict the target values and estimate uncertainty of given input.
         The uncertainty is measured by interquartile range for each sample.
@@ -767,12 +786,18 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
             quantiles : list = [.25, .5, .75]
                 List of quantiles to calculate the uncertainty.
             return_quantiles : bool
-                If True, return quantile values (default is False).
+                If True, return quantile values (default is False). Ignored if `uncertainty_for_opt=True`.
+            uncertainty_for_opt : bool
+                If True, return only the ``total_uncertainty`` values as a one-dimensional numpy array
+                (default is False).
 
         Returns:
-            Union[pd.DataFrame, tuple[pd.DataFrame, np.array]]:
+            Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.array]]:
+                - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the
+                  `'total_uncertainty'` values.
                 - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'mean_predictions': The mean predictions for each sample (mean of quantiles).
+                    - 'pred': The point prediction.
+                    - 'mean_predictions': Empty. TabICL has no separate ensemble mean.
                     - 'knowledge_uncertainty': None,
                     currently not supported for this method (included just for compatibility)
                     - 'data_uncertainty': None,
@@ -820,7 +845,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
 
         # If return_quantiles is True, also return the quantiles values as a numpy array
         if uncertainty_for_opt:
-            return output.loc[:, "total_uncertainty"]
+            return output["total_uncertainty"].to_numpy(dtype=float)
         if return_quantiles:
             return output, pred_res
 

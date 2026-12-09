@@ -1,6 +1,6 @@
 [project]
 name = "mother-ml"
-version = "3.7.13"
+version = "3.8.0"
 readme = "README.md"
 description = "A ML framework that takes care"
 requires-python = ">=3.12, <3.15"
