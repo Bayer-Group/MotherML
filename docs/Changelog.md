@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v3.9.0 (2026-12-09)
+
+### Bug Fixes
+
+- **fingerprints**: Accept include_chirality from settings files
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **fingerprints**: Apply Morgan generator options instead of dropping them
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **fingerprints**: Apply Morgan generator options instead of dropping…
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **fingerprints**: Default AtomPairFingerprints to RDKit's 2D distances
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **models**: Ignore max_evals in TabICL explain when SHAP is exact
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **models**: Leave mean_predictions empty for Lasso ARD uncertainty
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **models**: Leave mean_predictions empty for multi-target Random Forest
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+### Chores
+
+- **docs**: Restore main's docs fence checker and fix README explain example
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+### Documentation
+
+- **examples**: Use pred in multitask RF notebook and shorten RF tuning
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **uncertainty**: Clarify that only some regressors report mean_predictions
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **uncertainty**: Explain when mean_predictions is reported
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+- **uncertainty**: Simplify the README model table and drop layout exceptions
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+### Features
+
+- **fingerprints**: Forward generator options for the other RDKit fingerprints
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+### Testing
+
+- **pipeline**: Keep AtomPair pickling test on 3D distances
+  ([#181](https://github.com/Bayer-Group/MotherML/pull/181),
+  [`117dcd3`](https://github.com/Bayer-Group/MotherML/commit/117dcd39d12e7f748326810fbc5470dc9cf1c740))
+
+
 ## v3.8.0 (2026-12-07)
 
 ### Bug Fixes
