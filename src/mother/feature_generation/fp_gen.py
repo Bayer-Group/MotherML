@@ -6,6 +6,26 @@ from rdkit.Chem import rdFingerprintGenerator as rdFG
 module_logger: logging.Logger = logging.getLogger(__name__)
 
 
+def normalize_chirality_alias(parameters: typing.Dict[str, typing.Any]) -> typing.Dict[str, typing.Any]:
+    """
+    Rename ``include_chirality`` to RDKit's ``includeChirality`` in place and return the dict.
+
+    RDKit generators reject the snake_case name. If both names are given with different values, the
+    snake_case name wins only when it is ``False`` (``includeChirality`` is then the explicit one);
+    a ``True`` ``include_chirality`` that disagrees with ``includeChirality`` raises ``ValueError``,
+    as it does for the ``*Fingerprints`` transformers.
+    """
+    if "include_chirality" not in parameters:
+        return parameters
+    snake = parameters.pop("include_chirality")
+    camel = parameters.get("includeChirality")
+    if camel is None or camel == snake:
+        parameters["includeChirality"] = snake
+    elif snake:
+        raise ValueError(f"include_chirality and includeChirality disagree ({snake} vs {camel}). Pass only one.")
+    return parameters
+
+
 class FingerprintFactory:
     supported_types: typing.List[str] = list(rdFG.FPType.names.keys())
 
@@ -28,6 +48,9 @@ class FingerprintFactory:
         if "n_bits" in self.parameters:
             module_logger.debug("Renaming n_bits to fpSize")
             self.parameters["fpSize"] = self.parameters.pop("n_bits")
+
+        if fp_type != "RDKitFP":  # the RDKit path generator has no chirality option
+            normalize_chirality_alias(self.parameters)
 
         if "countSimulation" not in self.parameters:
             self.parameters["countSimulation"] = False

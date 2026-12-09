@@ -746,7 +746,16 @@ Starting with the 1.0.1 release line, model wrappers expose a more consistent pr
 | Regressors | `pred`, `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 | Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
 
-Uncertainty columns a model does not estimate are left empty. Classifier uncertainties are entropies in nats:
+Uncertainty columns a model does not estimate are left empty. `pred` is always the point prediction of `predict()`.
+`mean_predictions` is reported only when it is a separate quantity from `pred`, namely the mean of the distribution the
+uncertainty is computed from. `pred` is always the point prediction of `predict()`. For CatBoost with virtual ensembles,
+`mean_predictions` is the mean of the ensemble members, which differs from the full model's `pred`. For NODE, `pred` is the
+mode of the predictive distribution, and `mean_predictions` is the mean of the Monte Carlo samples (flow samples or dropout
+passes). Where `pred` already is that mean, the column stays empty. `LassoRegressorMother(uncertainty=True)` is one such
+case, because `pred` is the ARD posterior mean. Random Forest, TabPFN and TabICL report quantiles instead of a mean and a
+standard deviation, and their `total_uncertainty` is the interquartile range. `CatboostGaussianProcessRegressorMother` also
+leaves the column empty. This holds for one target and for several targets alike.
+Classifier uncertainties are entropies in nats:
 `data_uncertainty` is the mean entropy of the ensemble members, `total_uncertainty` the entropy of their mean
 prediction, and `knowledge_uncertainty` the difference.
 
