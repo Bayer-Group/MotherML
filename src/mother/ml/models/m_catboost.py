@@ -32,6 +32,7 @@ import copy
 import json
 import logging
 import re
+import warnings
 from functools import wraps
 from typing import Any, Callable, Optional, Union, cast
 
@@ -457,6 +458,7 @@ class _CatboostHyperParams(AbstractMotherPipeline):
     every CatBoost model that has it. Enable it only if that budget is available.
     Ordered boosting only works with symmetric trees. CatBoost rejects it for Depthwise and Lossguide trees, so
     ``boosting_type`` is sampled for SymmetricTree trials only and trials with another ``grow_policy`` use Plain.
+    If ``grow_policy`` is fixed to a non-symmetric policy, the flag has no effect and a ``UserWarning`` says so.
     The pairwise ranking losses (YetiRankPairwise, PairLogitPairwise) require Plain as well.
 
     Attributes
@@ -596,6 +598,14 @@ class _CatboostHyperParams(AbstractMotherPipeline):
 
         if suggested_params[prefix + "grow_policy"] != "SymmetricTree":
             suggested_params[prefix + "boosting_type"] = "Plain"
+            if self.tune_boosting_type and not self.tune_tree_structure_type:
+                warnings.warn(
+                    f"tune_boosting_type=True has no effect: grow_policy is fixed to "
+                    f"'{suggested_params[prefix + 'grow_policy']}' and Ordered boosting needs symmetric trees, "
+                    "so boosting_type stays 'Plain'. Pass tune_tree_structure_type=True to tune it with "
+                    "symmetric trees.",
+                    UserWarning,
+                )
         elif self.tune_boosting_type:
             suggested_params[prefix + "boosting_type"] = trial.suggest_categorical(
                 prefix + "boosting_type", ("Plain", "Ordered")

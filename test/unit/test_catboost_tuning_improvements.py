@@ -953,6 +953,34 @@ class TestGaussianProcessDepth:
         assert candidate.gp_params["max_depth"] == 3
 
 
+class TestBoostingFlagIgnoredWarning:
+    """tune_boosting_type has no effect with a fixed non-symmetric grow_policy; the user is warned, not stopped."""
+
+    def test_warns_when_fixed_lossguide_ignores_the_flag(self, X, y_binary):
+        model = CatboostClassifierMother(grow_policy="Lossguide", tune_boosting_type=True)
+        trial = optuna.create_study().ask()
+        with pytest.warns(UserWarning, match="tune_boosting_type=True has no effect"):
+            model.get_hyperparameter_space(X, y_binary, trial)
+        assert "boosting_type" not in trial.distributions
+        assert trial.params.get("boosting_type") is None
+
+    def test_no_warning_when_tree_structure_is_tuned(self, X, y_binary):
+        model = CatboostClassifierMother(
+            grow_policy="Lossguide", tune_tree_structure_type=True, tune_boosting_type=True
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model.get_hyperparameter_space(X, y_binary, optuna.create_study().ask())
+        assert not [w for w in caught if "tune_boosting_type" in str(w.message)]
+
+    def test_no_warning_for_symmetric_trees(self, X, y_binary):
+        model = CatboostClassifierMother(grow_policy="SymmetricTree", tune_boosting_type=True)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model.get_hyperparameter_space(X, y_binary, optuna.create_study().ask())
+        assert not [w for w in caught if "tune_boosting_type" in str(w.message)]
+
+
 class TestRankerStarts:
     """``CatboostRankerMother`` follows the same opt-in flags and starting configurations as the other models."""
 
