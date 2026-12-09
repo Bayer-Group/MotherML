@@ -335,8 +335,12 @@ class _TabICLExplainerMother(BaseEstimator):
         max_evals : int or None, default=None
             Number of model evaluations per sample allowed to estimate the
             SHAP values.  ``tabicl.shap`` recommends ``2 * n_features + 1``.
-            Forwarded to ``shap.Explainer.__call__`` via
-            :func:`tabicl.shap.get_shap_values`.
+            Forwarded to ``shap.Explainer`` via
+            :func:`tabicl.shap.get_shap_values`.  It only applies to the
+            sampling-based (permutation) algorithm that SHAP selects for more
+            than 10 features.  With 10 or fewer features SHAP computes exact
+            values, which takes ``2 ** n_features`` evaluations, so
+            ``max_evals`` is ignored and a warning is logged.
         **kwargs
             Additional keyword arguments forwarded to
             :func:`tabicl.shap.get_shap_values`.
@@ -349,16 +353,25 @@ class _TabICLExplainerMother(BaseEstimator):
         check_is_fitted(self)
 
         attribute_names = X.columns.tolist() if isinstance(X, pd.DataFrame) else None
+        X_values = X.values if isinstance(X, pd.DataFrame) else X
 
-        if max_evals is not None:
-            kwargs["max_evals"] = max_evals
+        def compute(**explainer_kwargs: Any) -> Any:
+            return get_shap_values(estimator=self, X_test=X_values, attribute_names=attribute_names, **explainer_kwargs)
 
-        self.shap_values_ = get_shap_values(
-            estimator=self,
-            X_test=X.values if isinstance(X, pd.DataFrame) else X,
-            attribute_names=attribute_names,
-            **kwargs,
-        )
+        if max_evals is None:
+            self.shap_values_ = compute(**kwargs)
+        else:
+            try:
+                self.shap_values_ = compute(max_evals=max_evals, **kwargs)
+            except TypeError as error:
+                # shap.Explainer picks the exact algorithm for 10 or fewer features. Its constructor has no
+                # max_evals, because it evaluates all 2 ** n_features coalitions anyway.
+                if "max_evals" not in str(error):
+                    raise
+                module_logger.warning(
+                    "max_evals=%s is ignored: SHAP computes exact values for this explainer.", max_evals
+                )
+                self.shap_values_ = compute(**kwargs)
         return self.shap_values_
 
     def plot_shap(self, kind: Union[str, Tuple[str, ...]] = "bar", shap_values: Optional[Any] = None) -> None:

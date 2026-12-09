@@ -136,9 +136,11 @@ def test_pipeline_pickling(pipeline_step, input_data, column_name, request):
 
 
 def test_pickled_model_raises_unexpectedly(mol_data, settings: MotherSettings):
-    # AtomPairFP does not return identical fingerprint...
+    # AtomPairFP is not identical across calls with 3D distances (use2D=False): each embeds a random conformer.
     settings.feature_generation.fingerprints = []
-    settings.feature_generation.fingerprints.append({"AtomPairFP": {"includeChirality": True, "maxDistance": 4}})
+    settings.feature_generation.fingerprints.append(
+        {"AtomPairFP": {"includeChirality": True, "maxDistance": 4, "use2D": False}}
+    )
     fg_conf: FeatureGenerationConfig = settings.feature_generation
     transformer_list = []
     for fp in fg_conf.fingerprints:
