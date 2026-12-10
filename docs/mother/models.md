@@ -829,72 +829,195 @@ output contains no predictions.
         print(ml.describe_model("RandomForestClassifierMother"))
         ```
 
-## Breaking Changes in v3.8.0+
+## Tuning CatBoost models
 
-### NODE multi-label columns
-Each label now has CatBoost's block, including a fit on one label: `target_<idx>_pred`, `target_<idx>_proba_0`,
-`target_<idx>_proba_1`, and its own `knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`. `proba_1` is
-the probability that the label is 1. The previous uncertainty columns were one sum over the labels.
+`MotherTuner` tunes a CatBoost model through `get_hyperparameter_space`. The first trial is `default_parameters()`.
+The configurations from `additional_default_parameters()` come next, and the sampler's own random trials after those.
 
-**Migration:** Read `target_<idx>_proba_1` for the probability that the label is 1, and
-`target_<idx>_knowledge_uncertainty` for that label. The old uncertainty column was the sum of those values.
+### Why the search space is built this way
 
-### Classifier schema: `mean_predictions` column removed
-Classifier `predict_uncertainty()` outputs no longer include `mean_predictions` (for several targets
-`target_<idx>_mean_predictions`), because an ensemble mean has no meaning for discrete classes; the class probabilities
-are in the `proba_<i>` columns. This applies to the CatBoost, Random Forest and NODE classifiers and to the generic
-fallback. Regressors keep the column.
+The default sampler is TPE. It draws random configurations until `n_startup_trials` trials have finished. Only then
+does it model which values led to good scores and sample from those regions. Three design choices follow from this.
 
-**Migration:** Read the class probabilities from `proba_<i>`. Code that drops the column with
-`df.drop(columns=["mean_predictions"], errors="ignore")` works with both the old and the new output.
+**Starting configurations.** TPE judges a categorical option, such as a loss function or a tree structure, by the
+trials that used it. If those trials are random configurations, a single unlucky draw (for example Focal loss with an
+extreme `alpha`) makes TPE avoid the whole option, even though a good configuration exists. Mother therefore enqueues
+one sensible configuration for every option that is switched on. Each start is the default configuration with only
+that option changed, so its score reflects the option and not the other settings.
 
-### `uncertainty_for_opt` return type: numpy array for all models
-`predict_uncertainty(uncertainty_for_opt=True)` now returns a one-dimensional float numpy array for every model and
-ensemble. Previously CatBoost, Random Forest, NODE, Lasso, the CV ensembles and the generic fallback returned a
-one-column DataFrame, while TabICL and TabPFN returned a Series. The array has no index or column name; it follows the
-row order of `X`. `uncertainty_for_opt=True` also takes precedence over `return_quantiles=True` for Random Forest,
-TabICL and TabPFN, so the result is always a single array.
+**Opt-in options.** Every option adds categories and conditional parameters, and each of them needs trials before TPE
+can judge it fairly. With a fixed trial budget, more options mean fewer trials per option. The `tune_*` flags are
+therefore off by default and the estimator keeps its own setting for each of them. Switch a flag on when the option
+is worth the part of the budget it uses.
 
-**Migration:** Use the result directly as an array. Wrap it as `pd.Series(result, index=X.index)` if an index is needed.
+!!! warning "Changed defaults"
 
-### Lasso (ARD) optimization score
-`LassoRegressorMother(uncertainty=True)` now returns the epistemic `knowledge_uncertainty` instead of the total
-predictive standard deviation for `uncertainty_for_opt=True`.
+    On `CatboostRegressorMother`, `CatboostClassifierMother` and `CatboostRankerMother`, `tune_tree_structure_type`
+    and `tune_loss_function` used to default to `True` and now default to `False`. Models that relied on the old
+    defaults no longer tune the tree structure or the loss function. Pass `True` to restore the previous search
+    space.
 
-**Migration:** Use `predict_uncertainty(X)["total_uncertainty"]` if the previous score is needed.
+**Data-dependent ranges.** A fixed range is wrong for either small or large tables. The learning rate that suits 100
+rows is not the one that suits 100,000, and a tree deeper than `log2(rows)` cannot fill its leaves. The ranges follow
+the number of rows and trees, as described below, so that trials are not spent on settings that are poor by
+construction. The same bounds are applied to the starting configurations. CatBoost's own defaults (such as
+`max_depth=6`) can lie outside the range on small data, and Optuna would warn about values outside the search space.
 
-### CatBoost multi-target regression
-`uncertainty_for_opt=True` still returns the maximum per-target `knowledge_uncertainty`. Those values are the standard
-deviation of the virtual ensembles above. The previous release used the spread of the boosting prefixes. The column
-name is unchanged.
+### Starts and the random phase
 
-### Optimization output of models without their own uncertainty
-`uncertainty_for_opt=True` used to be ignored by the generic fallback of `AbstractMotherPipeline`, which returned the
-full prediction table. Now:
+Each enqueued configuration is a finished trial. It counts towards `n_trials_optuna` and towards `n_startup_trials`,
+so it replaces one random start-up trial. With `n_startup_trials=12` and two starts, only 10 trials are random.
+To keep the random phase as long as before, raise both `n_startup_trials` and `n_trials_optuna` by
+`len(model.additional_default_parameters())`. Without that, the random phase is shorter by that many trials, and on a
+very small budget it can disappear.
 
-- Single-target classifiers without their own implementation (e.g. `LassoClassifierMother`) return the entropy of
-  `predict_proba` (`total_uncertainty`).
-- `RandomForestClassifierMother` has its own implementation and returns `knowledge_uncertainty` (for several targets
-  its maximum over the targets).
-- Models without any uncertainty estimate, e.g. `LassoRegressorMother(uncertainty=False)`, raise
-  `NotImplementedError`.
+### Which starts does the tuner use?
 
-**Migration:** Use a model with uncertainty support, or catch `NotImplementedError`.
+You do not have to pass anything. `MotherTuner.optimize` (and `mother_cv`, which hands its arguments to the tuner)
+asks the estimator for both the first trial and the extra starts. For a pipeline, the starts of all steps are
+collected with their `step__` prefixes. An estimator without `additional_default_parameters()` has no extra starts.
 
-### NODE flow heads: optimization score follows `knowledge_method`
-For flow heads with dropout, `uncertainty_for_opt=True` used to always return the BALSA-EMD score. It now returns the
-score selected by `knowledge_method`, the same as in the full output: BALD mutual information in nats by default. BALD
-is more expensive (see the `num_mc_samples` and `num_flow_samples` docs of `NODERegressor.predict_uncertainty`).
+| You pass to `optimize` / `mother_cv` | First trial | Extra starts |
+|---|---|---|
+| nothing | `estimator.default_parameters()` | `estimator.additional_default_parameters()` |
+| `additional_default_parameters=[...]` | `estimator.default_parameters()` | your list, instead of the estimator's |
+| `additional_default_parameters=[]` | `estimator.default_parameters()` | none |
+| `default_parameters={...}` | your dict | none |
+| `default_parameters={}` | none | none |
+| `hyperparameter_space_function=f` | `estimator.default_parameters()` | none |
+| `hyperparameter_space_function=f` and `additional_default_parameters=[...]` | `estimator.default_parameters()` | your list |
 
-**Migration:** Pass `knowledge_method="balsa_emd"` to keep the previous score.
+The estimator's starts are always variations of its own default trial inside its own search space, for example
+"the default with Depthwise trees". If you give your own `default_parameters` or your own search space, they may
+not fit, so the tuner leaves them out. You can still pass a list of starts yourself, which is then used as it is,
+without clamping. So the difference between passing and not passing `default_parameters` is only where the first
+trial comes from, but passing it also turns off the estimator's extra starts.
 
-### `mother_cv`: optimization output rejected, probabilities aligned across folds
-`mother_cv` raises `ValueError` for `uncertainty_for_opt=True` (also as a pipeline step parameter such as
-`ml_model__uncertainty_for_opt`), because that output contains no predictions. Its `proba_<i>` columns now refer to the
-classes of the complete target in every fold; a class a fold was not trained on gets probability 0.
+Every start that is used is a finished trial. It counts towards `n_trials_optuna` and `n_startup_trials`, as
+described above.
 
-**Migration:** Call `predict_uncertainty(X, uncertainty_for_opt=True)` on the fitted estimators, e.g. from
-`mother_cv(..., return_estimators=True)`.
+### What is tuned by default
+
+With every `tune_*` flag left at `False`, the estimator keeps its own tree structure, boosting type and loss, and
+does not tune the bootstrap level (`subsample`, `bagging_temperature`). Optuna always samples `bootstrap_type`,
+`learning_rate`, `random_strength` and the tree depth (or the leaf count for Lossguide trees).
+`learning_rate` is drawn on a log scale around the rate
+CatBoost would choose for this number of rows and trees. That automatic rate is
+`min(exp(A·ln(n) + B) · (iterations / 1000)^C, 0.5)`, the CPU fit CatBoost uses when `learning_rate` is left
+unset and there is no validation set (Logloss for binary classification, MultiClass for multiclass, RMSE for
+regression and ranking). The lower end of the search is that rate divided by 10, and never below `0.0001`.
+On at most 200 rows it is held down to a floor that equals `0.0001` at 1,000 trees and rises when there are
+fewer trees, so a small table can try a slower rate than CatBoost's point estimate. The upper end stays `0.5`,
+the cap CatBoost puts on its automatic learning rate.
+Mother's default `0.03` is always inside the interval. A data set of a few thousand rows at the default 1,000
+trees keeps the lower end above `0.001`.
+
+`max_depth` follows the number of rows: the upper end is the depth whose `2**depth` is closest to that number, and
+the lower end is `1`. On 32 rows the depth range is `[1, 5]`.
+
+`CatboostGaussianProcessRegressorMother` does not use the flags. Posterior sampling fixes the tree structure,
+boosting type, loss and bootstrap. It tunes `learning_rate` on the same log-scale range as the other CatBoost
+models. The constructor and the first tuning trial still use `learning_rate=0.1`. It also tunes `max_depth`,
+`prior_iterations`, `sigma`, `delta` and `random_score_type`. Its depth uses the same row-count rule, capped at 10,
+because each tree stores `2**max_depth` leaves for every posterior sample.
+
+### Opt-in branches
+
+The flags add branches to the search space. All of them default to `False`.
+
+| Flag | Adds to the search space | Starting configurations |
+|---|---|---|
+| `tune_tree_structure_type` | `grow_policy` (SymmetricTree, Depthwise, Lossguide) | Depthwise; Lossguide with `max_leaves=31` |
+| `tune_boosting_type` | `boosting_type` (Plain, Ordered), for symmetric trees. **Slow, see below.** | Ordered, with `grow_policy="SymmetricTree"` |
+| `tune_bootstrap_level` | `subsample` (Bernoulli), `bagging_temperature` (Bayesian) | Bayesian, `bagging_temperature=1`; Bernoulli, `subsample=0.66` |
+| `tune_loss_function` | the loss and its settings | binary classifier: Focal with `alpha=0.5`, `gamma=2`; regressor: MAE and LogCosh; ranker: PairLogit and YetiRank in NDCG mode |
+
+The loss starts cover the losses whose offer does not depend on the target. Tweedie (only offered when all targets
+are non-negative) and the ranker's QueryRMSE and QuerySoftMax (chosen by the target) therefore get no start.
+`CatboostRankerMother` follows the same flags. With `tune_pairwise_type=True`, which needs `tune_tree_structure_type`
+and `tune_boosting_type` to stay `False`, YetiRankPairwise and PairLogitPairwise get a start as well. With `top` set
+the base loss is fixed to YetiRank, so only YetiRankPairwise is added.
+
+The ranker's first trial is its own loss. Without `top` that is YetiRank in `Classic` mode, with `top` it is YetiRank
+in `NDCG` mode with CatBoost's own settings `dcg_denominator=LogPosition` and `dcg_type=Base`. The starts above are
+the other losses.
+
+A fixed `grow_policy="Lossguide"` still samples `max_leaves`. The default trial records that policy and CatBoost's
+default of 31 leaves, so the leaf count is clamped with the other starts. A fixed Focal or Tweedie loss with
+`tune_loss_function=True` keeps the loss and tunes its settings. With `tune_loss_function=True` and no
+`loss_function`, Optuna chooses the loss and its settings (binary classifier: Logloss or Focal; regressor: RMSE,
+MAE, LogCosh or, for non-negative targets, Tweedie). Passing `"Focal"` or `"Tweedie"` keeps that loss and only
+tunes its settings. Other losses, and losses that already contain settings such as
+`"Focal:focal_alpha=0.5;focal_gamma=2"`, raise `ConfigurationError`. Pass those with `tune_loss_function=False`.
+
+The ranker follows the same rules. Every ranker trial builds its loss from `base_loss`, `mode`, `dcg_denominator` and
+`dcg_type`, and only `top` and `max_pairs` survive, so the only loss that can be tuned without discarding a setting
+is the default, YetiRank. With `tune_loss_function=True`, do not pass `loss_function`, or pass `"YetiRank"` (also
+`"YetiRank:mode=Classic"`, or `"YetiRank:mode=NDCG;top=k"` with `top`). Optuna then chooses the loss family
+(YetiRank, PairLogit, QueryRMSE or QuerySoftMax, and the pairwise losses with `tune_pairwise_type=True`) and its
+settings. Any other loss, such as `"PairLogit"`, `"QueryRMSE"`, `"YetiRankPairwise"` or a YetiRank with other
+settings, raises `ConfigurationError`, because the first trial would silently replace it. Pass it with
+`tune_loss_function=False` to train with it.
+
+As for the regressor and the classifier, the loss that tuning started from is stored as `loss_function_before_tuning`
+next to the sampled `loss_function`. A tuned ranker can therefore be cloned and tuned again. Setting a new
+`loss_function` clears it.
+
+### `tune_boosting_type` is the expensive flag
+
+!!! warning "Ordered boosting makes every trial that uses it several times slower"
+
+    The other flags change what is searched at about the same cost per trial. `tune_boosting_type` changes the
+    cost. Switching it on can make a tuning run, and with nested cross-validation every outer fold, several times
+    slower, for every CatBoost model that has the flag.
+
+Ordered boosting is CatBoost's scheme against prediction shift. It computes the gradient of every object with models
+that have not seen that object. CatBoost documents it as giving better quality, usually on small data sets, at the
+price that it "may slow down the training". It has to maintain several supporting models while it trains.
+
+- **Cost.** In a test with 300 trees of depth 6 and 50 features, an Ordered fit took about 3.5 to 4 times as long
+  as a Plain fit, from 1,000 to 50,000 rows. The factor depends on your data and the number of threads, so time one
+  Ordered fit before you enable the flag.
+- **Effect on tuning.** The Ordered start always runs one such trial. In the random phase about half of the trials
+  with symmetric trees draw Ordered, and TPE can keep choosing it if it scores well.
+- **Symmetric trees only.** CatBoost rejects Ordered boosting for Depthwise and Lossguide trees. Mother therefore
+  samples `boosting_type` only for SymmetricTree trials and trains the other trials with Plain. With
+  `tune_tree_structure_type=True`, only the trials that draw SymmetricTree can be Ordered. If you fix
+  `grow_policy` to Depthwise or Lossguide, the flag adds no start.
+- **Not for the pairwise ranking losses.** YetiRankPairwise and PairLogitPairwise require Plain. This is why
+  `CatboostRankerMother` switches `tune_pairwise_type` off when `tune_boosting_type` is on.
+- **Default.** CatBoost itself uses Plain by default, and so does Mother, so Ordered boosting only runs when you ask
+  for it. `CatboostGaussianProcessRegressorMother` has no `tune_*` flags and never tunes the boosting type.
+
+Switch the flag on when the data set is small and the extra time is available. Otherwise compare Ordered boosting
+once, outside the tuning run, and set `boosting_type="Ordered"` on the model if it helps.
+
+### Bounds on the first trials
+
+CatBoost's own defaults (`max_depth=6`, Lossguide `max_leaves=31`) can lie outside the range Optuna is allowed to
+sample. `MotherTuner` clamps `max_depth` and `max_leaves` of the estimator-derived default trial and of
+`additional_default_parameters()` into the range that model samples on the rows it is given. On 32 rows a default
+depth of 6 becomes 5, and 31 Lossguide leaves become 17. In a pipeline, `step__max_depth` is clamped to that
+step's range. This includes a CatBoost model wrapped by `MotherTransformedTargetRegressor`.
+
+Configurations you pass yourself as `default_parameters` or `additional_default_parameters` are not clamped. They
+may belong to a search space you defined. Passing either of them, or your own `hyperparameter_space_function`,
+also turns off the estimator's extra starts.
+
+`mother_cv` forwards these arguments to the tuner and does not resolve them before the loop. Each outer-fold
+training set is tuned on its own, so the depth and leaf bounds follow that fold.
+
+### NODE
+
+NODE uses the same starting configurations. With `tune_head=True` (the default) the first trial uses the subset
+head, and further starts cover the mlp and linear heads. A fixed `head_type="flow"` with `tune_head=False` adds
+one start for every flow type other than the estimator's own `flow_type`, five in total.
+
+Unlike the CatBoost starts, the head starts exist with the default settings, so they are always enqueued. Two starts
+for `tune_head=True` and five for a fixed flow head each count as a finished trial. They shorten the random phase
+as described above, so raise `n_startup_trials` and `n_trials_optuna` by that number to keep it as long as before.
+
+See `examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb` for a walk-through.
 
 ## Using Lasso with Hyperparameter Tuning
 
@@ -905,6 +1028,12 @@ To provide your own model and make this step as easy as possible, we provide the
 ::: mother.ml.core.AbstractMotherPipeline
 
 Your own model just has to inherit from that class and implement the required functions that provide the hyperparameters you want to tune. For example, see the implementation of the Lasso model. Since lasso basically has one parameter to be tuned, the implementation is fairly easy.
+
+The method `additional_default_parameters` is optional. It returns further complete starting configurations for the
+optional branches of your search space, one per branch, and `MotherTuner` runs them after `default_parameters`. A
+model that does not define it, or inherits the default, gets no extra starts and is tuned as before. This also holds
+for plain estimators that only implement `get_hyperparameter_space` and `default_parameters`. See
+[Why the search space is built this way](#why-the-search-space-is-built-this-way) for when starts help.
 
 ~~~python title="Lasso with Hyperparameter Tuning"
 --8<-- "src/mother/ml/models/m_lasso.py"

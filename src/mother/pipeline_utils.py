@@ -893,8 +893,10 @@ def mother_cv(
         the default parameters to be passed to the tuner
     additional_default_parameters
         optional list of additional starting parameter configurations to pass to the tuner.
-        If None, the tuner derives them from the estimator, but only when neither
-        default_parameters nor a custom hyperparameter_space_function is given
+        If None, the tuner derives them from estimator.additional_default_parameters(), but only when
+        neither default_parameters nor a custom hyperparameter_space_function is given (estimator-derived
+        starts lie in the estimator's own search space and may not fit a custom one). A list you pass is used
+        as given; an empty list runs no extra starts
     prediction_prefix
         the prefix added to the column names of the model predictions
     return_estimators:

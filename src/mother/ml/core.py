@@ -41,7 +41,8 @@ class AbstractMotherPipeline(ABC):
         return {}
 
     def additional_default_parameters(self, prefix: str = "") -> list[dict]:
-        """Extra starting configurations that MotherTuner enqueues after ``default_parameters``.
+        """
+        Extra starting configurations that MotherTuner enqueues after ``default_parameters``.
 
         Models return one complete configuration (``default_parameters`` plus overrides) for each option of an
         optional search-space branch, so that TPE judges every branch by a sensible configuration instead of by
@@ -244,7 +245,7 @@ class _SklComposeWithHyperparameterRooting(AbstractMotherPipeline):
         return self._dict_concatenation_on_pipelinestep_method_with_prefix("default_parameters", {}, prefix=prefix)
 
     def additional_default_parameters(self, prefix: str = "") -> list[dict]:
-        """Complete each step's extra starting configuration with the defaults of the whole pipeline."""
+        # Every extra configuration of a step is completed with the defaults of all other steps
         base_parameters = self.default_parameters(prefix=prefix)
         out = []
         for step_ in getattr(self, self.iterative_steps):

@@ -115,7 +115,7 @@ def test_classifier_bootstrap_level_tuning_with_loss_tuning(
 ):
     X, _ = data
     y = pd.Series(np.arange(len(X)) % 2)
-    model = CatboostClassifierMother(tune_bootstrap_level=True, tune_tree_structure_type=False)
+    model = CatboostClassifierMother(tune_bootstrap_level=True, tune_tree_structure_type=False, tune_loss_function=True)
     trial = FixedTrial(
         {
             "bootstrap_type": bootstrap_type,

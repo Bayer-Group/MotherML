@@ -400,7 +400,9 @@ class MotherTransformedTargetRegressor(TransformedTargetRegressor, AbstractMothe
             )
 
     def additional_default_parameters(self, prefix: str = "") -> list[dict]:
-        """Return the wrapped regressor's extra starting configurations, with the ``regressor__`` prefix."""
+        """
+        Get the extra starting configurations of the underlying regressor, passing the prefix argument through.
+        """
         if hasattr(self.regressor, "additional_default_parameters"):
             return self.regressor.additional_default_parameters(prefix + "regressor__")
         return []

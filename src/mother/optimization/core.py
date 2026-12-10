@@ -236,6 +236,7 @@ class MotherTuner:
         ranking_groups: typing.Optional[np.ndarray] = None,
         fit_kwargs: typing.Optional[dict] = None,
         _groups_as_cross_val_args: bool = True,
+        additional_default_parameters: typing.Optional[typing.List[dict]] = None,
     ) -> Pipeline:
         """
         Takes an estimator as input and optimizes the hyperparameters according to
@@ -249,12 +250,17 @@ class MotherTuner:
         hyperparameter_space_function: an optuna compatible function that generates a hyperparameter dict
             defaults to None. If None, the function will be derived from the estimator
         default_parameters: a dict that defines default parameters that are evaluated before tuning
-            If None, the function will be derived from the estimator.
+            If None, the function will be derived from the estimator. Passing a dict also switches off the
+            estimator-derived ``additional_default_parameters``, because those are variations of the estimator's
+            own default parameters.
         additional_default_parameters: a list of dicts with further starting configurations that are evaluated
             after default_parameters, in the given order. If None, they are derived from the estimator
-            (``additional_default_parameters()``, e.g. one start per optional architecture, embedding, or loss),
-            but only when default_parameters is None and the estimator's own search space is tuned.
-            Like default_parameters, they count towards n_trials_optuna and towards the sampler's n_startup_trials.
+            (``additional_default_parameters()``, e.g. one start per optional CatBoost tree structure or loss),
+            but only when default_parameters is None and the estimator's own search space is tuned
+            (hyperparameter_space_function is None or the estimator's get_hyperparameter_space). A list you pass
+            is used as given instead (not clamped, also with a custom search space); an empty list runs no extra
+            starts. Like default_parameters, they count towards n_trials_optuna and towards the sampler's
+            n_startup_trials.
         groups: groups used to generate grouped cross validation splits
         ranking_groups: groups, passed as "group_id" to the estimator, used for ranking models
         fit_kwargs: additional keyword arguments passed to the fit method of the estimator
@@ -333,6 +339,9 @@ class MotherTuner:
 
         module_logger.info("Running hyperparameter optimization with %d trials", self.n_trials_optuna)
 
+        # Resolved first: user-given defaults or a custom search space switch off the estimator-derived starts
+        starts_are_derived = additional_default_parameters is None
+        defaults_are_derived = default_parameters is None
         additional_default_parameters = mother_utils.get_additional_default_parameters(
             params=additional_default_parameters,
             default_parameters=default_parameters,
@@ -343,6 +352,20 @@ class MotherTuner:
             params=default_parameters,
             estimator=estimator,
         )
+        # Clamp estimator-derived configurations to the data-dependent bounds of the estimator's own search space
+        # (e.g. CatBoost's max_depth=6 on small data) to prevent out-of-range Optuna warnings. Caller-provided
+        # configurations are kept as given: they may target a custom search space whose bounds differ from the
+        # built-in ones. Derived starts only exist for the estimator's own search space.
+        if starts_are_derived:
+            additional_default_parameters = utils.clamp_starting_configs_to_bounds(
+                additional_default_parameters, estimator, X, y
+            )
+        if (
+            defaults_are_derived
+            and default_parameters
+            and mother_utils.uses_own_search_space(hyperparameter_space_function, estimator)
+        ):
+            [default_parameters] = utils.clamp_starting_configs_to_bounds([default_parameters], estimator, X, y)
         if default_parameters != {}:
             module_logger.debug(
                 "Enqueuing default parameters as first trial: \n %s",
