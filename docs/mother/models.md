@@ -313,6 +313,31 @@ To keep the random phase as long as before, raise both `n_startup_trials` and `n
 `len(model.additional_default_parameters())`. Without that, the random phase is shorter by that many trials, and on a
 very small budget it can disappear.
 
+### Which starts does the tuner use?
+
+You do not have to pass anything. `MotherTuner.optimize` (and `mother_cv`, which hands its arguments to the tuner)
+asks the estimator for both the first trial and the extra starts. For a pipeline, the starts of all steps are
+collected with their `step__` prefixes. An estimator without `additional_default_parameters()` has no extra starts.
+
+| You pass to `optimize` / `mother_cv` | First trial | Extra starts |
+|---|---|---|
+| nothing | `estimator.default_parameters()` | `estimator.additional_default_parameters()` |
+| `additional_default_parameters=[...]` | `estimator.default_parameters()` | your list, instead of the estimator's |
+| `additional_default_parameters=[]` | `estimator.default_parameters()` | none |
+| `default_parameters={...}` | your dict | none |
+| `default_parameters={}` | none | none |
+| `hyperparameter_space_function=f` | `estimator.default_parameters()` | none |
+| `hyperparameter_space_function=f` and `additional_default_parameters=[...]` | `estimator.default_parameters()` | your list |
+
+The estimator's starts are always variations of its own default trial inside its own search space, for example
+"the default with Depthwise trees". If you give your own `default_parameters` or your own search space, they may
+not fit, so the tuner leaves them out. You can still pass a list of starts yourself, which is then used as it is,
+without clamping. So the difference between passing and not passing `default_parameters` is only where the first
+trial comes from, but passing it also turns off the estimator's extra starts.
+
+Every start that is used is a finished trial. It counts towards `n_trials_optuna` and `n_startup_trials`, as
+described above.
+
 ### What is tuned by default
 
 With every `tune_*` flag left at `False`, the estimator keeps its own tree structure, boosting type and loss, and

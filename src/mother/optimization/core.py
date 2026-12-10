@@ -249,13 +249,17 @@ class MotherTuner:
         hyperparameter_space_function: an optuna compatible function that generates a hyperparameter dict
             defaults to None. If None, the function will be derived from the estimator
         default_parameters: a dict that defines default parameters that are evaluated before tuning
-            If None, the function will be derived from the estimator.
+            If None, the function will be derived from the estimator. Passing a dict also switches off the
+            estimator-derived ``additional_default_parameters``, because those are variations of the estimator's
+            own default parameters.
         additional_default_parameters: a list of dicts with further starting configurations that are evaluated
             after default_parameters, in the given order. If None, they are derived from the estimator
             (``additional_default_parameters()``, e.g. one start per optional CatBoost tree structure or loss),
             but only when default_parameters is None and the estimator's own search space is tuned
-            (hyperparameter_space_function is None or the estimator's get_hyperparameter_space). Like
-            default_parameters, they count towards n_trials_optuna and towards the sampler's n_startup_trials.
+            (hyperparameter_space_function is None or the estimator's get_hyperparameter_space). A list you pass
+            is used as given instead (not clamped, also with a custom search space); an empty list runs no extra
+            starts. Like default_parameters, they count towards n_trials_optuna and towards the sampler's
+            n_startup_trials.
         groups: groups used to generate grouped cross validation splits
         ranking_groups: groups, passed as "group_id" to the estimator, used for ranking models
         fit_kwargs: additional keyword arguments passed to the fit method of the estimator
