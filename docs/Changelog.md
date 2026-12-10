@@ -7,6 +7,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.0.0 (2026-12-10)
+
+### Bug Fixes
+
+- **cv**: Let tuner resolve additional starting configs in mother_cv
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Clamp CatBoost starts by the estimator they belong to
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Clamp starting configurations to data-dependent search bounds
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Clamp the estimator's default trial to the search bounds
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Correct imports and GP parameter detection
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Keep search-space starts consistent across tuning paths
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Keep the state before tuning through pickling and retuning
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Keep tuned CatBoost estimators reusable and starts complete
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Mark fixed Lossguide policy in CatBoost default parameters
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Normalize explicit None to default loss function
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Only clamp estimator-derived starting configurations
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Scale the CatBoost learning-rate range with rows and trees
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+### Documentation
+
+- **examples**: Explain why tune_boosting_type is the expensive flag
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **examples**: Skip NODE example when the node extra is missing
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **readme**: Keep a single link to the tuning section (#NNN)
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Describe the CatBoost and NODE search spaces (#NNN)
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Explain which starts MotherTuner uses
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+### Features
+
+- **cv**: Forward starting configurations through nested cross-validation
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Align the CatBoost ranker with the opt-in search space
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Enhance CatBoost hyperparameter tuning with loss function validation and improved
+  defaults ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Enhance CatBoost hyperparameter tuning with loss functi…
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Opt-in CatBoost branches, starts for CatBoost and NODE
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Warn when tune_boosting_type cannot take effect
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+### Refactoring
+
+- **cv**: Use additional_default_parameters parameter name for tuner
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+### Testing
+
+- **tuning**: Cover the GP default trial depth on small data
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+- **tuning**: Cover wrapped CatBoost starts in a rooted pipeline
+  ([#169](https://github.com/Bayer-Group/MotherML/pull/169),
+  [`8d68ea1`](https://github.com/Bayer-Group/MotherML/commit/8d68ea1a4e767fa6a4e3d5ad24bbd7c5d7e3eecf))
+
+
 ## v3.9.0 (2026-12-09)
 
 ### Bug Fixes
