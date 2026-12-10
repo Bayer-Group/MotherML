@@ -803,6 +803,7 @@ def mother_cv(
     tuner: MotherTuner,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    additional_default_parameters: Optional[list[dict]] = None,
     groups: Optional[pd.DataFrame] = None,
     prediction_prefix: str = "pred_",
     return_estimators: Literal[False] = False,
@@ -821,6 +822,7 @@ def mother_cv(
     tuner: MotherTuner,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    additional_default_parameters: Optional[list[dict]] = None,
     groups: Optional[pd.DataFrame] = None,
     prediction_prefix: str = "pred_",
     return_estimators: Literal[True],
@@ -839,6 +841,7 @@ def mother_cv(
     tuner: Optional[MotherTuner] = None,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    additional_default_parameters: Optional[list[dict]] = None,
     prediction_prefix: str = "pred_",
     return_estimators: bool = False,
     **kwargs: Any,
@@ -873,6 +876,12 @@ def mother_cv(
         the hyperparameter function to be passed to the tuner
     default_parameters
         the default parameters to be passed to the tuner
+    additional_default_parameters
+        optional list of additional starting parameter configurations to pass to the tuner.
+        If None, the tuner derives them from estimator.additional_default_parameters(), but only when
+        neither default_parameters nor a custom hyperparameter_space_function is given (estimator-derived
+        starts lie in the estimator's own search space and may not fit a custom one). A list you pass is used
+        as given; an empty list runs no extra starts
     prediction_prefix
         the prefix added to the column names of the model predictions
     return_estimators:
@@ -953,10 +962,11 @@ def mother_cv(
                 X=X.iloc[train_idx],
                 y=y.iloc[train_idx],
                 cross_validation=inner_cv,
-                hyperparameter_space_function=mother_utils.get_hyperparameter_space_function(
-                    func=hyperparameter_space_function, estimator=estimator
-                ),
-                default_parameters=mother_utils.get_default_parameters(params=default_parameters, estimator=estimator),
+                # Forwarded unresolved: optimize resolves both and only adds the estimator's extra starting
+                # configurations when the caller passed neither defaults nor a custom search space
+                hyperparameter_space_function=hyperparameter_space_function,
+                default_parameters=default_parameters,
+                additional_default_parameters=additional_default_parameters,
                 groups=cv_groups.to_numpy() if cv_groups is not None else None,
             )
         else:

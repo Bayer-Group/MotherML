@@ -40,6 +40,16 @@ class AbstractMotherPipeline(ABC):
     def default_parameters(self, prefix: str = "") -> dict:
         return {}
 
+    def additional_default_parameters(self, prefix: str = "") -> list[dict]:
+        """
+        Extra starting configurations that MotherTuner enqueues after ``default_parameters``.
+
+        Models return one complete configuration (``default_parameters`` plus overrides) for each option of an
+        optional search-space branch, so that TPE judges every branch by a sensible configuration instead of by
+        random samples only. The default is no extra configuration.
+        """
+        return []
+
     def get_all_params(self) -> dict:
         if hasattr(super, "get_all_params"):
             return super.get_all_params()  # type: ignore
@@ -201,10 +211,11 @@ class _SklComposeWithHyperparameterRooting(AbstractMotherPipeline):
     specified method. If the method exists, it is called with the provided arguments, and the results are concatenated
     into a single dictionary with prefixed keys to avoid naming conflicts.
 
-    The class also defines two public methods: get_hyperparameter_space and default_parameters. These methods utilize
+    The class also defines the public methods get_hyperparameter_space and default_parameters. These methods utilize
     _dict_concatenation_on_pipelinestep_method_with_prefix to gather and concatenate the results from the corresponding
-    methods of each step object. This allows for the seamless integration and management of hyperparameters across
-    different steps of a pipeline or column transformer.
+    methods of each step object. additional_default_parameters collects the extra starting configurations of all
+    steps, each completed with the default parameters of the whole pipeline. This allows for the seamless integration
+    and management of hyperparameters across different steps of a pipeline or column transformer.
     """
 
     # name of the attribute that contains the steps (different for Pipeline, and
@@ -232,6 +243,17 @@ class _SklComposeWithHyperparameterRooting(AbstractMotherPipeline):
 
     def default_parameters(self, prefix: str = "") -> dict:
         return self._dict_concatenation_on_pipelinestep_method_with_prefix("default_parameters", {}, prefix=prefix)
+
+    def additional_default_parameters(self, prefix: str = "") -> list[dict]:
+        # Every extra configuration of a step is completed with the defaults of all other steps
+        base_parameters = self.default_parameters(prefix=prefix)
+        out = []
+        for step_ in getattr(self, self.iterative_steps):
+            stepname, obj = (step_[0], step_[1]) if len(step_) > 2 else step_
+            if hasattr(obj, "additional_default_parameters"):
+                for parameters in obj.additional_default_parameters(prefix=prefix + stepname + "__"):
+                    out.append({**base_parameters, **parameters})
+        return out
 
 
 class PipelineWithHyperparameterRooting(skl_pipe.Pipeline, _SklComposeWithHyperparameterRooting):

@@ -485,6 +485,12 @@ Mother models and is collected automatically through `PipelineWithHyperparameter
 For examples, on how to customize the hyperparameter optimization, or define hyperparameters for your own
 models, see the [example notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/01_custom_hyperparameter_optimization.ipynb).
 
+CatBoost and NODE add optional search-space branches and enqueued starting configurations. The first trials are
+kept inside the data-dependent tree-size bounds, including inside nested cross-validation. See
+[Tuning CatBoost models](https://github.com/Bayer-Group/MotherML/blob/main/docs/mother/models.md#tuning-catboost-models)
+and the
+[CatBoost search-space notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb).
+
 ### ✨ Explainability
 
 TabICL models provide SHAP values directly (with the `tabicl` extra):

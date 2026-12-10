@@ -26,6 +26,7 @@ import mother.optimization as opt
 from mother.ml.models.m_catboost import (
     CatboostGaussianProcessRegressorMother,
     CatboostRegressorMother,
+    _catboost_learning_rate_bounds,
 )
 
 
@@ -385,7 +386,7 @@ class TestCatboostModels(unittest.TestCase):
         model = CatboostGaussianProcessRegressorMother()
         params = model.get_params()
         defaults = model.default_parameters()
-        tuned = {"learning_rate", "prior_iterations", "sigma", "delta", "random_score_type"}
+        tuned = {"learning_rate", "max_depth", "prior_iterations", "sigma", "delta", "random_score_type"}
         for name, value in expected.items():
             self.assertEqual(params[name], value, name)
             if name in tuned:
@@ -444,16 +445,21 @@ class TestCatboostModels(unittest.TestCase):
             self.assertLessEqual(distribution.low, distribution.high)
 
     def test_CatboostGaussianProcessRegressorMother_search_space_only_tunes_used_parameters(self) -> None:
-        """Test the GP search space: no bootstrap, tree structure, samples or depth, and valid ranges."""
+        """Test the GP search space: no bootstrap, tree structure or samples, and valid ranges."""
         trial = optuna.create_study().ask()
         space = CatboostGaussianProcessRegressorMother().get_hyperparameter_space(self.X, self.y_regression, trial)
 
-        tuned_parameters = {"learning_rate", "prior_iterations", "sigma", "delta", "random_score_type"}
+        tuned_parameters = {"learning_rate", "max_depth", "prior_iterations", "sigma", "delta", "random_score_type"}
         self.assertEqual(set(trial.params), tuned_parameters)
         self.assertEqual(set(space), tuned_parameters)
-        self.assertEqual(
-            (trial.distributions["learning_rate"].low, trial.distributions["learning_rate"].high), (0.01, 0.3)
-        )
+        learning_rate_low, learning_rate_high = _catboost_learning_rate_bounds(len(self.X), 1000, "regression")
+        learning_rate = trial.distributions["learning_rate"]
+        self.assertTrue(learning_rate.log)
+        self.assertAlmostEqual(learning_rate.low, learning_rate_low)
+        self.assertAlmostEqual(learning_rate.high, learning_rate_high)
+        # The GP default of 0.1 and Mother's CatBoost default of 0.03 both have to be valid trials
+        self.assertLessEqual(learning_rate.low, 0.03)
+        self.assertGreaterEqual(learning_rate.high, 0.1)
         self.assertEqual((trial.distributions["sigma"].low, trial.distributions["sigma"].high), (0.02, 0.5))
         self.assertEqual(
             set(trial.distributions["random_score_type"].choices), {"Gumbel", "NormalWithModelSizeDecrease"}
@@ -475,9 +481,10 @@ class TestCatboostModels(unittest.TestCase):
             trial = study.ask()
             candidate = clone(model).set_params(**model.get_hyperparameter_space(self.X, self.y_regression, trial))
             self.assertEqual(
-                {name: candidate.get_params()[name] for name in ("samples", "max_depth", "random_strength")},
-                {"samples": 3, "max_depth": 4, "random_strength": 0.05},
+                {name: candidate.get_params()[name] for name in ("samples", "random_strength")},
+                {"samples": 3, "random_strength": 0.05},
             )
+            self.assertEqual(candidate.gp_params["max_depth"], trial.params["max_depth"])
             candidate.fit(self.X, self.y_regression)
             self.assertEqual(len(candidate.posterior_tree_ranges_), 3)
 
