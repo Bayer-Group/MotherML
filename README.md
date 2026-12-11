@@ -5,7 +5,7 @@ Mother is a machine-learning framework for predicting properties of mainly chemi
 - 🔬 **SMILES** preprocessing and standardisation
 - 💾 Generation of **feature vectors** from molecules: RDKit descriptors, Morgan, MACCS and other RDKit fingerprints, and pretrained CheMeleon embeddings
 - 📈 Grouping and cross-validation based on chemical similarity, scaffolds or time
-- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN and TabICL, NODE neural networks, and TabM, plus feature selection
+- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN, TabICL and NVIDIA Kumo, NODE neural networks, and TabM, plus feature selection
 - 🎯 A common **uncertainty** interface (`predict_uncertainty`) across model backends
 - 🚴 Cross-validation and hyperparameter optimisation of complete pipelines with Optuna
 - 🌀 Handling of gene expression data from transcriptomics experiments, including different normalisation techniques
@@ -25,7 +25,7 @@ Mother keeps the parts of a molecular ML workflow connected without requiring yo
 - **Exchange compatible transformers and estimators.** Preprocessing, molecular feature generation, feature selection, cross-validation grouping, and models follow scikit-learn's estimator and transformer interfaces. Mother components work in `Pipeline`, `ColumnTransformer`, and `FeatureUnion`, and can be combined with your own scikit-learn components.
 - **Use consistent, analysis-ready outputs.** Components preserve pandas-friendly tabular data where appropriate. `predict_uncertainty(...)` exposes a common prediction and uncertainty schema across model backends, while `mother_cv(...)` returns fold-level predictions together with evaluation metadata for straightforward comparison and downstream analysis.
 - **Evaluate chemical models more realistically.** Chemistry-aware grouping, including Tanimoto-similarity and Murcko-scaffold groups, makes it practical to use group-aware splits that better test generalisation to dissimilar compounds.
-- **Choose models without rewriting the workflow.** The model registry discovers integrated model wrappers and presents a common interface for CatBoost, random forest, lasso, TabPFN, TabICL and NODE (when their extras are installed), and compatible custom models.
+- **Choose models without rewriting the workflow.** The model registry discovers integrated model wrappers and presents a common interface for CatBoost, random forest, lasso, TabPFN, TabICL, NVIDIA Kumo and NODE (when their extras are installed), and compatible custom models.
 - **Make workflows reproducible and configurable.** `MotherSettings` keeps input, preprocessing, feature generation, cross-validation, model, and tuning configuration in one validated object that can be loaded from or written to YAML.
 
 ## Install
@@ -51,8 +51,10 @@ To keep the package size small, some dependencies are added as optional extras. 
 | `rna` | Gene expression (transcriptomics) preprocessing | anndata, scanpy | Needed for `mother.ml.rna` |
 | `clustering` | K-medoids compound clustering | kmedoids | Needed for `KMedoidsGroupingFromMols` |
 | `torch` | PyTorch | torch | **Adds several GB to the environment!** |
-| `tabpfn` | TabPFN models | tabpfn, torch | Tabular foundation model; downloads a checkpoint on first use |
-| `tabicl` | TabICL models and SHAP explainability | tabicl[shap], torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
+| `tabpfn` | TabPFN models | tabpfn, epicl, torch | Tabular foundation model; downloads a checkpoint on first use |
+| `tabicl` | TabICL models and SHAP explainability | tabicl[shap], epicl, torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
+| `kumo` | NVIDIA Kumo Tabular models | structured-data-models, epicl, torch | In-context tabular FM; downloads weights from Hugging Face on first use |
+| `epicl` | EpICL (`epicl_uncertainty=True`): mean, knowledge/data split and batch acquisition for Kumo, TabICL and TabPFN | epicl, structured-data-models, torch | Joint law and a knowledge/data split. Weights download on first use (OpenMDW-1.1). Already part of the `kumo`, `tabicl` and `tabpfn` extras |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
 | `tabm` | TabM regression and classification | torch, skorch | Neural ensembles trained with mini-batches |
 | `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
@@ -302,8 +304,9 @@ preprocessing step is added to the model, can be found in the
 | `randomforest` | `RandomForestRegressorMother` | Robust baseline that needs little tuning; quantile regression forest, so it predicts arbitrary quantiles and prediction intervals without assuming a distribution | — |
 | `randomforest` | `RandomForestClassifierMother` | Robust, low-variance classification baseline with balanced class weights; hard to overfit on small datasets; knowledge and data uncertainty from the entropy of the trees | — |
 | `lasso` | `LassoRegressorMother`, `LassoClassifierMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
-| `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
-| `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
+| `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles (`return_quantiles=True` still returns them); `epicl_uncertainty=True` keeps those quantiles and adds EpICL's predictive mean (`mean_predictions`), knowledge/data split and `acquisition_batch`; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
+| `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles (`return_quantiles=True` still returns them); `epicl_uncertainty=True` keeps those quantiles and adds EpICL's predictive mean (`mean_predictions`), knowledge/data split and `acquisition_batch`; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
+| `kumo` | `KumoRegressorMother`, `KumoClassifierMother` | NVIDIA Kumo Tabular pretrained ICL model (`sdm.models.KumoTabular`); mean prediction (Kumo's standard point output) and IQR uncertainty from 999 quantiles by default, with `return_quantiles=True` still returning that matrix; `epicl_uncertainty=True` adds the EpICL copula and fills `mean_predictions` and the knowledge/data split, the way CatBoost's `data_uncertainty=True` chooses `RMSEWithUncertainty` instead of quantile loss. Mother default size is `small`; embeddings via `KumoEmbeddingTransformer` (plain Kumo, or the EpICL regressor with `shared_trunk=True`) | `kumo` |
 | `node` | `NODERegressor`, `NODEClassifier` | Differentiable decision-tree ensembles (neural oblivious decision ensembles); full predictive distributions with normalising-flow heads; data and knowledge uncertainty via MC dropout (BALD or BALSA-EMD); multi-target, categorical features and learned embeddings | `node` |
 | `tabm` | `TabMRegressorMother`, `TabMClassifierMother` | Batch-trained neural ensemble (TabM via skorch); categorical columns; regression uncertainty from member spread and classification uncertainty from an entropy split | `tabm` |
 
@@ -560,7 +563,7 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
 | [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
-| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, TabM |
+| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, EpICL batch active learning, TabM |
 
 ## Contributing
 

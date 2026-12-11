@@ -72,8 +72,20 @@ except ImportError as import_error:
 
 from mother.ml.core import AbstractMotherPipeline
 from mother.ml.models import utils
+from mother.ml.models._epicl import (
+    TabPFNQuantileMarginals,
+    make_copula,
+    row_index,
+    select_batch,
+    uncertainty_frame,
+    validate_epicl_size,
+    validate_rff,
+)
 
 module_logger = logging.getLogger(__name__)
+
+# Constructor keys that belong to Mother, not to tabpfn.TabPFNRegressor.
+_TABPFN_EPICL_KEYS = ("epicl_uncertainty", "epicl_size", "latent", "rff", "n_draws", "n_quantiles")
 
 # sklearn >= 1.8 is the minimum required version; `ensure_all_finite` is always available.
 _ALLOW_NAN_KWARG: dict = {"ensure_all_finite": "allow-nan"}
@@ -107,7 +119,7 @@ class _TabPFNHyperParams(AbstractMotherPipeline):
         check whether the input X and y have the right data type and format.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         # dictionary to save all tunable parameters
         self._init_params: dict = {}
 
@@ -187,6 +199,39 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
     This class extends the TabPFNRegressor and integrates with the Mother framework to provide
     dynamic hyperparameter tuning using Optuna.
 
+    Parameters
+    ----------
+    epicl_uncertainty : bool, default False
+        Chooses how uncertainty is computed, in the way CatBoost's
+        ``data_uncertainty`` switches to ``RMSEWithUncertainty``.
+
+        - ``False``: plain TabPFN. ``total_uncertainty`` is the interquartile
+          range of TabPFN's predicted distribution. The knowledge / data split
+          is empty, because the quantiles of one predictive distribution do not
+          separate the two.
+        - ``True``: also fits EpICL (arXiv:2612.04473), a copula on top of
+          TabPFN's marginal quantiles, which are kept. The copula models the
+          dependence between the predictions at different rows. That gives
+          EpICL's predictive mean (``mean_predictions``), splits the total into
+          ``knowledge_uncertainty`` (the model does not know, shrinks with
+          more training data) and ``data_uncertainty`` (noise in the target,
+          stays), and enables ``predict_mean_quantiles`` and
+          ``acquisition_batch`` (batch active learning). It is the whole
+          EpICL output, not only the epistemic part. It costs an extra fit of
+          the copula head, and EpICL reads ``n_quantiles`` quantiles from
+          TabPFN at each prediction. ``pred`` stays TabPFN's own mean.
+          ``epicl`` is part of the ``tabpfn`` extra.
+    epicl_size : {"small", "large"}, default "small"
+        EpICL checkpoint, used when ``epicl_uncertainty=True``.
+    n_quantiles : int, default 999
+        Number of quantile levels EpICL reads from TabPFN, used when
+        ``epicl_uncertainty=True``.
+    latent, rff, n_draws
+        EpICL copula settings, used when ``epicl_uncertainty=True``.
+    **kwargs
+        Any keyword argument accepted by :class:`tabpfn.TabPFNRegressor`.
+        ``n_estimators`` is TabPFN's ensemble and is also EpICL's number of views.
+
     Methods
     -------
     default_parameters(prefix: str = "") -> dict
@@ -196,8 +241,8 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
     set_params(**params) -> None
         Sets the given parameters with new values (applicable only when the model is not fitted).
 
-    Example
-    -------
+    Examples
+    --------
     >>> from optuna.trial import Trial
     >>> from mother.ml.m_tabpfn import TabPFNRegressorMother
     >>> import pandas as pd
@@ -210,8 +255,28 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
     >>> print(hyperparams)
     """
 
-    def __init__(self, **kwargs):
+    def __init__(
+        self,
+        *,
+        epicl_uncertainty: bool = False,
+        epicl_size: Literal["small", "large"] = "small",
+        latent: bool = False,
+        rff: Optional[int] = None,
+        n_draws: int = 32,
+        n_quantiles: int = 999,
+        **kwargs: Any,
+    ) -> None:
         _TabPFNHyperParams.__init__(self)
+
+        # Mother-only switches. They must not reach TabPFNRegressor.__init__.
+        self.epicl_uncertainty = epicl_uncertainty
+        self.epicl_size = epicl_size
+        self.latent = latent
+        self.rff = rff
+        self.n_draws = n_draws
+        self.n_quantiles = n_quantiles
+        for key in _TABPFN_EPICL_KEYS:
+            kwargs.pop(key, None)
 
         # Default to commercially-licensed V2 model weights.
         # Following the official recommendation:
@@ -241,12 +306,18 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
             module_logger.error("The model is already fitted. You cannot change the parameters in the fitted model.")
             return self
 
+        # EpICL keys stay on the wrapper: TabPFNRegressor does not know them.
+        forward: dict = {}
         for key, value in iteritems(params):
             if key in self._init_params.keys():
                 self._init_params[key] = value
+            if key in _TABPFN_EPICL_KEYS:
+                setattr(self, key, value)
+            else:
+                forward[key] = value
 
-        # super class
-        super().set_params(**params)
+        if forward:
+            super().set_params(**forward)
 
         return self
 
@@ -273,19 +344,86 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         # fit the TabPFNRegressor model
         self._is_fitted = True
         super().fit(X, y)
+        if self.epicl_uncertainty:
+            self._fit_epicl(X, y)
         return self
+
+    def _fit_epicl(self, X: Any, y: Any) -> None:
+        validate_epicl_size(self.epicl_size)
+        validate_rff(self.rff)
+        if int(self.n_quantiles) < 9:
+            raise ValueError(f"n_quantiles must be at least 9, got {self.n_quantiles}.")
+        # fit_marginals stays False: TabPFN is already fitted, and passing self
+        # would call this method again.
+        model = make_copula(
+            TabPFNQuantileMarginals(self),
+            {
+                "fit_marginals": False,
+                "n_quantiles": int(self.n_quantiles),
+                "size": self.epicl_size,
+                "latent": bool(self.latent),
+                "n_estimators": int(self.n_estimators),
+                "n_draws": int(self.n_draws),
+                "rff": None if self.rff is None else int(self.rff),
+                "random_state": 0,
+            },
+        )
+        model.fit(X, y)
+        self.epicl_model_ = model
+
+    def predict_mean_quantiles(self, X: Any, alphas: Optional[List[float]] = None) -> np.ndarray:
+        """Quantiles of the posterior of E[y | x]. Requires ``epicl_uncertainty=True``."""
+        if not self.epicl_uncertainty:
+            raise ValueError("predict_mean_quantiles requires epicl_uncertainty=True.")
+        check_is_fitted(self, attributes=["epicl_model_"])
+        levels = alphas if alphas is not None else [0.05, 0.5, 0.95]
+        return np.asarray(self.epicl_model_.predict_mean_quantiles(X, alphas=levels), dtype=float)
+
+    def acquisition_batch(self, X_pool: Any, batch_size: int, X_score: Any = None) -> np.ndarray:
+        """Positions into ``X_pool`` chosen by integrated variance reduction.
+
+        Requires ``epicl_uncertainty=True``. ``X_score`` is where the variance should
+        fall. When it is omitted, the pool is scored against itself.
+        """
+        if not self.epicl_uncertainty:
+            raise ValueError("acquisition_batch requires epicl_uncertainty=True.")
+        check_is_fitted(self, attributes=["epicl_model_"])
+        return select_batch(
+            self.epicl_model_,
+            X_pool,
+            batch_size,
+            X_score,
+            size=self.epicl_size,
+            n_estimators=int(self.n_estimators),
+            latent=bool(self.latent),
+            n_draws=int(self.n_draws),
+        )
 
     def predict_uncertainty(
         self,
         X: pd.DataFrame,
         return_quantiles: bool = False,
-        quantiles: list = DEFAULT_QUANTILES,
+        quantiles: Optional[List[float]] = None,
         uncertainty_for_opt: bool = False,
         **kwargs,
     ) -> Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.ndarray]]:
         """
         Predict the target values and estimate uncertainty of given input.
-        The uncertainty is measured by interquartile range for each sample.
+
+        Two choices, as on CatBoost (quantile regression or ``RMSEWithUncertainty``):
+
+        - ``epicl_uncertainty=False`` (the default): uncertainty is the interquartile
+          range of TabPFN's predicted distribution. ``mean_predictions``,
+          ``knowledge_uncertainty`` and ``data_uncertainty`` stay empty.
+        - ``epicl_uncertainty=True``: the same quantiles, with EpICL's mean of the
+          predictive distribution in ``mean_predictions`` and its split in
+          ``knowledge_uncertainty`` (sigma_e), ``data_uncertainty`` (sigma_a)
+          and ``total_uncertainty`` (sigma_t).
+
+        ``return_quantiles=True`` returns ``(frame, quantile_matrix)`` in
+        either mode. ``uncertainty_for_opt=True`` returns one column and does
+        not also return that matrix: the interquartile range by default,
+        sigma_e when ``epicl_uncertainty=True``.
 
         Args:
             X : ArrayLike
@@ -303,43 +441,56 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
                 - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the 'total_uncertainty'
                   values, also when `return_quantiles=True`.
                 - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'pred': The point prediction.
-                    - 'mean_predictions': Empty. TabPFN has no separate ensemble mean.
-                    - 'knowledge_uncertainty': None,
-                    currently not supported for this method (included just for compatibility)
-                    - 'data_uncertainty': None,
-                    currently not supported for this method (included just for compatibility)
-                    - 'total_uncertainty': The uncertainty quantified for each sample (interquartile range).
+                    - 'pred': The point prediction, TabPFN's mean of its predicted distribution.
+                    - 'mean_predictions': Empty by default. TabPFN has no separate ensemble mean.
+                    With ``epicl_uncertainty=True`` it is the mean of EpICL's predictive distribution.
+                    - 'knowledge_uncertainty': Empty by default, sigma_e with ``epicl_uncertainty=True``.
+                    - 'data_uncertainty': Empty by default, sigma_a with ``epicl_uncertainty=True``.
+                    - 'total_uncertainty': The interquartile range by default, sigma_t with
+                    ``epicl_uncertainty=True``.
                 - If `return_quantiles=True`: A tuple containing:
                     - The DataFrame described above.
                     - np.array of quantile values whose shape is (# samples, # quantiles).
         """
         check_is_fitted(self)
 
+        # A local, sorted list. The caller's list is not changed.
+        quantiles_list: list[float] = list(quantiles) if quantiles is not None else []
         for q in DEFAULT_QUANTILES:
-            if q not in quantiles:
-                quantiles.append(q)
-        quantiles.sort()
+            if q not in quantiles_list:
+                quantiles_list.append(q)
+        quantiles_list.sort()
 
-        pred_res: FullOutputDict = super().predict(X=X, quantiles=quantiles, output_type="full")
-        pred_res["quantiles"] = np.array(pred_res["quantiles"]).T
+        pred_res: FullOutputDict = super().predict(X=X, quantiles=quantiles_list, output_type="full")
+        point_pred = np.asarray(pred_res["mean"], dtype=float).reshape(-1)
+        quantile_matrix = np.array(pred_res["quantiles"]).T
 
-        output: pd.DataFrame = pd.DataFrame(
-            {
-                "pred": pred_res["mean"],
-                "mean_predictions": None,
-                "knowledge_uncertainty": None,
-                "data_uncertainty": None,
-                "total_uncertainty": pred_res["quantiles"][:, quantiles.index(0.75)]
-                - pred_res["quantiles"][:, quantiles.index(0.25)],
-            },
-            index=X.index,
-        )
+        if self.epicl_uncertainty:
+            check_is_fitted(self, attributes=["epicl_model_"])
+            knowledge = np.asarray(self.epicl_model_.predict_epistemic(X), dtype=float).reshape(-1)
+            data = np.asarray(self.epicl_model_.predict_aleatoric(X), dtype=float).reshape(-1)
+            total = np.asarray(self.epicl_model_.predict_std(X), dtype=float).reshape(-1)
+            mean = np.asarray(self.epicl_model_.predict(X), dtype=float).reshape(-1)
+            output = uncertainty_frame(point_pred, knowledge, data, total, index=row_index(X), mean=mean)
+            if uncertainty_for_opt:
+                return np.asarray(output["knowledge_uncertainty"], dtype=float)
+        else:
+            output = pd.DataFrame(
+                {
+                    "pred": point_pred,
+                    "mean_predictions": None,
+                    "knowledge_uncertainty": None,
+                    "data_uncertainty": None,
+                    "total_uncertainty": quantile_matrix[:, quantiles_list.index(0.75)]
+                    - quantile_matrix[:, quantiles_list.index(0.25)],
+                },
+                index=row_index(X),
+            )
+            if uncertainty_for_opt:
+                return output["total_uncertainty"].to_numpy(dtype=float)
 
-        if uncertainty_for_opt:
-            return output["total_uncertainty"].to_numpy(dtype=float)
         if return_quantiles:
-            return output, pred_res["quantiles"]
+            return output, quantile_matrix
         return output
 
 
@@ -364,8 +515,8 @@ class TabPFNClassifierMother(TabPFNClassifier, _TabPFNHyperParams):
     set_params(**params) -> None
         Sets the given parameters with new values (applicable only when the model is not fitted).
 
-    Example
-    -------
+    Examples
+    --------
     >>> from optuna.trial import Trial
     >>> from mother.ml.m_tabpfn import TabPFNClassifierrMother
     >>> import pandas as pd
