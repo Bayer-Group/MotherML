@@ -396,8 +396,8 @@ This changes the untuned PWL default from three blocks to two; specify
 `n_blocks=3` to retain the previous depth.
 
 With a fixed embedding type, MotherTuner tunes its settings: `d_embedding`
-(integers 4–64, logarithmic sampling) for all types; `num_emb_n_bins` (integers
-2–128, logarithmic sampling) for PWL; and `num_emb_n_frequencies` (integers
+(integers 8–32 in steps of 4) for all types; `num_emb_n_bins` (integers
+2–128) for PWL; and `num_emb_n_frequencies` (integers
 8–128, logarithmic sampling), `num_emb_frequency_init_scale` (0.001–0.1,
 logarithmic sampling), and `num_emb_activation` for periodic embeddings. The
 periodic defaults are 48 frequencies, scale 0.01, and activation enabled.
@@ -553,32 +553,176 @@ small, comparable range: without it, California R² fell to about 0.
   selected CUDA generator state afterward. GPU execution is not guaranteed to
   be bitwise deterministic.
 - Mother discovers the wrappers under `algorithm="tabm"`. They support sklearn
-  cloning, serialization, pipelines, cross-validation, and MotherTuner.
-  The tuning space follows the TabM ranges in Sergazinov et al.
-  (arXiv:2609.16309, Table 11), widened so the pytabkit and TabM-repository
-  settings stay inside it. Learning rate is on a log scale from 3e-5 to 5e-3:
-  the paper stops at 1e-3 because those runs use early stopping, pytabkit
-  samples up to 3e-3, and the TabM repository samples up to 5e-3. The default
-  rate is 0.002. Depth runs from 1 to 5 blocks: Table 11 uses 2 to 4, the
-  TabM paper and repository search 1 to 5, and pytabkit samples both 1 and 5.
-  Width runs from 64 to 1024 in steps
-  of 16 (the default width is 512, matching pytabkit and the TabM starting
-  configuration), dropout from 0 to 0.5, and weight decay either off or on a
-  log scale from 1e-4 to 0.1. The default is pytabkit's zero weight decay.
-  Ensemble size `k` stays at the value set on the estimator (default 32).
-  Piecewise-linear embeddings use 2 to 128 bins and an embedding size from 8
-  to 32 in steps of 4. The epoch count is still searched up to `max_epochs`,
-  because training always runs every epoch until early stopping is added.
-  Loss tuning is off unless `tune_loss_function=True`. MotherTuner always
-  enqueues the TabM repository's weight decay of 3e-4 after the default trial.
-  With `arch_type="auto"`, `num_emb_type="auto"`, or `tune_loss_function=True`,
-  it also enqueues one extra starting trial per option (the mini architecture,
-  each embedding other than piecewise-linear, and log-cosh plus Huber, or
-  focal for binary classification). Tweedie has no starting trial, because it
-  is only offered for nonnegative targets.
-  Each starting trial counts toward `n_trials_optuna` and `n_startup_trials`.
+  cloning, serialization, pipelines, cross-validation, and MotherTuner. The
+  search space, the starting trials, and the cost of tuning are described in
+  [Tuning TabM with MotherTuner](#tuning-tabm-with-mothertuner).
 - `predict_uncertainty()` reports regression member spread and the classification
   entropy decomposition described below.
+
+### Tuning TabM with MotherTuner
+
+`TabMRegressorMother` and `TabMClassifierMother` bring their own search space and their own starting trials, so
+`MotherTuner.optimize` needs nothing else to tune them. Inside a rooted pipeline the parameter names carry the step
+name as a prefix, for example `ml_model__lr`. The first trial is `default_parameters()`, the trials from
+`additional_default_parameters()` follow, and the sampler's own trials come after those, as described in
+[Tuning CatBoost models](#tuning-catboost-models).
+
+```python
+import pandas as pd
+from sklearn.datasets import make_regression
+from sklearn.model_selection import KFold
+
+from mother.ml.models.m_tabm import TabMRegressorMother
+from mother.optimization.core import MotherTuner
+
+X_array, y_array = make_regression(n_samples=150, n_features=6, noise=5.0, random_state=0)
+X_tune = pd.DataFrame(X_array, columns=[f"x{i}" for i in range(6)])
+y_tune = pd.Series(y_array)  # MotherTuner expects pandas objects
+
+tabm = TabMRegressorMother(
+    max_epochs=10,  # also the runtime cap for every trial; use 60 or more on real data
+    k=4,  # small so that this example runs in seconds; keep k at 16 or more for real models
+    # device="cuda",  # recommended for real data when a GPU is available
+    arch_type="auto",  # optional branches, see the table below
+    num_emb_type="auto",
+    tune_loss_function=True,
+)
+starts = len(tabm.additional_default_parameters())  # 8 for this regressor
+tabm_tuner = MotherTuner(
+    scorer="r2",
+    n_trials_optuna=starts + 3,  # real studies need far more, for example 30 + starts
+    n_startup_trials=starts + 1,  # every start is a finished trial and counts toward both numbers
+    n_threads_optuna=1,  # TabM fits do not run in parallel, see "Cost" below
+)
+tuned_tabm = tabm_tuner.optimize(tabm, X_tune, y_tune, cross_validation=KFold(3, shuffle=True, random_state=0))
+print(tabm_tuner.study.best_params)  # the chosen configuration
+print(tabm_tuner.study.trials_dataframe()[["number", "value", "state"]])
+```
+
+The result is a fitted copy of the estimator with the best parameters. `"auto"` values exist only for tuning: the
+returned model has a concrete `arch_type` and `num_emb_type`, and `.fit()` on an estimator that still holds `"auto"`
+raises an error.
+
+#### Always tuned
+
+These parameters are searched in every study, whatever you passed to the constructor. During tuning the constructor
+values of `lr`, `n_blocks`, `d_block`, `dropout` and `weight_decay` are replaced by the sampled ones, and the first
+trial uses the defaults in the last column instead of your values.
+
+| Parameter | Search range | First trial |
+|---|---|---|
+| `lr` | 3e-5 to 5e-3, logarithmic | 0.002 |
+| `n_blocks` | integers 1 to 5 | 3 |
+| `d_block` | integers 64 to 1024 in steps of 16 | 512 |
+| `dropout` | 0 to 0.5 | 0.1 |
+| `weight_decay` | off (0), or 1e-4 to 0.1 logarithmic. Whether it is off is itself sampled, about half of the random trials each | off |
+| `max_epochs` | integers `min(10, max_epochs)` to `max_epochs`, logarithmic (only with `tune_max_epochs=True`, the default, and `max_epochs` above 10) | `max_epochs` |
+
+Because training always runs every epoch, `max_epochs` is the longest any trial can take. The ranges follow Sergazinov
+et al. (arXiv:2609.16309, Table 11), widened so that the settings of pytabkit and of the TabM repository stay
+inside them. The paper stops the learning rate at 1e-3 because its runs use early stopping, pytabkit samples up to
+3e-3, and the TabM repository up to 5e-3. Depth 1 to 5 is the union of Table 11 (2 to 4), the TabM paper and
+repository (1 to 5), and pytabkit (1 and 5). The width step of 16 is the one Table 11 uses for its MLP.
+
+#### Optional branches
+
+Each flag adds categories and conditional parameters, and every category needs trials before the sampler can judge
+it. The flags are therefore off by default, and an explicit value on the estimator is kept as it is.
+
+| Setting | Adds to the search space | Starting trials |
+|---|---|---|
+| `arch_type="auto"` | `arch_type`: `"tabm"` or `"tabm-mini"` | `"tabm-mini"` |
+| `num_emb_type="auto"` | `num_emb_type`: `"none"`, `"linear"`, `"linear_relu"`, `"periodic"` or `"pwl"`, and the settings of the chosen type: `d_embedding` (integers 8 to 32 in steps of 4); `num_emb_n_bins` (integers 2 to 128, PWL); `num_emb_n_frequencies` (integers 8 to 128, logarithmic), `num_emb_frequency_init_scale` (0.001 to 0.1, logarithmic) and `num_emb_activation` (periodic) | `"none"`, `"linear"`, `"linear_relu"`, `"periodic"` |
+| `tune_loss_function=True` | `loss_function` and the settings of the chosen loss, see the loss rules above. Regression: `"mse"`, `"logcosh"`, `"huber"`, and `"tweedie"` for nonnegative targets. Binary classification: `"cross_entropy"` or `"focal"`. Multiclass: nothing, it stays cross-entropy | regression: `"logcosh"`, `"huber"`; binary classification: `"focal"` |
+
+A fixed embedding type such as `num_emb_type="pwl"` is not switched on or off by tuning, but its own settings are
+tuned. With `num_emb_type="none"` nothing about embeddings is searched. A fixed `arch_type` stays as set. With
+`tune_loss_function=True`, a fixed loss keeps the loss and tunes only the settings it needs. With the default
+`tune_loss_function=False` neither the loss nor its settings are tuned. A custom loss function is used as given. The ensemble
+size `k`, `batch_size`, `device`, `scale_features`, `quantile_transform`, `cat_features` and `target_type` are never
+tuned.
+
+The `n_blocks` search overrides `n_blocks=None`, so the automatic depth rule (2 blocks with PWL embeddings, otherwise
+3) does not apply during tuning. The first trial always uses 3 blocks, also when it uses PWL embeddings.
+
+#### Starting trials
+
+TPE judges a category by the trials that used it. If those are random configurations, one unlucky draw can make it
+avoid an option that works well. Mother therefore enqueues sensible configurations after the default trial. Each is
+the default trial with one option changed, so its score reflects that option:
+
+- The TabM repository's weight decay of 3e-4, always. The default trial itself uses pytabkit's setting of no weight
+  decay.
+- One trial per option switched on in the table above. With `num_emb_type="auto"` the default trial uses PWL with width
+  16 and 48 bins, which is why PWL has no extra start.
+- The loss starts only cover losses that do not depend on the target. Tweedie, which is offered only for
+  nonnegative targets, has none, and focal has one only when `model_type` is `"classification_binary"`. Mother's
+  settings and `get_model` always set it.
+
+Every start is a finished trial. It counts toward `n_trials_optuna` and toward `n_startup_trials`, so it replaces one
+random start-up trial. Raise both numbers by `len(estimator.additional_default_parameters())` to keep the random
+phase as long as it would be without the starts. This is how many trials are fixed before the sampler is free:
+
+| Estimator | Default trial plus starts |
+|---|---|
+| no flags | 2 |
+| regressor, `tune_loss_function=True` only | 4 |
+| binary classifier, `tune_loss_function=True` only | 3 |
+| regressor with all three flags | 9 |
+| binary classifier with all three flags | 8 |
+| multiclass classifier with all three flags | 7 |
+
+The default of `MotherTuner` is `n_startup_trials=12`. With all three flags on a regressor, the 9 fixed trials
+already use most of them, so only 3 random trials are left before the sampler starts to model the scores. A short
+study with all flags on is therefore mostly a comparison of the options, not a search over the other parameters.
+
+#### Cost
+
+- **Cost per trial.** A trial trains the model once per CV fold, and then the best configuration is trained once
+  more. The cost of a fit grows with `k`, the number of blocks, the square of the width, the number of epochs and the
+  number of rows. The ranges above let it differ by well over an order of magnitude between trials. The first trial,
+  with width 512 and 3 blocks, is a typical one.
+- **CPU and GPU.** Use `device="cuda"` for anything beyond small tables. In our checks on small tables with `k=8` and
+  30 epochs, a tuning run took about 10 to 20 seconds on an NVIDIA A10G and one to three minutes on three CPU
+  cores, and the tuned scores agreed between the two. With the default `k=32` the CPU is slower still, so tune on a
+  GPU, or lower `max_epochs` and `k`, when none is available. A lower `k` makes tuning cheaper, but keep `k` at 16
+  or more for the final model.
+- **No parallel trials.** Every fit holds a process-wide lock while it trains, because seeded fits reset and restore
+  PyTorch's global random state. Fits in several threads therefore run one after another: `n_threads_optuna` above 1
+  and parallel cross-validation folds do not speed TabM up. Leave `n_threads_optuna=1`.
+- **Failures are not hidden.** `MotherTuner` raises an error from a failed trial instead of scoring it as bad, so a
+  configuration that does not train is visible at once.
+- **Reproducibility.** The same `random_state` and tuner `seed` give the same trials on a CPU. GPU runs are not
+  guaranteed to be bitwise identical.
+
+#### Judging a tuned model
+
+The study picks the configuration with the best mean CV score, which on a small table is partly noise. With few rows,
+few folds, and a flag set that offers many options, the winner can score worse on new data than the default, even
+though its CV score was higher. Use five or more folds, or a repeated split, on small tables, and compare
+the tuned model with the untuned one on data that the study did not see. The first trial is the default
+configuration and the best trial is chosen by CV score, so the chosen configuration never has a lower CV score than
+that default trial.
+
+#### With MotherSettings
+
+Put the options in `settings.model.parameters` and the budget in `settings.tuning`:
+
+```python
+from mother.settings import MotherSettings
+
+tabm_settings = MotherSettings.create()
+tabm_settings.model.algorithm = "tabm"
+tabm_settings.model.model_type = "regression"
+tabm_settings.model.parameters = {"arch_type": "auto", "num_emb_type": "auto", "tune_loss_function": True}
+tabm_settings.tuning.n_trials_optuna = 40
+tabm_settings.tuning.n_startup_trials = 18
+tabm_settings.tuning.n_threads_optuna = 1
+```
+
+`mother_cv` passes these to the tuner for every outer fold, so each fold is tuned on its own training data. The
+cost above applies per fold. A scorer that ignores missing labels is needed for multi-target models with missing
+labels; pass a function that calls `estimator.score(X, y)`.
 
 ### Regression knowledge uncertainty from TabM members
 
