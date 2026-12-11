@@ -7,6 +7,153 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.1.0 (2026-12-11)
+
+### Bug Fixes
+
+- **tabm**: Accept constant numeric columns with piecewise-linear embeddings
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Align the search space and enqueue one start per option
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Allow focal loss for multitarget binary classification
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Apply piecewise-linear bin mask to trailing axes
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Default to pytabkit and keep the TabM decay reachable
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Handle CV target shapes and unseen scoring labels
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Keep focal loss gradients finite when focal_gamma < 1
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Keep Tweedie and masked-label loss gradients finite
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Preserve scaling precision and repair shared test fixtures
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Reject text and embedding features in the model settings
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Return a numpy array from uncertainty_for_opt
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Search depth from 1 to 5 blocks
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Serialize seeded fits on torch's global RNG
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+### Documentation
+
+- **tabm**: Add difficulty marker to the TabM notebook row
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Align the documented tuning space with the search space
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Clarify multitarget classification behavior
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Describe when PWL embeddings with tabm-mini help and when they hurt
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Document estimator APIs and refresh integration notebook
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Refresh tutorial notebook outputs
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Rewrite the TabM notebook to explain the algorithm
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+### Features
+
+- **tabm**: Add ensemble-based uncertainty estimates
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Add Huber loss and adapt loss search ranges for neural nets
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Add model_type validation and allow tuning without embeddings
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Add optional tunable numerical embeddings
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Add skorch-based regression and classification models
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Add tunable losses, class weighting, and custom losses
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Expand embedding tuning and add automatic architecture selection
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Quantile-transform numeric features by default and cap Tweedie
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Support multitask learning with missing target labels
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Tune epochs up to max_epochs and refocus the tuning space
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Tune focal alpha as one shared strength mapped per task
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Tune loss via tune_loss_function, matching CatBoost
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+### Refactoring
+
+- **tabm**: Share NN losses, per-task focal alpha, quantile flag
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+- **tabm**: Split _EnsembleLoss into documented helpers
+  ([#115](https://github.com/Bayer-Group/MotherML/pull/115),
+  [`583342e`](https://github.com/Bayer-Group/MotherML/commit/583342eea1be43e8d402b081694cc4e6d8651dfa))
+
+
 ## v4.0.0 (2026-12-10)
 
 ### Bug Fixes
