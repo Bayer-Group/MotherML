@@ -1,4 +1,4 @@
-# Source: https://github.com/yandex-research/rtdl-num-embeddings/blob/main/package/rtdl_num_embeddings.py
+# Source (version 0.0.11): https://github.com/yandex-research/rtdl-num-embeddings/blob/a02af2cf6bdb1e4d0148575b2e06528389cf1d65/package/rtdl_num_embeddings.py
 # Modifications for Mother: local integration, formatting, and type annotations.
 #
 # Copyright (c) 2022 Authors of "On Embeddings for Numerical Features in Tabular Deep Learning"

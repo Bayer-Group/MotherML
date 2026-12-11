@@ -841,6 +841,16 @@ def test_multitarget_settings_cv_and_tuning(data, small_params, estimator):
         get_model(settings)
 
 
+@pytest.mark.parametrize("feature_setting", ["text_features", "embedding_features"])
+def test_get_model_rejects_catboost_only_feature_settings(feature_setting):
+    settings = MotherSettings.create()
+    settings.model.algorithm = "tabm"
+    settings.model.model_type = "regression"
+    setattr(settings.model, feature_setting, ["column"])
+    with pytest.raises(ValueError, match=f"does not support {feature_setting}"):
+        get_model(settings)
+
+
 @pytest.mark.parametrize("estimator", [TabMRegressorMother, TabMClassifierMother])
 def test_multitarget_learning_with_missing_labels(data, estimator):
     X, y = data

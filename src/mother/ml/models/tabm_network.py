@@ -1,7 +1,12 @@
-# License: https://github.com/yandex-research/tabm/blob/main/LICENSE
-# Source: https://github.com/dholzmueller/pytabkit/blob/main/pytabkit/models/nn_models/tabm.py
+# Adapted from pytabkit (Apache-2.0) by David Holzmueller, Leo Grinsztajn and Ingo Steinwart:
+# Source: https://github.com/dholzmueller/pytabkit/blob/58ab355002f788b526c4a24e16195500e40b855c/pytabkit/models/nn_models/tabm.py
+#
+# pytabkit in turn implements TabM by Yandex Research (Apache-2.0, Copyright 2024 Yandex LLC):
+# https://github.com/yandex-research/tabm
+# License: https://github.com/yandex-research/tabm/blob/a4c3d796dc0ce038a1e05c7a8fc418988672f149/LICENSE
+#
 # Modifications for Mother: local embedding import, formatting, and type annotations.
-# Apache-2.0 license text is distributed in tabm.LICENSE.
+# The Apache-2.0 license text is distributed in tabm.LICENSE (see also THIRD_PARTY_NOTICES in the repository root).
 
 # NOTE
 # The minimum required versions of the dependencies are specified in README.md.

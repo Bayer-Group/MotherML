@@ -13,9 +13,9 @@ At the moment, the built-in algorithm groups are:
 - `tabpfn`
 - `node`
 - `tabicl`
-- `tabm` (optional `tabm` extra)
+- `tabm`
 
-`node` and `tabicl` (like `tabpfn`) are optional extras and require their dependencies to be
+`node` , `tabicl` , `tabpfn` and `tabm` are optional extras and require their dependencies to be
 installed before they show up in the registry, e.g.:
 
 ```bash

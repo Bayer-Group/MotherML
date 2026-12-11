@@ -231,7 +231,6 @@ class MotherTuner:
         cross_validation: skl_model_sel.BaseCrossValidator,
         hyperparameter_space_function: typing.Optional[typing.Callable] = None,
         default_parameters: typing.Optional[dict] = None,
-        additional_default_parameters: typing.Optional[typing.List[dict]] = None,
         groups: typing.Optional[np.ndarray] = None,
         ranking_groups: typing.Optional[np.ndarray] = None,
         fit_kwargs: typing.Optional[dict] = None,

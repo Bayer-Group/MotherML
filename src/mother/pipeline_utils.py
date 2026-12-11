@@ -580,6 +580,39 @@ def report_feature_selection(feature_selection: ColumnTransformer, data: Optiona
                 report(sel)
 
 
+def _catboost_parameters(model_settings: Dict) -> Dict:
+    """Return the CatBoost constructor parameters, filling in the settings' native feature declarations."""
+    parameters = dict(model_settings["parameters"])
+    for setting, parameter in (
+        ("categorical_features", "cat_features"),
+        ("text_features", "text_features"),
+        ("embedding_features", "embedding_features"),
+    ):
+        if model_settings.get(setting) and parameters.get(parameter) is None:
+            parameters[parameter] = model_settings[setting]
+    return parameters
+
+
+def _tabm_parameters(model_settings: Dict) -> Dict:
+    """Return the TabM constructor parameters and reject settings TabM cannot honor.
+
+    TabM has one classifier for binary and multiclass tasks, so it needs ``model_type`` itself. It supports
+    categorical columns (under the ``cat_features`` name) but neither text nor embedding features.
+    """
+    if model_settings["target_type"] == "multi_target" and model_settings["model_type"] == "classification_multiclass":
+        raise ValueError("TabM multitarget classification supports only binary tasks.")
+    unsupported = [name for name in ("text_features", "embedding_features") if model_settings.get(name)]
+    if unsupported:
+        raise ValueError(
+            f"TabM does not support {' and '.join(unsupported)}; declare categorical columns in categorical_features."
+        )
+    parameters = dict(model_settings["parameters"])
+    parameters.setdefault("model_type", model_settings["model_type"])
+    if model_settings.get("categorical_features") and parameters.get("cat_features") is None:
+        parameters["cat_features"] = model_settings["categorical_features"]
+    return parameters
+
+
 @overload
 def get_model(settings: MotherSettings) -> ml.AbstractMotherPipeline: ...
 
@@ -614,33 +647,15 @@ def get_model(settings: Union[MotherSettings, Dict]) -> ml.AbstractMotherPipelin
     estimator: ml.AbstractMotherPipeline
     # extract the following into a separate function and use copilot to generate it...
     if model_settings["algorithm"] in ("catboost", "tabm"):
-        if (
-            model_settings["algorithm"] == "tabm"
-            and model_settings["target_type"] == "multi_target"
-            and model_settings["model_type"] == "classification_multiclass"
-        ):
-            raise ValueError("TabM multitarget classification supports only binary tasks.")
+        parameters = (
+            _tabm_parameters(model_settings)
+            if model_settings["algorithm"] == "tabm"
+            else _catboost_parameters(model_settings)
+        )
         model_class = ml.get_model_class_by_algorithm_and_type(
             algorithm=model_settings["algorithm"],
             model_type=model_settings["model_type"],
         )
-        parameters = dict(model_settings["parameters"])
-        if model_settings["algorithm"] == "tabm":
-            parameters.setdefault("model_type", model_settings["model_type"])
-        # Text and embedding feature lists are CatBoost parameters. TabM accepts
-        # categorical columns under the same cat_features name.
-        feature_map = (
-            (("categorical_features", "cat_features"),)
-            if model_settings["algorithm"] == "tabm"
-            else (
-                ("categorical_features", "cat_features"),
-                ("text_features", "text_features"),
-                ("embedding_features", "embedding_features"),
-            )
-        )
-        for setting, parameter in feature_map:
-            if model_settings.get(setting) and parameters.get(parameter) is None:
-                parameters[parameter] = model_settings[setting]
         estimator = model_class(target_type=model_settings["target_type"], **parameters)
     else:
         parameters = dict(model_settings["parameters"])
