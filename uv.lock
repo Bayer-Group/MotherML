@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -2831,6 +2831,10 @@ tabicl = [
     { name = "tabicl", extra = ["shap"] },
     { name = "torch" },
 ]
+tabm = [
+    { name = "skorch" },
+    { name = "torch" },
+]
 tabpfn = [
     { name = "epicl" },
     { name = "tabpfn" },
@@ -2900,6 +2904,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.11.1,<2" },
     { name = "seaborn", marker = "extra == 'report'", specifier = ">=0.13.2,<0.14" },
     { name = "skorch", marker = "extra == 'node'", specifier = ">=1.4.0,<2" },
+    { name = "skorch", marker = "extra == 'tabm'", specifier = ">=1.4.0,<2" },
     { name = "structured-data-models", marker = "extra == 'epicl'", specifier = ">=0.2.1,<1" },
     { name = "structured-data-models", marker = "extra == 'kumo'", specifier = ">=0.2.1,<1" },
     { name = "tabicl", extras = ["shap"], marker = "extra == 'tabicl'", specifier = ">=2.1.1" },
@@ -2909,12 +2914,13 @@ requires-dist = [
     { name = "torch", marker = "extra == 'kumo'", specifier = ">=2.7.0,<3" },
     { name = "torch", marker = "extra == 'node'", specifier = ">=2.3.0,<3" },
     { name = "torch", marker = "extra == 'tabicl'", specifier = ">=2.11.0,<3" },
+    { name = "torch", marker = "extra == 'tabm'", specifier = ">=2.3.0,<3" },
     { name = "torch", marker = "extra == 'tabpfn'", specifier = ">=2.3.0,<3" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.3.0,<3" },
     { name = "umap-learn", marker = "extra == 'report'", specifier = ">=0.5.12,<0.6" },
     { name = "zuko", marker = "extra == 'node'", specifier = ">=1.6.0,<2" },
 ]
-provides-extras = ["torch", "report", "rna", "clustering", "tabpfn", "node", "chemprop", "atom-jepa", "tabicl", "kumo", "epicl"]
+provides-extras = ["torch", "tabm", "report", "rna", "clustering", "tabpfn", "node", "chemprop", "atom-jepa", "tabicl", "kumo", "epicl"]
 
 [package.metadata.requires-dev]
 dev = [

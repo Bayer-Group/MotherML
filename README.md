@@ -5,7 +5,7 @@ Mother is a machine-learning framework for predicting properties of mainly chemi
 - 🔬 **SMILES** preprocessing and standardisation
 - 💾 Generation of **feature vectors** from molecules: RDKit descriptors, Morgan, MACCS and other RDKit fingerprints, and pretrained CheMeleon embeddings
 - 📈 Grouping and cross-validation based on chemical similarity, scaffolds or time
-- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN, TabICL and NVIDIA Kumo, and NODE neural networks, plus feature selection
+- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN, TabICL and NVIDIA Kumo, NODE neural networks, and TabM, plus feature selection
 - 🎯 A common **uncertainty** interface (`predict_uncertainty`) across model backends
 - 🚴 Cross-validation and hyperparameter optimisation of complete pipelines with Optuna
 - 🌀 Handling of gene expression data from transcriptomics experiments, including different normalisation techniques
@@ -56,6 +56,7 @@ To keep the package size small, some dependencies are added as optional extras. 
 | `kumo` | NVIDIA Kumo Tabular models | structured-data-models, epicl, torch | In-context tabular FM; downloads weights from Hugging Face on first use |
 | `epicl` | EpICL (`epicl_uncertainty=True`): mean, knowledge/data split and batch acquisition for Kumo, TabICL and TabPFN | epicl, structured-data-models, torch | Joint law and a knowledge/data split. Weights download on first use (OpenMDW-1.1). Already part of the `kumo`, `tabicl` and `tabpfn` extras |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
+| `tabm` | TabM regression and classification | torch, skorch | Neural ensembles trained with mini-batches |
 | `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
 
 The extras that pull in torch add several GB to the environment.
@@ -307,6 +308,7 @@ preprocessing step is added to the model, can be found in the
 | `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles (`return_quantiles=True` still returns them); `epicl_uncertainty=True` keeps those quantiles and adds EpICL's predictive mean (`mean_predictions`), knowledge/data split and `acquisition_batch`; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
 | `kumo` | `KumoRegressorMother`, `KumoClassifierMother` | NVIDIA Kumo Tabular pretrained ICL model (`sdm.models.KumoTabular`); mean prediction (Kumo's standard point output) and IQR uncertainty from 999 quantiles by default, with `return_quantiles=True` still returning that matrix; `epicl_uncertainty=True` adds the EpICL copula and fills `mean_predictions` and the knowledge/data split, the way CatBoost's `data_uncertainty=True` chooses `RMSEWithUncertainty` instead of quantile loss. Mother default size is `small`; embeddings via `KumoEmbeddingTransformer` (plain Kumo, or the EpICL regressor with `shared_trunk=True`) | `kumo` |
 | `node` | `NODERegressor`, `NODEClassifier` | Differentiable decision-tree ensembles (neural oblivious decision ensembles); full predictive distributions with normalising-flow heads; data and knowledge uncertainty via MC dropout (BALD or BALSA-EMD); multi-target, categorical features and learned embeddings | `node` |
+| `tabm` | `TabMRegressorMother`, `TabMClassifierMother` | Batch-trained neural ensemble (TabM via skorch); categorical columns; regression uncertainty from member spread and classification uncertainty from an entropy split | `tabm` |
 
 The model registry lists what is available in your environment and returns model classes by algorithm and task:
 
@@ -561,7 +563,7 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
 | [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
-| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, EpICL batch active learning |
+| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, EpICL batch active learning, TabM |
 
 ## Contributing
 
