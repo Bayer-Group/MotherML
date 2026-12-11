@@ -5,7 +5,7 @@ Mother is a machine-learning framework for predicting properties of mainly chemi
 - 🔬 **SMILES** preprocessing and standardisation
 - 💾 Generation of **feature vectors** from molecules: RDKit descriptors, Morgan, MACCS and other RDKit fingerprints, and pretrained CheMeleon embeddings
 - 📈 Grouping and cross-validation based on chemical similarity, scaffolds or time
-- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN and TabICL, and NODE neural networks, plus feature selection
+- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN and TabICL, NODE neural networks, and TabM, plus feature selection
 - 🎯 A common **uncertainty** interface (`predict_uncertainty`) across model backends
 - 🚴 Cross-validation and hyperparameter optimisation of complete pipelines with Optuna
 - 🌀 Handling of gene expression data from transcriptomics experiments, including different normalisation techniques
@@ -54,6 +54,7 @@ To keep the package size small, some dependencies are added as optional extras. 
 | `tabpfn` | TabPFN models | tabpfn, torch | Tabular foundation model; downloads a checkpoint on first use |
 | `tabicl` | TabICL models and SHAP explainability | tabicl[shap], torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
+| `tabm` | TabM regression and classification | torch, skorch | Neural ensembles trained with mini-batches |
 | `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
 
 The extras that pull in torch add several GB to the environment.
@@ -304,6 +305,7 @@ preprocessing step is added to the model, can be found in the
 | `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | Pretrained tabular foundation model: strong accuracy on small datasets (up to about 10,000 samples) with little or no tuning; regression uncertainty from predicted quantiles; embeddings via `TabPFNEmbeddingTransformer` | `tabpfn` |
 | `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | Pretrained in-context-learning foundation model that scales to larger tables than TabPFN; SHAP explanations via `explain` and `plot_shap`; regression uncertainty from predicted quantiles; embeddings via `TabICLEmbeddingTransformer` | `tabicl` |
 | `node` | `NODERegressor`, `NODEClassifier` | Differentiable decision-tree ensembles (neural oblivious decision ensembles); full predictive distributions with normalising-flow heads; data and knowledge uncertainty via MC dropout (BALD or BALSA-EMD); multi-target, categorical features and learned embeddings | `node` |
+| `tabm` | `TabMRegressorMother`, `TabMClassifierMother` | Batch-trained neural ensemble (TabM via skorch); categorical columns; regression uncertainty from member spread and classification uncertainty from an entropy split | `tabm` |
 
 The model registry lists what is available in your environment and returns model classes by algorithm and task:
 
@@ -557,8 +559,8 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`01_basics`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/01_basics) | Framework overview, configuration with `MotherSettings`, custom preprocessing, compound clustering, the prediction and uncertainty interface |
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
-| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Greedy Boruta (standard Boruta with `greedy_boruta=False`), RNA preprocessing, CheMeleon fingerprints |
-| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings |
+| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
+| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, TabM |
 
 ## Contributing
 
