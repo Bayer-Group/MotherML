@@ -31,7 +31,7 @@ try:
 except ImportError as error:
     raise ExtrasDependencyImportError("tabm", error) from error
 
-from mother.ml.models.nn_losses import (
+from mother.ml.models.tabm_losses import (
     CustomLoss,
     EnsembleLoss,
     focal_alpha_from_strength,

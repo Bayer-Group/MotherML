@@ -28,7 +28,7 @@ from mother import ml
 from mother import utils as mother_utils
 from mother.ml.core import PipelineWithHyperparameterRooting
 from mother.ml.models.m_tabm import TabMClassifierMother, TabMRegressorMother, _TabMNet
-from mother.ml.models.nn_losses import (
+from mother.ml.models.tabm_losses import (
     EnsembleLoss,
     focal_alpha_from_strength,
     inverse_frequency_alpha,

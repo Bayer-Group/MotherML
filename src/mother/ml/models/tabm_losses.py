@@ -1,9 +1,11 @@
-"""Training losses for Mother's PyTorch neural-network estimators.
+"""Training losses for the TabM estimators.
 
 The losses mask missing labels, apply class weights, and average over
-ensemble members and tasks, so estimators such as TabM (and later NODE) share
-one implementation of MSE, MAE, log-cosh, Huber, Tweedie, cross-entropy, focal,
-and user-supplied losses.
+ensemble members and tasks, giving one implementation of MSE, MAE, log-cosh,
+Huber, Tweedie, cross-entropy, focal, and user-supplied losses.
+
+Nothing here depends on TabM itself, so other PyTorch estimators such as NODE
+could reuse it. The module is named after TabM, its only user for now.
 """
 
 from typing import Any, Callable, TypeAlias

@@ -520,8 +520,9 @@ small, comparable range: without it, California R² fell to about 0.
   can be pickled, for example
   `TabMRegressorMother(loss_function=partial(functional.huber_loss, reduction="none", delta=0.5))`
   with `from torch.nn import functional`.
-- The losses live in `mother.ml.models.nn_losses` (`EnsembleLoss` and
-  `inverse_frequency_alpha`) so other PyTorch estimators can reuse them.
+- The losses live in `mother.ml.models.tabm_losses` (`EnsembleLoss` and
+  `inverse_frequency_alpha`). The module is named after TabM, its only user for
+  now, but it does not depend on TabM, so other PyTorch estimators can reuse it.
   Models without ensemble members pass a members axis of size 1.
 - `TabMClassifierMother` accepts CatBoost's `auto_class_weights` (regressors
   do not offer it): `"Balanced"` weights each
