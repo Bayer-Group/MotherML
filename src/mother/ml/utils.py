@@ -399,6 +399,14 @@ class MotherTransformedTargetRegressor(TransformedTargetRegressor, AbstractMothe
                 f"Underlying regressor {type(base_regressor).__name__} does not have get_hyperparameter_space method"
             )
 
+    def additional_default_parameters(self, prefix: str = "") -> list[dict]:
+        """
+        Get the extra starting configurations of the underlying regressor, passing the prefix argument through.
+        """
+        if hasattr(self.regressor, "additional_default_parameters"):
+            return self.regressor.additional_default_parameters(prefix + "regressor__")
+        return []
+
     def default_parameters(self, prefix: str = "") -> dict:
         """
         Get default parameters from the underlying regressor, passing the prefix argument through.

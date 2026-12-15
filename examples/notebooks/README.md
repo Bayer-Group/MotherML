@@ -31,6 +31,7 @@ Dive into sophisticated methods and specialized algorithms:
 13. **🌳 NODE** → `05_advanced/05_NODE.ipynb`
 14. **🧬 CheMeleon Fingerprints** → `05_advanced/06_chemeleon.ipynb`
 15. **📊 TabICL Embeddings** → `05_advanced/07_tabicl_embedding_transformer.ipynb`
+16. **🎛️ CatBoost Search-Space Settings** → `05_advanced/09_catboost_search_space_settings.ipynb`
 
 ## 📂 Tutorial Categories
 
@@ -89,7 +90,9 @@ Dive into sophisticated methods and specialized algorithms:
 | `04_ranking_model.ipynb` | Learning-to-Rank using CatboostRanker | 🔴 Advanced | 5 min* |
 | `05_NODE.ipynb` | NODE architecture, prediction heads, uncertainty, and tuning | 🔴 Advanced | 45 min |
 | `06_chemeleon.ipynb` | Generate CheMeleon fingerprints for CatBoost regression | 🔴 Advanced | 30 min |
+| `06_tabm_skorch_integration.ipynb` | How TabM works; regression, classification, embeddings, losses, categories, multitask learning with missing labels, tuning, and uncertainty | 🟡 Intermediate | 10 min |
 | `07_tabicl_embedding_transformer.ipynb` | Extract and visualize TabICL molecular embeddings | 🔴 Advanced | 30 min |
 | `08_cv_ensemble_classification.ipynb` | Ensembling with CV-fitted estimators | 🔴 Advanced | 10 min |
+| `09_catboost_search_space_settings.ipynb` | CatBoost tuning flags, loss tuning and enqueued starting configurations | 🟡 Intermediate | 10 min |
 
 **w/o the last optimization section. > 1h to run the optimization section*

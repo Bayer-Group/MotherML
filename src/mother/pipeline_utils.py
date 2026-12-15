@@ -580,6 +580,39 @@ def report_feature_selection(feature_selection: ColumnTransformer, data: Optiona
                 report(sel)
 
 
+def _catboost_parameters(model_settings: Dict) -> Dict:
+    """Return the CatBoost constructor parameters, filling in the settings' native feature declarations."""
+    parameters = dict(model_settings["parameters"])
+    for setting, parameter in (
+        ("categorical_features", "cat_features"),
+        ("text_features", "text_features"),
+        ("embedding_features", "embedding_features"),
+    ):
+        if model_settings.get(setting) and parameters.get(parameter) is None:
+            parameters[parameter] = model_settings[setting]
+    return parameters
+
+
+def _tabm_parameters(model_settings: Dict) -> Dict:
+    """Return the TabM constructor parameters and reject settings TabM cannot honor.
+
+    TabM has one classifier for binary and multiclass tasks, so it needs ``model_type`` itself. It supports
+    categorical columns (under the ``cat_features`` name) but neither text nor embedding features.
+    """
+    if model_settings["target_type"] == "multi_target" and model_settings["model_type"] == "classification_multiclass":
+        raise ValueError("TabM multitarget classification supports only binary tasks.")
+    unsupported = [name for name in ("text_features", "embedding_features") if model_settings.get(name)]
+    if unsupported:
+        raise ValueError(
+            f"TabM does not support {' and '.join(unsupported)}; declare categorical columns in categorical_features."
+        )
+    parameters = dict(model_settings["parameters"])
+    parameters.setdefault("model_type", model_settings["model_type"])
+    if model_settings.get("categorical_features") and parameters.get("cat_features") is None:
+        parameters["cat_features"] = model_settings["categorical_features"]
+    return parameters
+
+
 @overload
 def get_model(settings: MotherSettings) -> ml.AbstractMotherPipeline: ...
 
@@ -613,19 +646,16 @@ def get_model(settings: Union[MotherSettings, Dict]) -> ml.AbstractMotherPipelin
 
     estimator: ml.AbstractMotherPipeline
     # extract the following into a separate function and use copilot to generate it...
-    if model_settings["algorithm"] == "catboost":
+    if model_settings["algorithm"] in ("catboost", "tabm"):
+        parameters = (
+            _tabm_parameters(model_settings)
+            if model_settings["algorithm"] == "tabm"
+            else _catboost_parameters(model_settings)
+        )
         model_class = ml.get_model_class_by_algorithm_and_type(
             algorithm=model_settings["algorithm"],
             model_type=model_settings["model_type"],
         )
-        parameters = dict(model_settings["parameters"])
-        for setting, parameter in (
-            ("categorical_features", "cat_features"),
-            ("text_features", "text_features"),
-            ("embedding_features", "embedding_features"),
-        ):
-            if model_settings.get(setting) and parameters.get(parameter) is None:
-                parameters[parameter] = model_settings[setting]
         estimator = model_class(target_type=model_settings["target_type"], **parameters)
     else:
         parameters = dict(model_settings["parameters"])
@@ -803,6 +833,7 @@ def mother_cv(
     tuner: MotherTuner,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    additional_default_parameters: Optional[list[dict]] = None,
     groups: Optional[pd.DataFrame] = None,
     prediction_prefix: str = "pred_",
     return_estimators: Literal[False] = False,
@@ -821,6 +852,7 @@ def mother_cv(
     tuner: MotherTuner,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    additional_default_parameters: Optional[list[dict]] = None,
     groups: Optional[pd.DataFrame] = None,
     prediction_prefix: str = "pred_",
     return_estimators: Literal[True],
@@ -839,6 +871,7 @@ def mother_cv(
     tuner: Optional[MotherTuner] = None,
     hyperparameter_space_function: Optional[Callable] = None,
     default_parameters: Optional[dict] = None,
+    additional_default_parameters: Optional[list[dict]] = None,
     prediction_prefix: str = "pred_",
     return_estimators: bool = False,
     **kwargs: Any,
@@ -873,6 +906,12 @@ def mother_cv(
         the hyperparameter function to be passed to the tuner
     default_parameters
         the default parameters to be passed to the tuner
+    additional_default_parameters
+        optional list of additional starting parameter configurations to pass to the tuner.
+        If None, the tuner derives them from estimator.additional_default_parameters(), but only when
+        neither default_parameters nor a custom hyperparameter_space_function is given (estimator-derived
+        starts lie in the estimator's own search space and may not fit a custom one). A list you pass is used
+        as given; an empty list runs no extra starts
     prediction_prefix
         the prefix added to the column names of the model predictions
     return_estimators:
@@ -953,10 +992,11 @@ def mother_cv(
                 X=X.iloc[train_idx],
                 y=y.iloc[train_idx],
                 cross_validation=inner_cv,
-                hyperparameter_space_function=mother_utils.get_hyperparameter_space_function(
-                    func=hyperparameter_space_function, estimator=estimator
-                ),
-                default_parameters=mother_utils.get_default_parameters(params=default_parameters, estimator=estimator),
+                # Forwarded unresolved: optimize resolves both and only adds the estimator's extra starting
+                # configurations when the caller passed neither defaults nor a custom search space
+                hyperparameter_space_function=hyperparameter_space_function,
+                default_parameters=default_parameters,
+                additional_default_parameters=additional_default_parameters,
                 groups=cv_groups.to_numpy() if cv_groups is not None else None,
             )
         else:
