@@ -121,7 +121,7 @@ dev = [
   "git-changelog>=2.9.4",
 ]
 examples = [
-  "shap>=0.47.2,<0.48",
+  "shap>=0.47.2,<0.52",
 ]
 docs = [
   "zensical",
