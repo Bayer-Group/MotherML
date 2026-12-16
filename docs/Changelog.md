@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.1 (2026-12-16)
+
+### Bug Fixes
+
+- **cv**: Handle missing molecules in Tanimoto grouping instead of segfaulting (#185)
+  ([#193](https://github.com/Bayer-Group/MotherML/pull/193),
+  [`a7daa46`](https://github.com/Bayer-Group/MotherML/commit/a7daa4696d49ae9ed49103fa38ebafc44eeb1727))
+
+
 ## v4.2.0 (2026-12-16)
 
 ### Bug Fixes

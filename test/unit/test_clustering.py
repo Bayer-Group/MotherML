@@ -293,6 +293,79 @@ class TestTanimoto:
         from_list = engine.fit_transform(test_cases)
         assert np.array_equal(from_series, from_list)
 
+    @pytest.mark.parametrize("missing", [None, float("nan")], ids=["None", "NaN"])
+    def test_tanimoto_missing_molecules_get_nan_group(self, test_cases, missing) -> None:
+        """Issue #185: a missing molecule used to segfault RDKit's LeaderPicker.
+
+        Rows without a molecule keep their position, get NaN, and do not change the
+        grouping of the remaining molecules.
+        """
+        with_missing = [missing, *test_cases[:6], missing, *test_cases[6:], missing]
+        missing_positions = [0, 7, len(with_missing) - 1]
+        engine = core.TanimotoGroupingFromMols(similarity_threshold=0.3)
+
+        groups = engine.fit_transform(with_missing)
+
+        assert groups.shape == (len(with_missing), 1)
+        assert np.isnan(groups[missing_positions, 0]).all()
+        valid = np.ones(len(with_missing), dtype=bool)
+        valid[missing_positions] = False
+        assert not np.isnan(groups[valid, 0]).any()
+        assert np.array_equal(groups[valid], engine.fit_transform(test_cases))
+
+    def test_tanimoto_missing_molecules_are_logged(self, test_cases, caplog) -> None:
+        engine = core.TanimotoGroupingFromMols(similarity_threshold=0.3)
+        with caplog.at_level("WARNING", logger="mother.cv.core"):
+            engine.fit_transform([None, *test_cases])
+        assert any("1 of" in record.getMessage() and "NaN group" in record.getMessage() for record in caplog.records)
+
+    def test_tanimoto_missing_molecules_with_pandas_output(self, test_cases) -> None:
+        molecules = pd.Series([None, *test_cases], dtype=object)
+        engine = core.TanimotoGroupingFromMols(similarity_threshold=0.3)
+
+        groups = engine.set_output(transform="pandas").fit_transform(molecules)
+
+        assert len(groups) == len(molecules)
+        assert groups["tanimoto-group"].isna().tolist() == [True] + [False] * len(test_cases)
+
+    def test_tanimoto_only_missing_molecules(self) -> None:
+        engine = core.TanimotoGroupingFromMols(similarity_threshold=0.3)
+        groups = engine.fit_transform([None, None, None])
+        assert groups.shape == (3, 1)
+        assert np.isnan(groups).all()
+
+    def test_tanimoto_empty_input(self) -> None:
+        groups = core.TanimotoGroupingFromMols(similarity_threshold=0.3).fit_transform([])
+        assert groups.shape == (0, 1)
+
+    def test_tanimoto_rejects_non_molecule_entries(self, test_cases) -> None:
+        """Only missing values are skipped. A SMILES string is a user error, not a missing molecule."""
+        engine = core.TanimotoGroupingFromMols(similarity_threshold=0.3)
+        with pytest.raises(TypeError, match="RDKit molecules"):
+            engine.fit_transform([*test_cases, "CCO"])
+
+
+class TestFingerprintValidation:
+    """RDKit's LazyBitVectorPick segfaults on None. Python must raise before it gets there."""
+
+    def test_clustering_raises_value_error_for_none_fingerprint(self) -> None:
+        fingerprints = [cv_methods.np_to_bv(np.array([1, 0, 1, 0])), None, cv_methods.np_to_bv(np.array([0, 1, 0, 1]))]
+        with pytest.raises(ValueError, match=r"1 fingerprint\(s\) are None \(positions: 1\)"):
+            cv_methods.tanimoto_sphere_exclusion_clustering(fingerprints, similarity_threshold=0.5)
+
+    def test_pick_centroids_raises_instead_of_swallowing(self) -> None:
+        """_pick_centroids catches generic exceptions; the None check must sit outside that handler."""
+        with pytest.raises(ValueError, match="None"):
+            cv_methods._pick_centroids([None], distance_threshold=0.5)
+
+    def test_error_message_truncates_long_position_lists(self) -> None:
+        with pytest.raises(ValueError, match=r"15 fingerprint\(s\) are None.*\.\.\."):
+            cv_methods._validate_fingerprints([None] * 15)
+
+    def test_valid_fingerprints_pass(self) -> None:
+        cv_methods._validate_fingerprints([cv_methods.np_to_bv(np.array([1, 0, 1]))])
+        cv_methods._validate_fingerprints([])
+
 
 class TestTimeSeriesGrouping:
     @pytest.fixture
