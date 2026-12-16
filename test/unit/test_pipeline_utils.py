@@ -49,6 +49,27 @@ def test_get_groups_tanimoto_grouping(settings: MotherSettings) -> None:
     assert len(result[result.columns[0]].value_counts()) == len(mol_data)
 
 
+def test_get_groups_tanimoto_grouping_with_missing_molecules(settings: MotherSettings) -> None:
+    """Issue #185: a missing SMILES became a None molecule and segfaulted the grouping."""
+    assert settings.cv is not None
+    settings.cv.parameters["similarity_threshold"] = 0.9
+
+    smiles = pd.Series(["CCO", None, "CCN", np.nan, "c1ccccc1"], name="smiles")
+    mol_data = get_preprocessing_pipeline(settings).set_output(transform="pandas").fit_transform(smiles)
+    assert mol_data["Molecule"].isna().tolist() == [False, True, False, True, False]
+
+    result = get_groups(settings, mol_data["Molecule"])
+
+    assert len(result) == len(mol_data)
+    assert result[result.columns[0]].isna().tolist() == [False, True, False, True, False]
+    assert result[result.columns[0]].dropna().nunique() == 3
+
+    # Dropping the rows without a molecule makes the groups usable for cross validation.
+    with pytest.raises(ValueError, match="missing values"):
+        get_cv_folds(settings, result)
+    get_cv_folds(settings, result.dropna())
+
+
 def test_get_groups_timeseries_grouping(settings: MotherSettings) -> None:
     assert settings is not None
     settings.cv = {"cv_type": "time_series", "n_splits": 2, "parameters": {"datetime_fmt": "%Y-%m-%d"}}

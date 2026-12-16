@@ -42,11 +42,17 @@ def tanimoto_sphere_exclusion_clustering(
     -------
     Indices to use in cross validation groups
 
+    Raises
+    ------
+    ValueError
+        If any fingerprint is ``None``. RDKit would crash the interpreter instead of raising.
     """
     if isinstance(fingerprints, np.ndarray):
         fingerprints = [np_to_bv(fv) for fv in fingerprints]
     elif isinstance(fingerprints, tuple):
         fingerprints = list(fingerprints)
+
+    _validate_fingerprints(fingerprints)
 
     module_logger.info(f"Applying clustering with Tanimoto similarity: {similarity_threshold}")
 
@@ -65,6 +71,26 @@ def tanimoto_sphere_exclusion_clustering(
     return clusters
 
 
+def _validate_fingerprints(fingerprints: Iterable[Any]) -> None:
+    """Raise a Python exception if a fingerprint is missing.
+
+    RDKit's ``LeaderPicker.LazyBitVectorPick`` dereferences every list entry without checking
+    it. A ``None`` entry crashes the whole interpreter with a segmentation fault, which no
+    ``try/except`` can catch. Checking beforehand turns that crash into a ``ValueError``.
+
+    Raises:
+        ValueError: If any fingerprint is ``None``. The message lists the offending positions.
+    """
+    missing: List[int] = [position for position, fingerprint in enumerate(fingerprints) if fingerprint is None]
+    if missing:
+        shown = ", ".join(str(position) for position in missing[:10])
+        suffix = ", ..." if len(missing) > 10 else ""
+        raise ValueError(
+            f"Cannot cluster: {len(missing)} fingerprint(s) are None (positions: {shown}{suffix}). "
+            "Molecules that failed to parse have no fingerprint; remove them before clustering."
+        )
+
+
 def _pick_centroids(fingerprints: List[DataStructs.ExplicitBitVect], distance_threshold: float) -> List[int]:
     """Pick centroids for sphere exclusion clustering using RDKit's LeaderPicker.
 
@@ -75,7 +101,11 @@ def _pick_centroids(fingerprints: List[DataStructs.ExplicitBitVect], distance_th
 
     Returns:
         List[int]: Indices of the selected centroid molecules
+
+    Raises:
+        ValueError: If a fingerprint is ``None`` (RDKit would segfault instead of raising).
     """
+    _validate_fingerprints(fingerprints)  # outside the try block: the error must not be swallowed
     # noinspection PyArgumentList
     module_logger.debug(f"Picking centroids with distance threshold: {distance_threshold}")
     picker = rdSimDivPickers.LeaderPicker()
