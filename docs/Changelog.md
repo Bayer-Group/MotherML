@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.0 (2026-12-16)
+
+### Bug Fixes
+
+- **test**: Tighten TabM unit test tolerance for target scaler mean
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+### Chores
+
+- **deps**: Pin numpy versions based on platform in uv.lock
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+### Documentation
+
+- **examples**: Add notebook for Kumo and EpICL uncertainty and batch selection
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+- **examples**: Expand Monroe embeddings notebook into a BBBP benchmark
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+- **features**: Document CheMeleon and Atom-JEPA embeddings and their settings
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+### Features
+
+- **features**: Add Atom-JEPA fingerprints, NVIDIA Kumo, and an EpICL split
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+- **features**: Add Atom-JEPA fingerprints, NVIDIA Kumo, and an EpICL split (#NNN)
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+- **models**: Add EpICL uncertainty to TabPFN (#NNN)
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+### Refactoring
+
+- **deps**: Integrate EpICL into foundation model extras and improve Atom-JEPA resilience
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+### Testing
+
+- **feature-generation**: Cover CheMeleon and Atom-JEPA with real weights
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+- **kumo**: Replace `test_kumo_weights.py` with comprehensive `test_kumo.py`
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+- **models**: Run Kumo and EpICL tests against the real weights
+  ([#154](https://github.com/Bayer-Group/MotherML/pull/154),
+  [`b07cb56`](https://github.com/Bayer-Group/MotherML/commit/b07cb5662be44c91d354538bd72ddc62bb9d36db))
+
+
 ## v4.1.4 (2026-12-16)
 
 ### Chores
