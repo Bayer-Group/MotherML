@@ -22,7 +22,8 @@ from mother.ml.models.m_catboost import (
 # the dedicated NODE suites (test_node_unit.py, test_node_uncertainty.py, test_node_target_scaling.py).
 # Exclude it from the fixture sweep; test_model_class_from_config only resolves classes, so it still covers NODE.
 # "mlp" and "flow" are NODE head types, not registry algorithms.
-_ALGORITHMS_WITH_OWN_TEST_SUITES = {"node"}
+# NODE and Kumo need their own setup (heavy checkpoints / dedicated suites).
+_ALGORITHMS_WITH_OWN_TEST_SUITES = {"node", "kumo"}
 STANDARD_ALGORITHMS = [a for a in ml.get_available_algorithms() if a not in _ALGORITHMS_WITH_OWN_TEST_SUITES]
 
 
