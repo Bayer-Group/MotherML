@@ -11,7 +11,7 @@ first real use.
   from the Hugging Face cache after the first run.
 
 The tabular foundation models (TabPFN, TabICL, Kumo) are covered with their real weights in
-``test_tabpfn.py``, ``test_tabicl.py`` and ``test_kumo_weights.py``.
+``test_tabpfn.py``, ``test_tabicl.py`` and ``test_kumo.py``.
 """
 
 import numpy as np

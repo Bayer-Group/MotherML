@@ -1,4 +1,4 @@
-"""Kumo with the real pretrained weights, on tiny data and on CPU.
+"""Kumo, mostly with the real pretrained weights, on tiny data and on CPU.
 
 ``test_kumo_embedding.py`` and ``test_epicl.py`` replace the Kumo network with a fake. These tests
 use the real checkpoints instead, so a broken download, a moved checkpoint, or a changed ``sdm`` or
@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from optuna.trial import FixedTrial
+from sklearn.exceptions import NotFittedError
 from sklearn.model_selection import KFold
 
 pytest.importorskip("sdm")
@@ -282,3 +283,138 @@ def test_mother_tuner_runs_with_the_real_weights(tiny):
     assert len(tuner.study.trials) == 3
     assert np.isfinite(tuner.study.best_value)
     assert np.isfinite(best.predict(tiny["X_query"])).all()
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The checks that TabPFN and TabICL have as well: parameters, invalid input, data containers and class labels
+# ----------------------------------------------------------------------------------------------------------------------
+
+ESTIMATORS = [KumoRegressorMother, KumoClassifierMother]
+ESTIMATOR_IDS = ["regressor", "classifier"]
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS, ids=ESTIMATOR_IDS)
+def test_default_parameters_and_prefix(estimator):
+    defaults = estimator().default_parameters()
+    assert defaults == {"size": "small", "device": None, "pretrained": True, "random_state": None}
+    assert estimator().default_parameters(prefix="est__") == {f"est__{key}": value for key, value in defaults.items()}
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS, ids=ESTIMATOR_IDS)
+def test_set_and_get_params(estimator):
+    model = estimator()
+    assert model.set_params(size="large", num_estimators=2) is model
+    params = model.get_params()
+    assert params["size"] == "large"
+    assert params["num_estimators"] == 2
+    assert params["pretrained"] is True
+    assert model.size == "large"
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS, ids=ESTIMATOR_IDS)
+def test_set_params_raises_error_on_unknown_keys(estimator):
+    with pytest.raises(ValueError, match="Unknown parameter 'not_a_parameter'"):
+        estimator().set_params(not_a_parameter=1)
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS, ids=ESTIMATOR_IDS)
+@pytest.mark.parametrize("invalid_input", [(None, None), (1, 2), (0.1, 0.2)], ids=["None", "int", "float"])
+def test_invalid_input_raises(estimator, invalid_input):
+    with pytest.raises(TypeError):
+        estimator(device="cpu").fit(*invalid_input)
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS, ids=ESTIMATOR_IDS)
+def test_empty_and_mismatched_input_raise(estimator):
+    model = estimator(device="cpu")
+    with pytest.raises(ValueError, match="must not be empty"):
+        model.fit(pd.DataFrame({"a": []}), pd.Series([], dtype=float))
+    with pytest.raises(ValueError, match="length mismatch"):
+        model.fit(pd.DataFrame({"a": [1.0, 2.0, 3.0]}), pd.Series([0.0, 1.0]))
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS, ids=ESTIMATOR_IDS)
+def test_predict_before_fit_raises(estimator, tiny):
+    with pytest.raises(NotFittedError):
+        estimator(device="cpu").predict(tiny["X_query"])
+
+
+def test_classifier_search_space_offers_all_sizes(tiny):
+    X, y = tiny["X_context"], tiny["y_class"].iloc[:N_CONTEXT]
+    model = KumoClassifierMother(device="cpu")
+    assert model.get_hyperparameter_space(X, y, FixedTrial({"size": "medium"})) == {"size": "medium"}
+    assert model.get_hyperparameter_space(X, y, FixedTrial({"est__size": "large"}), prefix="est__") == {
+        "est__size": "large"
+    }
+
+
+def test_set_params_after_fit_does_not_change_the_fitted_model(regressor, tiny):
+    before = regressor.predict(tiny["X_query"])
+    regressor.set_params(size="large", num_estimators=5)
+    assert (regressor.size, regressor.num_estimators) == ("small", 1)
+    np.testing.assert_array_equal(regressor.predict(tiny["X_query"]), before)
+
+
+def test_predictions_do_not_depend_on_the_container_of_x(regressor, tiny):
+    """A model fitted on a DataFrame predicts the same for an array, a list, and a frame with other column names."""
+    X_query = tiny["X_query"]
+    expected = regressor.predict(X_query)
+    for container in (X_query.to_numpy(), X_query.to_numpy().tolist(), X_query.set_axis(list("wxyz"), axis=1)):
+        np.testing.assert_allclose(regressor.predict(container), expected, rtol=1e-5, atol=1e-6)
+
+
+def test_predict_with_the_wrong_number_of_features_raises(regressor, tiny):
+    with pytest.raises(ValueError):
+        regressor.predict(tiny["X_query"].iloc[:, :3])
+
+
+@pytest.mark.parametrize("container", ["numpy", "list"])
+def test_fit_accepts_arrays_and_lists(tiny, container):
+    X = tiny["X_context"].to_numpy()
+    y = tiny["y_regression"].iloc[:N_CONTEXT].to_numpy()
+    if container == "list":
+        X, y = X.tolist(), y.tolist()
+    model = KumoRegressorMother(size="small", num_estimators=1, device="cpu", random_state=0).fit(X, y)
+    assert list(model.feature_names_in_) == ["f0", "f1", "f2", "f3"]
+    assert model.n_features_in_ == 4
+    rmse, baseline = _rmse_against_the_mean(model, tiny)
+    assert rmse < 0.5 * baseline
+
+
+def test_multiclass_probabilities_follow_the_order_of_classes(tiny):
+    """Three labels, given in a non-alphabetical first-seen order: the columns follow ``classes_``."""
+    score = tiny["X_context"]["a"] + tiny["X_context"]["b"]
+    labels = np.where(score < -0.7, "low", np.where(score > 0.7, "high", "mid"))
+    assert len(set(labels)) == 3
+    model = KumoClassifierMother(size="small", num_estimators=1, device="cpu", random_state=0)
+    model.fit(tiny["X_context"], labels)
+    assert list(model.classes_) == list(dict.fromkeys(labels))
+
+    probabilities = model.predict_proba(tiny["X_query"])
+    assert probabilities.shape == (len(tiny["X_query"]), 3)
+    np.testing.assert_allclose(probabilities.sum(axis=1), 1.0, atol=1e-5)
+    np.testing.assert_array_equal(model.predict(tiny["X_query"]), model.classes_[probabilities.argmax(axis=1)])
+
+
+def test_embedding_transformer_classification_with_groups_arrays_and_one_column(tiny):
+    X = tiny["X_context"].to_numpy()
+    y = tiny["y_class"].iloc[:N_CONTEXT].to_numpy()
+    groups = np.arange(N_CONTEXT) // 3
+    transformer = KumoEmbeddingTransformer(
+        model_type="classification",
+        n_folds=2,
+        random_state=0,
+        size="small",
+        num_estimators=1,
+        device="cpu",
+        return_separate_columns=False,
+    )
+    transformer.fit(X, y, groups=groups)
+
+    assert transformer.train_embeddings_.shape == (N_CONTEXT, EMBEDDING_DIM)
+    assert np.isfinite(transformer.train_embeddings_).all()
+    embeddings = transformer.transform(tiny["X_query"].to_numpy())
+    assert list(embeddings.columns) == ["kumoembedding"]
+    assert len(embeddings) == len(tiny["X_query"])
+    assert all(len(vector) == EMBEDDING_DIM for vector in embeddings["kumoembedding"])
+    assert list(transformer.get_feature_names_out()) == ["kumoembedding"]
