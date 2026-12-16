@@ -1258,13 +1258,63 @@ See `examples/notebooks/05_advanced/09_catboost_search_space_settings.ipynb` for
 
 ## Using Lasso with Hyperparameter Tuning
 
-### Providing your own Model
+`LassoRegressorMother` and `LassoClassifierMother` bring their own search space, so `MotherTuner.optimize` tunes them
+without anything else. The first trial is `default_parameters()`. Optuna's own trials come after it, as described in
+[Tuning CatBoost models](#tuning-catboost-models). Lasso is the smallest complete Mother model, which makes it a good
+starting point before you [provide your own model](#providing-your-own-model).
+
+| Model | Tuned parameters | Search range (log scale) | First trial |
+|---|---|---|---|
+| `LassoRegressorMother` | `alpha`, the strength of the L1 penalty | 1e-6 to 10 | `alpha=1e-3` |
+| `LassoRegressorMother(uncertainty=True)` | `alpha_1`, `alpha_2`, `lambda_1`, `lambda_2`, the Gamma priors of the ARD fit | 1e-9 to 1e-3 | all four 1e-6 |
+| | `threshold_lambda`, the precision above which ARD prunes a feature | 1e2 to 1e6 | 1e4 |
+| `LassoClassifierMother` | `C`, the inverse strength of the L1 penalty | 1e-6 to 10 | `C=1` |
+
+~~~py
+import pandas as pd
+from sklearn.datasets import make_regression
+from sklearn.model_selection import KFold
+
+from mother.ml.models.m_lasso import LassoRegressorMother
+from mother.optimization.core import MotherTuner
+
+X_array, y_array = make_regression(n_samples=200, n_features=30, n_informative=5, noise=5.0, random_state=0)
+X_lasso = pd.DataFrame(X_array, columns=[f"x{i}" for i in range(30)])
+y_lasso = pd.Series(y_array)  # MotherTuner expects pandas objects
+
+lasso_tuner = MotherTuner(scorer="r2", n_trials_optuna=15, n_startup_trials=5, n_threads_optuna=1)
+tuned_lasso = lasso_tuner.optimize(
+    LassoRegressorMother(), X_lasso, y_lasso, cross_validation=KFold(3, shuffle=True, random_state=0)
+)
+print(lasso_tuner.study.best_params)  # the chosen alpha
+print(f"{(tuned_lasso.coef_ != 0).sum()} of {X_lasso.shape[1]} coefficients are not zero")
+~~~
+
+The result is a fitted copy of the estimator with the best parameters. A larger `alpha` sets more coefficients to
+exactly zero, so tuning also decides how many features the model keeps. `LassoClassifierMother` is used the same way
+with a classification scorer such as `"roc_auc"`. Smaller `C` means a stronger penalty there.
+
+- **Target type.** Set `target_type` explicitly. `"single_target"` (default) fits a `Lasso`, and `"multi_target"`
+  fits a `MultiTaskLasso` that keeps or drops a feature for all targets together. The classifier supports only
+  `"single_target"`.
+- **Uncertainty.** `LassoRegressorMother(uncertainty=True)` fits an `ARDRegression` instead of a `Lasso`, so there is
+  no `alpha` to tune, and the ARD parameters in the table are searched instead. It requires a single target,
+  `positive=False` and no `sample_weight`. The [Prediction and Uncertainty Interface](#prediction-and-uncertainty-interface)
+  chapter describes what `predict_uncertainty` returns.
+- **Classifier solver.** `solver="auto"` uses `liblinear` for binary and `saga` for multiclass targets, and
+  `class_weight="balanced"` is the default. `saga` converges much better on standardised features, so scale the
+  inputs for multiclass targets.
+- **Missing targets** are not supported. Remove or impute those rows first.
+
+See `examples/notebooks/03_classification/01_lasso_classification.ipynb` for a classification walk-through.
+
+## Providing your own Model
 
 To provide your own model and make this step as easy as possible, we provide the `AbstractMotherPipelineClass`.
 
 ::: mother.ml.core.AbstractMotherPipeline
 
-Your own model just has to inherit from that class and implement the required functions that provide the hyperparameters you want to tune. For example, see the implementation of the Lasso model. Since lasso basically has one parameter to be tuned, the implementation is fairly easy.
+Your own model just has to inherit from that class and implement the required functions that provide the hyperparameters you want to tune. For example, see the implementation of the Lasso model, listed below. Since lasso basically has one parameter to be tuned, the implementation is fairly easy.
 
 The method `additional_default_parameters` is optional. It returns further complete starting configurations for the
 optional branches of your search space, one per branch, and `MotherTuner` runs them after `default_parameters`. A
@@ -1272,7 +1322,7 @@ model that does not define it, or inherits the default, gets no extra starts and
 for plain estimators that only implement `get_hyperparameter_space` and `default_parameters`. See
 [Why the search space is built this way](#why-the-search-space-is-built-this-way) for when starts help.
 
-~~~python title="Lasso with Hyperparameter Tuning"
+~~~python title="LassoRegressorMother and LassoClassifierMother (m_lasso.py)"
 --8<-- "src/mother/ml/models/m_lasso.py"
 ~~~
 
