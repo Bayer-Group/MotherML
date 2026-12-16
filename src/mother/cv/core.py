@@ -196,24 +196,71 @@ class TanimotoGroupingFromMols(
         self.name = "tanimoto-group"
 
     def transform(self, valid_compounds: Iterable[chem.Chem.Mol], **kwargs: Any) -> npt.NDArray[np.float64]:
+        """Assign a Tanimoto cluster id to every molecule.
+
+        The output has one row per input entry, in the input order. Entries without a molecule
+        (``None`` or ``NaN``, for example from a missing or unparsable SMILES) are left out of
+        the clustering and receive ``NaN`` as their group id, matching how the fingerprint
+        generators mark such rows. Downstream, ``get_cv_folds`` rejects ``NaN`` groups, so drop
+        those rows (for example ``groups.notna()``) before running group-based cross validation.
+
+        Raises:
+            TypeError: If an entry is neither an RDKit molecule nor a missing value.
+        """
         check_is_fitted(self, "generator")
 
         # RDKit indexes this sequence by position. A pandas Series indexes by label, so a
         # gap in the index (for example after dropna) raises KeyError. A list is positional.
         molecules = list(valid_compounds)
+        valid_positions: npt.NDArray[np.intp] = self._valid_molecule_positions(molecules)
+
+        y: npt.NDArray[np.float64] = np.full((len(molecules), 1), np.nan)
+        if valid_positions.size == 0:
+            if molecules:
+                module_logger.warning("No molecule available for Tanimoto grouping; all groups are NaN")
+            return y
+
+        # A missing molecule must never reach the fingerprint list: RDKit's LeaderPicker
+        # segfaults on a None entry instead of raising.
         fingerprints: tuple[DataStructs.ExplicitBitVect, ...] = self.generator.GetFingerprints(
-            molecules, kwargs.get("numThreads", 1)
+            [molecules[position] for position in valid_positions], kwargs.get("numThreads", 1)
         )
 
         clusters: dict[int, List[int]] = cv_methods.tanimoto_sphere_exclusion_clustering(
             fingerprints, similarity_threshold=self.similarity_threshold
         )
 
-        y: npt.NDArray[np.float64] = np.full((len(fingerprints), 1), np.nan)
         for cluster, member in clusters.items():
-            y[member, 0] = cluster
+            y[valid_positions[member], 0] = cluster
 
         return y
+
+    @staticmethod
+    def _valid_molecule_positions(molecules: List[Any]) -> npt.NDArray[np.intp]:
+        """Return the positions of entries that hold an RDKit molecule.
+
+        Missing values (``None`` or a float ``NaN``) are skipped with a warning.
+
+        Raises:
+            TypeError: If an entry is neither a molecule nor a missing value.
+        """
+        valid: List[int] = []
+        n_missing: int = 0
+        for position, molecule in enumerate(molecules):
+            if isinstance(molecule, Chem.Mol):
+                valid.append(position)
+            elif molecule is None or (isinstance(molecule, float) and np.isnan(molecule)):
+                n_missing += 1
+            else:
+                raise TypeError(
+                    f"Tanimoto grouping expects RDKit molecules, got {type(molecule).__name__} at position {position}"
+                )
+        if n_missing:
+            module_logger.warning(
+                f"{n_missing} of {len(molecules)} entries have no molecule (missing or unparsable SMILES); "
+                "they are excluded from Tanimoto clustering and get a NaN group."
+            )
+        return np.asarray(valid, dtype=np.intp)
 
 
 class MurckoScaffoldGroupingFromMols(DefaultGrouping):
