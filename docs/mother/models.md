@@ -16,12 +16,13 @@ At the moment, the built-in algorithm groups are:
 - `kumo`
 - `tabm`
 
-`node` , `tabicl` , `tabpfn` and `tabm` are optional extras and require their dependencies to be
+`node` , `tabicl` , `tabpfn` , `kumo` and `tabm` are optional extras and require their dependencies to be
 installed before they show up in the registry, e.g.:
 
 ```bash
 pip install 'mother-ml[node]'
 pip install 'mother-ml[tabicl]'
+pip install 'mother-ml[kumo]'
 ```
 
 You can always verify what is available in your environment:
@@ -50,19 +51,9 @@ print(ml.get_supported_models())
 data with differentiable oblivious decision trees, optionally paired with a probabilistic "flow"
 head (NodeFlow) for uncertainty-aware regression. `tabicl` wraps
 [TabICL](https://github.com/soda-inria/tabicl), an in-context tabular foundation model.
-`kumo` wraps NVIDIA Kumo Tabular. `KumoEmbeddingTransformer` returns Kumo's per-row
-embeddings (512 dimensions for the default `small` size) from a hook on the network's
-`row_embedding`, with out-of-fold vectors for the training data like
-`TabICLEmbeddingTransformer`; it also works on a regressor with `epicl_uncertainty=True` (with `shared_trunk=True`), because EpICL runs Kumo's own `row_embedding`. On `KumoRegressorMother`, `TabICLRegressorMother`
-and `TabPFNRegressorMother` the default uncertainty is the interquartile range, and `return_quantiles=True` still
-returns the quantile matrix. `epicl_uncertainty=True` is the other choice, the way CatBoost's
-`data_uncertainty=True` selects `RMSEWithUncertainty`: the quantiles stay, and EpICL
-fills the mean of the predictive distribution (`mean_predictions`) and the knowledge and
-data columns. On TabICL and TabPFN, `pred` stays the model's own mean. EpICL is part of the
-`kumo`, `tabicl` and `tabpfn` extras. With `epicl_uncertainty=True`, `acquisition_batch`
-is the batch rule from EpICL's active-learning notebook: positions into a pool, chosen so the labels
-shrink the variance of the function at `X_score`. The worked example is
-[09_epicl_batch_active_learning.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_epicl_batch_active_learning.ipynb).
+`kumo` wraps NVIDIA Kumo Tabular, another in-context tabular foundation model. TabPFN, TabICL and Kumo share
+their uncertainty options and the optional EpICL head, which are described in
+[Tabular foundation models and EpICL](#tabular-foundation-models-and-epicl).
 `tabm` wraps [TabM](https://github.com/yandex-research/tabm), a batch-trained neural ensemble,
 through skorch. Install it with `pip install 'mother-ml[tabm]'`.
 
@@ -102,6 +93,91 @@ from mother import ml
 all_catboost_models = ml.get_model_class_by_algorithm("catboost")
 print([m.__name__ for m in all_catboost_models])
 ```
+
+## Tabular foundation models and EpICL
+
+`tabpfn`, `tabicl` and `kumo` wrap pretrained **in-context** models. They do not train on your data: `fit` stores the
+labelled rows and the pretrained network reads them when it predicts. That makes fitting fast and gives good results
+with few labels, which is the typical situation in early drug-discovery projects. The weights are downloaded on first
+use.
+
+| Algorithm key | Classes | Extra | Weights |
+|---|---|---|---|
+| `tabpfn` | `TabPFNRegressorMother`, `TabPFNClassifierMother` | `tabpfn` | TabPFN V2 checkpoints. Strong on small tables (up to about 10,000 rows) |
+| `tabicl` | `TabICLRegressorMother`, `TabICLClassifierMother` | `tabicl` | TabICL checkpoint. Scales to larger tables; SHAP explanations with `explain` and `plot_shap` |
+| `kumo` | `KumoRegressorMother`, `KumoClassifierMother` | `kumo` | NVIDIA Kumo Tabular from Hugging Face, `size="small"` (default), `"medium"` or `"large"` |
+
+All of them are used like any other Mother model, in a pipeline, with `mother_cv` or with `MotherTuner`.
+
+```py
+from mother.ml.models.m_kumo import KumoRegressorMother
+
+model = KumoRegressorMother(size="small", num_estimators=1, random_state=0)
+model.fit(X_train, y_train)
+model.predict(X_test)  # mean of the predicted distribution
+model.predict_uncertainty(X_test)  # total_uncertainty is the interquartile range
+```
+
+### Uncertainty without EpICL
+
+On `KumoRegressorMother`, `TabICLRegressorMother` and `TabPFNRegressorMother` the default uncertainty comes from the
+predicted quantiles. `total_uncertainty` is the interquartile range, and `return_quantiles=True` also returns the
+quantile matrix. The mean and the knowledge and data columns stay empty, because the quantiles alone cannot separate
+the two kinds of uncertainty.
+
+### Uncertainty and batch selection with EpICL
+
+`epicl_uncertainty=True` adds the [EpICL](https://arxiv.org/abs/2612.04473) head to a regressor. It is available on
+Kumo, TabICL and TabPFN, and the extras of all three include it. The quantiles stay, and you also get:
+
+| Output | Meaning |
+|---|---|
+| `mean_predictions` | Mean of the predictive distribution. On Kumo it equals `pred`. On TabICL and TabPFN, `pred` stays the model's own mean and `mean_predictions` is EpICL's, which is close but not identical |
+| `knowledge_uncertainty` | What the model has not learned yet. It is large far from the labelled rows and shrinks when you label nearby rows |
+| `data_uncertainty` | Noise in the target. More labels do not remove it |
+| `total_uncertainty` | The two combined: `total² = knowledge² + data²` |
+| `acquisition_batch(X_pool, batch_size, X_score=None)` | Chooses a batch of rows to label next |
+| `predict_mean_quantiles` | Quantiles of the posterior of the mean `E[y \| x]` (default levels 0.05, 0.5, 0.95) |
+
+`predict_uncertainty(X, uncertainty_for_opt=True)` returns the knowledge uncertainty, one number per row, for
+active-learning and Bayesian-optimization loops that rank a pool row by row.
+
+Ranking row by row has a weakness: if one region is poorly covered, all its rows score high, and the top rows are
+neighbours, so most of the batch is redundant. EpICL also predicts how the errors at *different* rows go together, so
+`acquisition_batch` chooses rows whose labels would together reduce the variance the most at the rows in `X_score`
+(integrated variance reduction). It returns **positions** into `X_pool`, not index labels, so use `.iloc[positions]`
+on a DataFrame. Leave `X_score` out to score the pool against itself. It raises when `epicl_uncertainty=False`, so an
+existing loop never silently falls back to a per-row ranking.
+
+```py
+model = KumoRegressorMother(size="small", num_estimators=1, epicl_uncertainty=True, random_state=0)
+model.fit(X_labelled, y_labelled)
+
+frame = model.predict_uncertainty(X_pool)  # pred, mean_predictions, knowledge/data/total_uncertainty
+positions = model.acquisition_batch(X_pool, batch_size=10, X_score=X_test)
+next_to_label = X_pool.iloc[positions]
+```
+
+Things to keep in mind:
+
+- EpICL is for regression. The classifiers have no `epicl_uncertainty` option.
+- Kumo's `size="medium"` is not an EpICL checkpoint. Use `small` or `large`.
+- Conditioning on the labelled rows is exact, which is comfortable up to about 10,000 rows. Above that, pass `rff=4096`.
+- A joint covariance over `X_score` costs `n_estimators * n_draws * rows² * 8` bytes. Keep `X_score` to a few hundred
+  rows. `acquisition_batch` refuses a block that would not fit.
+- Uncertainty values are not comparable between models. Use them to rank rows within one model.
+
+The notebook [09_kumo_epicl_uncertainty_and_batch_selection.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_kumo_epicl_uncertainty_and_batch_selection.ipynb)
+walks through all of this on a real two-feature dataset that can be drawn on a map, including a labelling loop that
+compares random, per-row and batch selection.
+
+### Embeddings
+
+`KumoEmbeddingTransformer`, `TabICLEmbeddingTransformer` and `TabPFNEmbeddingTransformer` return the model's per-row
+embeddings (512 dimensions for Kumo `small`), with out-of-fold vectors for the training rows so they can feed a
+downstream model without leaking labels. `KumoEmbeddingTransformer` also works on a regressor with
+`epicl_uncertainty=True` and `shared_trunk=True`. See
+[07_tabicl_embedding_transformer.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/07_tabicl_embedding_transformer.ipynb).
 
 ## TabM with skorch
 
@@ -912,8 +988,9 @@ uncertainty is computed from. `pred` is always the point prediction of `predict(
 `mean_predictions` is the mean of the ensemble members, which differs from the full model's `pred`. For NODE, `pred` is the
 mode of the predictive distribution, and `mean_predictions` is the mean of the Monte Carlo samples (flow samples or dropout
 passes). Where `pred` already is that mean, the column stays empty. `LassoRegressorMother(uncertainty=True)` is one such
-case, because `pred` is the ARD posterior mean. Random Forest, TabPFN and TabICL report quantiles instead of a mean and a
-standard deviation, and their `total_uncertainty` is the interquartile range. `CatboostGaussianProcessRegressorMother` also
+case, because `pred` is the ARD posterior mean. Random Forest, TabPFN, TabICL and Kumo report quantiles instead of a mean and a
+standard deviation, and their `total_uncertainty` is the interquartile range. With `epicl_uncertainty=True` on TabPFN, TabICL and Kumo regressors, the mean and
+the knowledge and data columns are filled as well. `CatboostGaussianProcessRegressorMother` also
 leaves the column empty. This holds for one target and for several targets alike.
 Classifier uncertainties are entropies in nats:
 `data_uncertainty` is the mean entropy of the ensemble members, `total_uncertainty` the entropy of their mean
@@ -928,7 +1005,7 @@ probability that the label is 1 and `proba_0` is `1 - proba_1`.
 | CatBoost and NODE multi-label, including one label | `target_<idx>_proba_0`, `target_<idx>_proba_1` |
 | Random Forest with several outputs | `target_<idx>_proba_<i>` for each output |
 | Random Forest with one output | `proba_0` … `proba_<C-1>`, as a single-target CatBoost classifier |
-| Lasso, TabPFN and TabICL classifiers | `proba_0` … `proba_<C-1>`. Each classifies one target, and the shared fallback writes `predict_proba` |
+| Lasso, TabPFN, TabICL and Kumo classifiers | `proba_0` … `proba_<C-1>`. Each classifies one target, and the shared fallback writes `predict_proba` |
 | `EnsembleDerivedUncertaintyClassifier` and `EnsembleAverageUncertaintyClassifier` | `proba_0` … `proba_<C-1>` |
 
 A single CatBoost or NODE label stays on `target_0_`. CatBoost's `predict_proba` returns `[P(0), P(1)]` for that

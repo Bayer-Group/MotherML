@@ -851,6 +851,7 @@ class TabICLRegressorMother(TabICLRegressor, _TabICLHyperParams, _TabICLExplaine
                 "rff": None if self.rff is None else int(self.rff),
                 "random_state": 0,
             },
+            extra="tabicl",
         )
         model.fit(X, y)
         self.epicl_model_ = model

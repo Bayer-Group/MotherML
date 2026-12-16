@@ -153,3 +153,13 @@ class TestAtomJEPARealWeights:
         # The default mean over the eight blocks is the mean of the flattened blocks.
         mean = flat.reshape(2, 8, 256).mean(axis=1)
         np.testing.assert_allclose(mean, embeddings["bio"][1][:2], rtol=1e-4, atol=1e-5)
+
+    def test_molecule_without_force_field_parameters_leaves_a_nan_row(self, embeddings):
+        """A boronic ester: the encoder raises 'MMFF94 has no parameters for some atoms' for it."""
+        transformer = embeddings["bio"][0]
+        mols = _mols(["CCO", "CCCC1(C)COB(c2ccc(C)cc2)OC1", "c1ccccc1O"])
+        result = transformer.transform(mols)
+        assert result.shape == (3, 256)
+        assert np.isnan(result[1]).all()
+        assert np.isfinite(result[[0, 2]]).all()
+        np.testing.assert_allclose(result[[0, 2]], embeddings["bio"][1][:2], rtol=1e-4, atol=1e-5)

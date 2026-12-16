@@ -21,12 +21,16 @@ _MAX_JOINT_COV_BYTES = 2 * 1024**3
 _MIN_DENOM = 1e-18
 
 
-def require_epicl() -> Any:
-    """Import ``epicl`` or raise an error that names the Mother extra."""
+def require_epicl(extra: str) -> Any:
+    """Import ``epicl`` or raise an error that names the Mother extra of the model that needs it.
+
+    EpICL is not an extra of its own. ``epicl_uncertainty=True`` only exists on the Kumo, TabICL and TabPFN
+    regressors, and the ``kumo``, ``tabicl`` and ``tabpfn`` extras each install it.
+    """
     try:
         import epicl
     except ImportError as exc:
-        raise ExtrasDependencyImportError("epicl", exc) from exc
+        raise ExtrasDependencyImportError(extra, exc) from exc
     return epicl
 
 
@@ -203,12 +207,12 @@ def select_batch(
 
 
 def make_kumo_epi(params: dict) -> Any:
-    return require_epicl().KumoEpiRegressor(**params)
+    return require_epicl("kumo").KumoEpiRegressor(**params)
 
 
-def make_copula(marginals: Any, params: dict) -> Any:
-    """EpICL's copula on the quantiles of another fitted model (TabICL, TabPFN)."""
-    return require_epicl().EpiCopulaRegressor(marginals=marginals, **params)
+def make_copula(marginals: Any, params: dict, *, extra: str) -> Any:
+    """EpICL's copula on the quantiles of another fitted model. ``extra`` is ``"tabicl"`` or ``"tabpfn"``."""
+    return require_epicl(extra).EpiCopulaRegressor(marginals=marginals, **params)
 
 
 class TabICLQuantileMarginals:

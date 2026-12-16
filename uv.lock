@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11, <3.15"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -2795,11 +2795,6 @@ chemprop = [
 clustering = [
     { name = "kmedoids" },
 ]
-epicl = [
-    { name = "epicl" },
-    { name = "structured-data-models" },
-    { name = "torch" },
-]
 kumo = [
     { name = "epicl" },
     { name = "structured-data-models" },
@@ -2880,7 +2875,6 @@ requires-dist = [
     { name = "catboost", specifier = ">=1.2.9,<=1.2.10" },
     { name = "chemprop", marker = "extra == 'chemprop'", specifier = ">=2.2,<3" },
     { name = "colorama", specifier = ">=0.4.6,<0.5" },
-    { name = "epicl", marker = "extra == 'epicl'", specifier = ">=0.1.0,<0.2" },
     { name = "epicl", marker = "extra == 'kumo'", specifier = ">=0.1.0,<0.2" },
     { name = "epicl", marker = "extra == 'tabicl'", specifier = ">=0.1.0,<0.2" },
     { name = "epicl", marker = "extra == 'tabpfn'", specifier = ">=0.1.0,<0.2" },
@@ -2905,12 +2899,10 @@ requires-dist = [
     { name = "seaborn", marker = "extra == 'report'", specifier = ">=0.13.2,<0.14" },
     { name = "skorch", marker = "extra == 'node'", specifier = ">=1.4.0,<2" },
     { name = "skorch", marker = "extra == 'tabm'", specifier = ">=1.4.0,<2" },
-    { name = "structured-data-models", marker = "extra == 'epicl'", specifier = ">=0.2.1,<1" },
     { name = "structured-data-models", marker = "extra == 'kumo'", specifier = ">=0.2.1,<1" },
     { name = "tabicl", extras = ["shap"], marker = "extra == 'tabicl'", specifier = ">=2.1.1" },
     { name = "tabpfn", marker = "extra == 'tabpfn'", specifier = "==10.1.0" },
     { name = "torch", marker = "extra == 'atom-jepa'", specifier = ">=2.3.0,<3" },
-    { name = "torch", marker = "extra == 'epicl'", specifier = ">=2.7.0,<3" },
     { name = "torch", marker = "extra == 'kumo'", specifier = ">=2.7.0,<3" },
     { name = "torch", marker = "extra == 'node'", specifier = ">=2.3.0,<3" },
     { name = "torch", marker = "extra == 'tabicl'", specifier = ">=2.11.0,<3" },
@@ -2920,7 +2912,7 @@ requires-dist = [
     { name = "umap-learn", marker = "extra == 'report'", specifier = ">=0.5.12,<0.6" },
     { name = "zuko", marker = "extra == 'node'", specifier = ">=1.6.0,<2" },
 ]
-provides-extras = ["torch", "tabm", "report", "rna", "clustering", "tabpfn", "node", "chemprop", "atom-jepa", "tabicl", "kumo", "epicl"]
+provides-extras = ["torch", "tabm", "report", "rna", "clustering", "tabpfn", "node", "chemprop", "atom-jepa", "tabicl", "kumo"]
 
 [package.metadata.requires-dev]
 dev = [

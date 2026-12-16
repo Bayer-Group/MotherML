@@ -117,6 +117,47 @@ def test_atom_jepa_batching_preserves_invalid_rows() -> None:
     assert np.isnan(transformer.transform([None, "invalid"])).all()
 
 
+def test_atom_jepa_molecule_that_cannot_be_embedded_leaves_a_nan_row(caplog) -> None:
+    """Atom-JEPA raises for molecules it has no conformer or force-field parameters for. Only that row is lost."""
+    calls: list[list[str]] = []
+
+    def embedder(smiles_batch):
+        calls.append(list(smiles_batch))
+        if "CC" in smiles_batch:
+            raise RuntimeError("'CC': embedded 0 of 1 conformers")
+        return np.arange(len(smiles_batch) * 2, dtype=np.float32).reshape(len(smiles_batch), 2) + 1
+
+    molecules = [Chem.MolFromSmiles(smiles) for smiles in ["CCO", "CC", "C", "CCC"]]
+    transformer = AtomJEPAFingerprintTransformer(output_dim=2, batch_size=4, embedder=embedder)
+
+    with caplog.at_level("WARNING"):
+        result = transformer.fit_transform(molecules)
+
+    assert result.shape == (4, 2)
+    assert np.isnan(result[1]).all()
+    assert np.isfinite(result[[0, 2, 3]]).all()
+    assert calls[0] == ["CCO", "CC", "C", "CCC"]  # the whole batch first, then one molecule at a time
+    assert calls[1:] == [["CCO"], ["CC"], ["C"], ["CCC"]]
+    assert "'CC'" in caplog.text
+
+
+def test_atom_jepa_raises_when_no_molecule_can_be_embedded() -> None:
+    def embedder(smiles_batch):
+        raise RuntimeError("model could not be run")
+
+    transformer = AtomJEPAFingerprintTransformer(output_dim=2, batch_size=2, embedder=embedder)
+    with pytest.raises(RuntimeError, match="model could not be run"):
+        transformer.fit_transform([Chem.MolFromSmiles("CCO"), Chem.MolFromSmiles("CC")])
+
+
+def test_atom_jepa_wrong_embedding_shape_still_raises() -> None:
+    transformer = AtomJEPAFingerprintTransformer(
+        output_dim=2, batch_size=2, embedder=lambda smiles: np.zeros((len(smiles), 3), dtype=np.float32)
+    )
+    with pytest.raises(ValueError, match="Expected embedding size 2 but received 3"):
+        transformer.fit_transform([Chem.MolFromSmiles("CCO"), Chem.MolFromSmiles("CC")])
+
+
 @pytest.mark.parametrize("return_separate_columns", [True, False])
 def test_atom_jepa_factory_vector_column_layout(return_separate_columns) -> None:
     molecules = pd.Series(

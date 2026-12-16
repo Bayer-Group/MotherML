@@ -80,7 +80,7 @@ clustering = [
   "kmedoids>=0.5.3.1,<0.6",
 ]
 
-### TabPFN (includes EpICL for epicl_uncertainty=True)
+### TabPFN (includes EpICL for epicl_uncertainty=True; EpICL has no extra of its own)
 tabpfn = [
   "tabpfn==10.1.0",
   "epicl>=0.1.0,<0.2",
@@ -117,16 +117,6 @@ tabicl = [
 kumo = [
   "structured-data-models>=0.2.1,<1",
   "epicl>=0.1.0,<0.2",
-  "torch>=2.7.0,<3",
-]
-
-### EpICL, already part of the kumo, tabicl and tabpfn extras
-# Code is BSD-3-Clause. Weights include Kumo-Tabular weights (OpenMDW-1.1)
-# and are downloaded from Hugging Face, not vendored here.
-# Already part of the kumo, tabicl and tabpfn extras.
-epicl = [
-  "epicl>=0.1.0,<0.2",
-  "structured-data-models>=0.2.1,<1",
   "torch>=2.7.0,<3",
 ]
 

@@ -81,7 +81,8 @@ def test_joint_covariance_refuses_an_oversized_pool():
         require_joint_fits(n_rows=20_000, n_estimators=16, n_draws=32)
 
 
-def test_missing_epicl_extra_names_the_extra(monkeypatch):
+@pytest.mark.parametrize("extra", ["kumo", "tabicl", "tabpfn"])
+def test_missing_epicl_names_the_extra_of_the_model(monkeypatch, extra):
     import builtins
 
     real_import = builtins.__import__
@@ -94,8 +95,8 @@ def test_missing_epicl_extra_names_the_extra(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", blocked)
     from mother.ml.models._epicl import require_epicl
 
-    with pytest.raises(ExtrasDependencyImportError, match=r"mother-ml\[epicl\]"):
-        require_epicl()
+    with pytest.raises(ExtrasDependencyImportError, match=rf"mother-ml\[{extra}\]"):
+        require_epicl(extra)
 
 
 class _FakeLaw:
@@ -156,7 +157,7 @@ def test_tabicl_epicl_uncertainty_keeps_return_quantiles_and_the_default_stays_i
 
     captured = {}
 
-    def make_copula(marginals, params):
+    def make_copula(marginals, params, *, extra):
         captured["params"] = params
         assert params["fit_marginals"] is False
         assert not hasattr(marginals, "fit")
@@ -255,7 +256,7 @@ def test_tabpfn_epicl_uncertainty_keeps_return_quantiles_and_the_default_stays_i
 
     captured = {}
 
-    def make_copula(marginals, params):
+    def make_copula(marginals, params, *, extra):
         captured["params"] = params
         assert not hasattr(marginals, "fit")
         assert marginals.predict_quantiles(np.zeros((2, 3)), [0.25, 0.75]).shape == (2, 2)

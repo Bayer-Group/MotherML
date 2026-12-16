@@ -304,7 +304,7 @@ class AtomJEPAFingerprintTransformer(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X: Iterable) -> np.ndarray | pd.DataFrame:
-        """Convert RDKit Mol objects to Atom-JEPA embeddings; invalid rows stay NaN."""
+        """Convert RDKit Mol objects to Atom-JEPA embeddings; invalid or unembeddable molecules stay NaN."""
         check_is_fitted(self, "is_fitted_")
         self._validate_params()
         output_dim = self.output_dim_
@@ -328,18 +328,44 @@ class AtomJEPAFingerprintTransformer(BaseEstimator, TransformerMixin):
             return self._format_output(out, X)
 
         valid_indices = np.flatnonzero(valid_mask)
+        n_failed = 0
+        last_error: Optional[Exception] = None
         for start in range(0, len(valid_smiles), self.batch_size):
             batch = valid_smiles[start : start + self.batch_size]
-            batch_embeddings = np.asarray(self.embedder_(batch), dtype=np.float32)
-            if batch_embeddings.ndim != 2:
-                raise ValueError("Atom-JEPA embedder must return a 2D array.")
-            if batch_embeddings.shape[1] != output_dim:
-                raise ValueError(f"Expected embedding size {output_dim} but received {batch_embeddings.shape[1]}.")
-            if batch_embeddings.shape[0] != len(batch):
-                raise ValueError(f"Expected {len(batch)} embedding rows but received {batch_embeddings.shape[0]}.")
             batch_indices = valid_indices[start : start + len(batch)]
+            try:
+                batch_embeddings = self._checked_embeddings(batch, output_dim)
+            except Exception as batch_error:  # noqa: BLE001 - conformer generation raises several error types
+                # Atom-JEPA builds a conformer per molecule and raises when it cannot, for example "embedded 0 of 1
+                # conformers" or "MMFF94 has no parameters for some atoms". Embed the batch molecule by molecule,
+                # so one such molecule leaves a NaN row instead of losing the whole batch.
+                module_logger.info("Atom-JEPA failed on a batch (%s); retrying one molecule at a time.", batch_error)
+                for smiles_value, row in zip(batch, batch_indices):
+                    try:
+                        out[row, :] = self._checked_embeddings([smiles_value], output_dim)[0]
+                    except Exception as error:  # noqa: BLE001
+                        n_failed += 1
+                        last_error = error
+                        module_logger.warning(
+                            "Atom-JEPA could not embed %r (%s); the row stays NaN.", smiles_value, error
+                        )
+                continue
             out[batch_indices, :] = batch_embeddings
+        if last_error is not None and n_failed == len(valid_smiles):
+            # Every molecule failed: this is a broken setup, not a few hard molecules.
+            raise last_error
         return self._format_output(out, X)
+
+    def _checked_embeddings(self, smiles_batch: Sequence[str], output_dim: int) -> np.ndarray:
+        """Embed one batch and check the shape of what the embedder returned."""
+        embeddings = np.asarray(self.embedder_(smiles_batch), dtype=np.float32)
+        if embeddings.ndim != 2:
+            raise ValueError("Atom-JEPA embedder must return a 2D array.")
+        if embeddings.shape[1] != output_dim:
+            raise ValueError(f"Expected embedding size {output_dim} but received {embeddings.shape[1]}.")
+        if embeddings.shape[0] != len(smiles_batch):
+            raise ValueError(f"Expected {len(smiles_batch)} embedding rows but received {embeddings.shape[0]}.")
+        return embeddings
 
     def _format_output(self, embeddings: np.ndarray, X: Iterable) -> np.ndarray | pd.DataFrame:
         if self.return_separate_columns:

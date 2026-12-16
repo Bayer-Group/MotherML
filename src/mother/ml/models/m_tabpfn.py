@@ -367,6 +367,7 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
                 "rff": None if self.rff is None else int(self.rff),
                 "random_state": 0,
             },
+            extra="tabpfn",
         )
         model.fit(X, y)
         self.epicl_model_ = model

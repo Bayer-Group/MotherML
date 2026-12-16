@@ -51,10 +51,9 @@ To keep the package size small, some dependencies are added as optional extras. 
 | `rna` | Gene expression (transcriptomics) preprocessing | anndata, scanpy | Needed for `mother.ml.rna` |
 | `clustering` | K-medoids compound clustering | kmedoids | Needed for `KMedoidsGroupingFromMols` |
 | `torch` | PyTorch | torch | **Adds several GB to the environment!** |
-| `tabpfn` | TabPFN models | tabpfn, epicl, torch | Tabular foundation model; downloads a checkpoint on first use |
-| `tabicl` | TabICL models and SHAP explainability | tabicl[shap], epicl, torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
-| `kumo` | NVIDIA Kumo Tabular models | structured-data-models, epicl, torch | In-context tabular FM; downloads weights from Hugging Face on first use |
-| `epicl` | EpICL (`epicl_uncertainty=True`): mean, knowledge/data split and batch acquisition for Kumo, TabICL and TabPFN | epicl, structured-data-models, torch | Joint law and a knowledge/data split. Weights download on first use (OpenMDW-1.1). Already part of the `kumo`, `tabicl` and `tabpfn` extras |
+| `tabpfn` | TabPFN models, and EpICL (`epicl_uncertainty=True`) | tabpfn, epicl, torch | Tabular foundation model; downloads a checkpoint on first use |
+| `tabicl` | TabICL models, SHAP explainability and EpICL (`epicl_uncertainty=True`) | tabicl[shap], epicl, torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
+| `kumo` | NVIDIA Kumo Tabular models, and EpICL (`epicl_uncertainty=True`) | structured-data-models, epicl, torch | In-context tabular FM; downloads weights from Hugging Face on first use. EpICL adds a knowledge/data split and batch acquisition (weights under OpenMDW-1.1, downloaded on first use) |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
 | `tabm` | TabM regression and classification | torch, skorch | Neural ensembles trained with mini-batches |
 | `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
@@ -563,7 +562,7 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
 | [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
-| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, EpICL batch active learning, TabM |
+| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, Kumo and EpICL (uncertainty and batch selection), TabM |
 
 ## Contributing
 
