@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.1.4 (2026-12-16)
+
+### Chores
+
+- **deps**: Bump tabpfn from 10.1.0 to 10.3.0
+  ([#187](https://github.com/Bayer-Group/MotherML/pull/187),
+  [`3212db5`](https://github.com/Bayer-Group/MotherML/commit/3212db52335a0edf6eeb067df3e63e44a3c55870))
+
+
 ## v4.1.3 (2026-12-16)
 
 ### Chores
