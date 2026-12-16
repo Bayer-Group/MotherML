@@ -64,6 +64,7 @@ def test_get_model_class_by_algorithm_and_type_invalid_type():
         ("m_randomForest", "randomforest"),
         ("m_tabicl", "tabicl"),
         ("m_tabpfn", "tabpfn"),
+        ("m_kumo", "kumo"),
         # Regression test for #68: algorithm names starting with 'm' were
         # mangled by str.lstrip, which strips a *set* of characters instead
         # of a prefix (e.g. 'm_mlp' became 'lp')
