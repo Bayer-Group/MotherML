@@ -82,7 +82,7 @@ clustering = [
 
 ### TabPFN (includes EpICL for epicl_uncertainty=True; EpICL has no extra of its own)
 tabpfn = [
-  "tabpfn==10.1.0",
+  "tabpfn==10.3.0",
   "epicl>=0.1.0,<0.2",
   "torch>=2.3.0,<3",
 ]
