@@ -643,7 +643,9 @@ def test_multitarget_missing_labels(data, small_params, estimator, as_frame, arc
     per_task = result[[f"target_{task}_knowledge_uncertainty" for task in range(2)]]
     np.testing.assert_allclose(optimization, per_task.max(axis=1).to_numpy())
     if estimator is TabMRegressorMother:
-        np.testing.assert_allclose(model.target_scaler_.mean_, np.nanmean(targets, axis=0), rtol=0, atol=1e-8)
+        # The first task has a 1e8 offset, where one float64 step is about 1.5e-8, so an absolute tolerance below
+        # that demands bit-identical sums. A few steps of relative tolerance still catches any loss of precision.
+        np.testing.assert_allclose(model.target_scaler_.mean_, np.nanmean(targets, axis=0), rtol=1e-15, atol=0)
         np.testing.assert_allclose(model.target_scaler_.scale_, np.nanstd(targets, axis=0), atol=1e-7)
         assert predictions.dtype == np.float64
         for task in range(2):
