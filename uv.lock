@@ -2765,7 +2765,7 @@ wheels = [
 
 [[package]]
 name = "mother-ml"
-version = "4.1.1"
+version = "4.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "boruta" },
