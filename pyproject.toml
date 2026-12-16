@@ -80,6 +80,13 @@ tabpfn = [
   "torch>=2.3.0,<3",
 ]
 
+### Gaussian processes
+gp = [
+  "gpytorch>=1.11,<2",
+  "skorch>=1.4.0,<2",
+  "torch>=2.3.0,<3",
+]
+
 ### NODE (neural oblivious decision trees)
 node = [
   "skorch>=1.4.0,<2",
