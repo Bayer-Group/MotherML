@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.1.3 (2026-12-16)
+
+### Chores
+
+- **deps-dev**: Bump shap from 0.47.2 to 0.51.0
+  ([#186](https://github.com/Bayer-Group/MotherML/pull/186),
+  [`73445b2`](https://github.com/Bayer-Group/MotherML/commit/73445b27891dd68e6bb3aa5ecb16dd7ed75a98db))
+
+
 ## v4.1.2 (2026-12-16)
 
 ### Testing
