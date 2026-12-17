@@ -213,12 +213,35 @@ class _IndexedInferenceDataset(torch.utils.data.Dataset):
     """Carry positional row identities through inference loading, including worker processes."""
 
     def __init__(self, dataset: Any) -> None:
+        """Wrap a dataset so that each item also reports its row position.
+
+        Args:
+            dataset: Map-style dataset to wrap. It must support ``len`` and integer indexing.
+        """
         self.dataset = dataset
 
     def __len__(self) -> int:
+        """Return the number of rows of the wrapped dataset.
+
+        Returns:
+            Length of the wrapped dataset.
+        """
         return len(self.dataset)
 
     def __getitem__(self, row_index: Any) -> Tuple[int, Any]:
+        """Return a row of the wrapped dataset together with its position.
+
+        Args:
+            row_index: Integer position of the row, as requested by the data loader sampler.
+
+        Returns:
+            A tuple of the validated row position and the corresponding item of the wrapped dataset.
+
+        Raises:
+            ValueError: If ``row_index`` is not an integer or lies outside the dataset, which
+                happens when a custom sampler does not deliver the rows as the dataset index
+                (the message explains which ``iterator_valid`` settings to reset).
+        """
         try:
             row_index = integer_index(row_index)
         except TypeError as error:
@@ -3329,6 +3352,18 @@ class NODERegressor(_BaseNODEEstimator):
         selected_flow_type = suggested_params[prefix + "flow_type"]
 
         def suggest_int_including_own(name: str, low: int, high: int) -> int:
+            """Suggest an integer for the attribute ``name``, widening the range to the estimator's value.
+
+            Args:
+                name: Name of the estimator attribute, also used as the parameter name without
+                    ``prefix``.
+                low: Lower bound of the default search range.
+                high: Upper bound of the default search range.
+
+            Returns:
+                The integer suggested by the trial in
+                ``[min(low, own), max(high, own)]``, where ``own`` is ``getattr(self, name)``.
+            """
             own = getattr(self, name)
             return trial.suggest_int(prefix + name, min(low, own), max(high, own))
 

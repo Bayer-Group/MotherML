@@ -1,4 +1,40 @@
-"""Mother estimators for TabM, trained with skorch."""
+"""Mother estimators for TabM, trained with skorch.
+
+TabM is a tabular deep-learning model from Yandex Research: one MLP backbone whose weights are
+mostly shared by ``k`` ensemble members, so that the members are trained together and give a
+prediction and a measure of their disagreement in one pass. The network itself lives in
+:mod:`mother.ml.models.tabm_network`; the training losses in :mod:`mother.ml.models.tabm_losses`.
+This module wraps the network as scikit-learn estimators that follow the Mother pipeline interface
+and are trained with skorch.
+
+The module provides:
+
+- :class:`TabMRegressorMother`: single- or multitarget regression.
+- :class:`TabMClassifierMother`: single-target binary or multiclass classification and multitarget
+  binary classification.
+
+Missing target labels are masked during training in both estimators; input features must not be
+missing.
+
+Both classes share the same preprocessing (numeric scaling, one-hot encoding of categorical
+columns, optional numerical embeddings), expose ensemble-based uncertainty through
+``predict_uncertainty``, and define the search space and the default and starting parameters that
+MotherTuner uses (``get_hyperparameter_space``, ``default_parameters`` and
+``additional_default_parameters``). The estimators require the optional ``tabm`` extra (PyTorch and
+skorch); without it, importing this module raises an
+:class:`~mother.errors.ExtrasDependencyImportError`.
+
+Example:
+    >>> import numpy as np
+    >>> import pandas as pd
+    >>> from mother.ml.models.m_tabm import TabMRegressorMother
+    >>> rng = np.random.default_rng(0)
+    >>> X = pd.DataFrame(rng.normal(size=(60, 4)), columns=list("abcd"))
+    >>> y = X["a"] + 0.1 * rng.normal(size=60)
+    >>> model = TabMRegressorMother(k=4, d_block=32, max_epochs=5)  # doctest: +SKIP
+    >>> model.fit(X, y).predict(X).shape  # doctest: +SKIP
+    (60,)
+"""
 
 import logging
 import threading
@@ -396,6 +432,16 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         return super().set_params(**params)
 
     def __sklearn_tags__(self) -> Tags:
+        """Return scikit-learn estimator tags that reflect ``target_type``.
+
+        The target tags are adjusted so that scikit-learn sees a single-output estimator when
+        ``target_type="single_target"`` and a multi-output estimator accepting two-dimensional
+        labels when ``target_type="multi_target"``.
+
+        Returns:
+            The tags of the parent estimator with ``target_tags.multi_output``,
+            ``target_tags.single_output`` and ``target_tags.two_d_labels`` set from ``target_type``.
+        """
         tags = super().__sklearn_tags__()
         tags.target_tags.multi_output = self.target_type == "multi_target"
         tags.target_tags.single_output = self.target_type == "single_target"
@@ -576,6 +622,20 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
 
         Returns:
             This fitted estimator.
+
+        Raises:
+            ValueError: If a constructor parameter is unsupported (see ``__init__``), if
+                ``arch_type`` or ``num_emb_type`` is ``"auto"`` (only supported during MotherTuner
+                optimization), if ``X`` and ``y`` have different numbers of samples, if a numeric
+                feature is not finite or a categorical feature is missing, if ``cat_features``
+                names an unknown, duplicated or out-of-range column, or if the targets do not suit
+                the task. For regression these are non-finite (infinite) targets, a task without an
+                observed target, or Tweedie loss without nonnegative targets that include a
+                positive value per task. For classification these are a task with fewer than two
+                observed classes, a multitarget task that is not binary, a class count that
+                conflicts with ``model_type="classification_binary"``, or focal loss with more
+                than two classes. Piecewise-linear embeddings additionally need at least three
+                training samples.
         """
         self._validate_parameters()
         # A failed refit must not expose a stale trained network with new encoders.
@@ -826,7 +886,13 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
             prefix: Prefix for parameter names, used by rooted pipelines.
 
         Returns:
-            Suggested parameter values, with names prefixed when requested.
+            Suggested parameter values keyed by (prefixed) parameter name. It always holds
+            ``lr``, ``n_blocks``, ``d_block``, ``dropout`` and ``weight_decay`` (zero, or sampled
+            on a log scale, chosen through the helper flag ``weight_decay_disabled``), plus
+            ``max_epochs`` when ``tune_max_epochs`` is true and a range exists below
+            ``max_epochs``, ``arch_type`` and ``num_emb_type`` when those are ``"auto"``, the
+            parameters of the selected numerical embedding, and the loss parameters when
+            ``tune_loss_function`` is true.
         """
         learning_rate_low, learning_rate_high = _bounds_including(
             min(_PAPER_LEARNING_RATE[0], _TABM_LEARNING_RATE[0]),
@@ -904,11 +970,18 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
     def default_parameters(self, prefix: str = "") -> dict[str, Any]:
         """Return Mother's default tuning values with an optional prefix.
 
+        The values are the first trial of a MotherTuner study: learning rate ``0.002``, three
+        blocks, width ``512``, dropout ``0.1`` and no weight decay (``weight_decay_disabled`` is
+        true). ``max_epochs`` is included when it is tuned, ``arch_type="tabm"`` when ``arch_type``
+        is ``"auto"``, and ``num_emb_type="pwl"`` when ``num_emb_type`` is ``"auto"``. The
+        defaults of the selected numerical embedding are added, and so is the loss with its
+        parameters when ``tune_loss_function`` is true.
+
         Args:
             prefix: Prefix for parameter names, used by rooted pipelines.
 
         Returns:
-            Default values for parameters exposed to MotherTuner.
+            Default values for parameters exposed to MotherTuner, keyed by (prefixed) name.
         """
         parameters = {
             prefix + name: value
@@ -966,6 +1039,16 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
         Tweedie has no start: it is offered only for nonnegative targets, which this method cannot see. Focal
         has a start only when ``model_type`` is ``classification_binary``, for the same reason. A fixed loss
         has no start; its own parameters are already in ``default_parameters``.
+
+        Args:
+            prefix: Prefix for parameter names, used by rooted pipelines.
+
+        Returns:
+            A list of complete parameter configurations: ``arch_type="tabm-mini"`` when
+            ``arch_type`` is ``"auto"``; the ``"none"``, ``"linear"``, ``"linear_relu"`` and
+            ``"periodic"`` embeddings when ``num_emb_type`` is ``"auto"``; the loss starts of the
+            estimator when ``tune_loss_function`` is true; and, always last, the default
+            configuration with the TabM repository's weight decay of ``3e-4``.
         """
         defaults = self.default_parameters(prefix)
         starts: list[dict[str, Any]] = []
@@ -1024,14 +1107,58 @@ class _BaseTabMMother(BaseEstimator, AbstractMotherPipeline):
 class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
     """Single- or multitarget TabM regressor with missing-label support.
 
-    Numeric targets are standardized during fitting and converted back to
-    their original units for predictions. Tweedie loss only rescales targets
-    and maps member outputs through ``exp`` before averaging. The final
-    prediction is the mean across the ensemble members trained by the skorch
-    network.
+    TabM is an MLP whose weights are largely shared by ``k`` ensemble members that are trained
+    together by skorch. Numeric targets are standardized during fitting and converted back to
+    their original units for predictions. Tweedie loss only rescales targets and maps member
+    outputs through ``exp`` before averaging. The final prediction is the mean across the ensemble
+    members trained by the skorch network; the spread of the members is reported as knowledge
+    uncertainty by :meth:`predict_uncertainty`.
     Use ``target_type="multi_target"`` for a two-dimensional target matrix.
     Missing labels are masked; each task needs an observed finite training
     value. Input features must still be nonmissing.
+
+    The constructor parameters are documented in :meth:`__init__`. All of them are keyword-only
+    and stored unchanged, following the scikit-learn convention.
+
+    Attributes:
+        net_: Fitted skorch network; its training ``history`` is available on it.
+        loss_: Loss used for training, with the ``None`` default of ``loss_function``
+            resolved to ``"mse"``.
+        n_outputs_: Number of tasks, 1 in single-target mode.
+        n_blocks_: Number of MLP blocks used, with a ``None`` ``n_blocks`` resolved to 2 when
+            piecewise-linear embeddings are used and 3 otherwise.
+        numeric_indices_: Positions of the numeric input columns.
+        categorical_indices_: Positions of the categorical input columns given by
+            ``cat_features``.
+        cat_cardinalities_: Number of categories seen during fitting for each categorical column;
+            empty without categorical columns.
+        encoder_: Fitted ``OrdinalEncoder`` for the categorical columns; only set when there are
+            categorical columns.
+        scaler_: Fitted ``QuantileTransformer`` or ``StandardScaler`` for the numeric columns, or
+            ``None`` when ``scale_features`` is false; only set when there are numeric columns.
+        bins_: Bin edges (one tensor per numeric feature) for piecewise-linear embeddings, or
+            ``None`` when those embeddings are not used.
+        target_scaler_: Fitted ``StandardScaler`` of the targets; for Tweedie loss it only
+            rescales and does not center.
+        tweedie_log_mean_max_: Per-task upper bound for the log-mean predictions; only set for
+            Tweedie loss.
+        n_features_in_: Number of input columns seen during fitting.
+        feature_names_in_: Column names seen during fitting; only set when ``X`` is a DataFrame
+            with string column names.
+
+    Example:
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from mother.ml.models.m_tabm import TabMRegressorMother
+        >>> rng = np.random.default_rng(0)
+        >>> X = pd.DataFrame(rng.normal(size=(60, 4)), columns=list("abcd"))
+        >>> y = X["a"] + 0.1 * rng.normal(size=60)
+        >>> model = TabMRegressorMother(k=4, d_block=32, max_epochs=5)  # doctest: +SKIP
+        >>> model.fit(X, y)  # doctest: +SKIP
+        >>> model.predict(X).shape  # doctest: +SKIP
+        (60,)
+        >>> model.predict_uncertainty(X).columns.tolist()  # doctest: +SKIP
+        ['pred', 'mean_predictions', 'knowledge_uncertainty', 'data_uncertainty', 'total_uncertainty']
     """
 
     def suggested_params_loss(
@@ -1100,8 +1227,14 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
             X: Dense features with the same schema used during fitting.
 
         Returns:
-            Float64 predictions in original target units: a vector for
-            single-target mode, or a matrix with one column per task.
+            Float64 predictions in original target units: a vector of shape ``(n_samples,)`` for
+            single-target mode, or a matrix of shape ``(n_samples, n_tasks)`` with one column per
+            task. Each value is the mean over the ensemble members.
+
+        Raises:
+            sklearn.exceptions.NotFittedError: If the estimator is not fitted.
+            ValueError: If ``X`` does not match the fitted number of features, or contains
+                nonfinite numeric or missing categorical values.
         """
         predictions = self._regression_members(X).mean(dim=1).numpy()
         restored = self.target_scaler_.inverse_transform(predictions)
@@ -1112,6 +1245,21 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
 
         Each task needs at least two observed evaluation labels. External
         sklearn scorers are not automatically missing-label aware.
+
+        Args:
+            X: Dense features with the same schema used during fitting.
+            y: True target values, with one column per task in ``multi_target`` mode. Missing
+                labels (NaN) are ignored for each task.
+            sample_weight: Optional per-sample weights with one value per row of ``X``; they are
+                restricted to the observed labels of each task.
+
+        Returns:
+            The R-squared score averaged over the tasks.
+
+        Raises:
+            ValueError: If the targets have a different shape from the predictions, contain
+                infinite values, or a task has fewer than two observed labels. Errors from
+                :meth:`predict` apply as well.
         """
         predictions = self.predict(X).reshape(len(X), self.n_outputs_)
         raw_targets = self._target_array(y)
@@ -1146,6 +1294,11 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
             Multitarget columns use ``target_i_`` prefixes in task order.
             ``uncertainty_for_opt=True`` returns a float array of shape
             ``(n_samples,)`` instead of that table.
+
+        Raises:
+            sklearn.exceptions.NotFittedError: If the estimator is not fitted.
+            ValueError: If ``X`` does not match the fitted number of features, or contains
+                nonfinite numeric or missing categorical values.
         """
         members = self._regression_members(X)
         predictions = self.target_scaler_.inverse_transform(members.mean(dim=1).numpy())
@@ -1167,12 +1320,63 @@ class TabMRegressorMother(RegressorMixin, _BaseTabMMother):
 class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
     """Single-target classification or multitarget binary classification.
 
-    Mother encodes labels as integer class indices for training and maps
+    TabM is an MLP whose weights are largely shared by ``k`` ensemble members that are trained
+    together by skorch. Mother encodes labels as integer class indices for training and maps
     predictions back to the original labels. Each ensemble member's logits are
     converted to probabilities before the member probabilities are averaged.
     Multitarget mode uses independent sigmoid outputs and requires two observed
     classes per task; single-target mode uses softmax and also supports
-    multiclass labels. Missing labels are masked in either mode.
+    multiclass labels. Missing labels are masked in either mode. The disagreement of the members
+    is reported as knowledge uncertainty by :meth:`predict_uncertainty`.
+
+    The constructor parameters are documented in :meth:`__init__`; all of them are keyword-only and
+    stored unchanged, following the scikit-learn convention. Class weights from
+    ``auto_class_weights`` are used by the training loss.
+
+    Attributes:
+        net_: Fitted skorch network; its training ``history`` is available on it.
+        classes_: Class labels in sorted order. A single array in single-target mode; a list with
+            one two-element array per task in multitarget mode.
+        label_encoder_: Fitted ``LabelEncoder``; only set in single-target mode.
+        label_encoders_: One fitted ``LabelEncoder`` per task.
+        loss_: Loss used for training, with the ``None`` default of ``loss_function``
+            resolved to ``"cross_entropy"``.
+        focal_alpha_: Positive-class weight passed to the loss: ``focal_alpha`` when given,
+            otherwise derived from ``focal_alpha_strength`` for focal loss and ``0.5`` for other
+            losses. A float in single-target mode and one value per task in multitarget mode when
+            derived from the labels. It only affects focal loss.
+        class_weights_: Class weights resolved from ``auto_class_weights`` with shape
+            ``(n_classes,)`` in single-target mode and ``(n_tasks, 2)`` in multitarget mode, or
+            ``None`` when no weighting applies.
+        n_outputs_: Number of tasks, 1 in single-target mode.
+        n_blocks_: Number of MLP blocks used, with a ``None`` ``n_blocks`` resolved to 2 when
+            piecewise-linear embeddings are used and 3 otherwise.
+        numeric_indices_: Positions of the numeric input columns.
+        categorical_indices_: Positions of the categorical input columns given by
+            ``cat_features``.
+        cat_cardinalities_: Number of categories seen during fitting for each categorical column;
+            empty without categorical columns.
+        encoder_: Fitted ``OrdinalEncoder`` for the categorical columns; only set when there are
+            categorical columns.
+        scaler_: Fitted ``QuantileTransformer`` or ``StandardScaler`` for the numeric columns, or
+            ``None`` when ``scale_features`` is false; only set when there are numeric columns.
+        bins_: Bin edges (one tensor per numeric feature) for piecewise-linear embeddings, or
+            ``None`` when those embeddings are not used.
+        n_features_in_: Number of input columns seen during fitting.
+        feature_names_in_: Column names seen during fitting; only set when ``X`` is a DataFrame
+            with string column names.
+
+    Example:
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from mother.ml.models.m_tabm import TabMClassifierMother
+        >>> rng = np.random.default_rng(0)
+        >>> X = pd.DataFrame(rng.normal(size=(60, 4)), columns=list("abcd"))
+        >>> y = (X["a"] > 0).astype(int)
+        >>> model = TabMClassifierMother(k=4, d_block=32, max_epochs=5)  # doctest: +SKIP
+        >>> model.fit(X, y)  # doctest: +SKIP
+        >>> model.predict_proba(X).shape  # doctest: +SKIP
+        (60, 2)
     """
 
     def __init__(
@@ -1331,7 +1535,13 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         Returns:
             A class-probability matrix for single-target mode. Multitarget mode
             returns a list of two-column matrices, one per task, in each
-            task's ``classes_`` order.
+            task's ``classes_`` order. Single-target probabilities have shape
+            ``(n_samples, n_classes)`` and the columns follow ``classes_``; the dtype is float32.
+
+        Raises:
+            sklearn.exceptions.NotFittedError: If the estimator is not fitted.
+            ValueError: If ``X`` does not match the fitted number of features, or contains
+                nonfinite numeric or missing categorical values.
         """
         probabilities = self._classification_probabilities(X).mean(dim=1).numpy()
         if self.target_type == "single_target":
@@ -1353,8 +1563,13 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
             X: Dense features with the same schema used during fitting.
 
         Returns:
-            Decoded class labels: a vector in single-target mode or a matrix
-            with one column per task in multitarget mode.
+            Decoded class labels: a vector of shape ``(n_samples,)`` in single-target mode or a
+            matrix of shape ``(n_samples, n_tasks)`` with one column per task in multitarget mode.
+
+        Raises:
+            sklearn.exceptions.NotFittedError: If the estimator is not fitted.
+            ValueError: If ``X`` does not match the fitted number of features, or contains
+                nonfinite numeric or missing categorical values.
         """
         probabilities = self._classification_probabilities(X).mean(dim=1).numpy()
         labels = [
@@ -1372,7 +1587,22 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
         return result
 
     def score(self, X: Features, y: Any, sample_weight: Any = None) -> float:
-        """Return mean task accuracy using only observed evaluation labels."""
+        """Return mean task accuracy using only observed evaluation labels.
+
+        Args:
+            X: Dense features with the same schema used during fitting.
+            y: True labels, with one column per task in ``multi_target`` mode. Missing labels are
+                ignored for each task.
+            sample_weight: Optional per-sample weights with one value per row of ``X``; they are
+                restricted to the observed labels of each task.
+
+        Returns:
+            The accuracy averaged over the tasks.
+
+        Raises:
+            ValueError: If the targets have a different shape from the predictions or a task has
+                no observed labels. Errors from :meth:`predict` apply as well.
+        """
         predictions = self.predict(X).reshape(len(X), self.n_outputs_)
         targets = self._target_array(y)
         if targets.shape != predictions.shape:
@@ -1414,6 +1644,11 @@ class TabMClassifierMother(ClassifierMixin, _BaseTabMMother):
             probabilities, and uncertainty fields.
             ``uncertainty_for_opt=True`` returns a float array of shape
             ``(n_samples,)`` instead of that table.
+
+        Raises:
+            sklearn.exceptions.NotFittedError: If the estimator is not fitted.
+            ValueError: If ``X`` does not match the fitted number of features, or contains
+                nonfinite numeric or missing categorical values.
         """
         probabilities = self._classification_probabilities(X)
         mean_probabilities = probabilities.mean(dim=1).numpy()

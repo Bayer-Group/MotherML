@@ -9,24 +9,23 @@
 
 Please find the details on https://github.com/PriorLabs/TabPFN/blob/main/src/tabpfn/regressor.py#L198
 
-1. **`n_estimators`**:
-    - Type: int
-    - Values: `[1, 8]`
-    - Purpose: the number of estimators in the ensemble.
+`n_estimators` is not searched: it keeps the value set on the model, and
+`_TabPFNHyperParams.get_hyperparameter_space` only reads it to decide whether
+`average_before_softmax` is worth sampling.
 
-
-2. **`softmax_temperature`**:
+1. **`softmax_temperature`**:
     - Type: float
     - Values: `[0.5, 2.0]`
     - Purpose: the temperature value for the soft-max function which introduces
                a randomness/confidence in the soft-max converted probabilities.
 
-3. **`average_before_softmax`**:
+2. **`average_before_softmax`**:
     - Type: bool
     - Values: `(True, False)`
     - Purpose: Whether to average the predictions of the estimators before applying
                the softmax function. (applied only if n_estimators > 1). This is only
-               applied when predicting during a post-processing.
+               applied when predicting during a post-processing. Fixed to ``False`` when
+               the model's ``n_estimators`` is 1.
 """
 
 import logging
@@ -93,33 +92,31 @@ DEFAULT_QUANTILES: list[float] = [0.25, 0.5, 0.75]
 
 
 class _TabPFNHyperParams(AbstractMotherPipeline):
-    """
-    A utility class for managing and defining hyperparameter spaces for TabPFN models.
+    """Shared Mother-style hyperparameter handling for TabPFN models.
 
-    This class provides methods to define hyperparameter spaces for TabPFN models (e.g., TabPFNClassifier,
-    TabPFNRegressor). It supports dynamic hyperparameter
-    tuning using Optuna and integrates seamlessly with the Mother framework.
+    Defines the Optuna search space (``softmax_temperature`` and
+    ``average_before_softmax``) and the input validation shared by
+    :class:`TabPFNRegressorMother` and :class:`TabPFNClassifierMother`, which
+    inherit from it. It supports dynamic hyperparameter tuning using Optuna and
+    integrates with the Mother framework. It is not meant to be instantiated
+    directly: the child ``__init__`` fills ``_init_params`` after the TabPFN
+    constructor has run.
 
-    Attributes
-    ----------
-    _is_fitted : bool
-        Indicate whether the model is already fitted or not.
-    _init_params : dict
-        A dictionary of parameters only used for the TabPFN training
-
-
-    Methods
-    -------
-    get_hyperparameter_space(X, y, trial, prefix=None) -> dict
-        Defines the hyperparameter space for TabPFN models based on the input data and trial.
-    _check_input_shape(X_shape) -> None
-        automatically turns on the 'ignore_pretraining_limits' option when the given data
-        exceeds the limit of # feattures or # samples in TabPFN.
-    _check_input_type(self, X: ArrayLike, y: ArrayLike) -> None:
-        check whether the input X and y have the right data type and format.
+    Attributes:
+        _is_fitted (bool): Indicates whether the model is already fitted. It
+            prevents parameter updates after ``fit``.
+        _init_params (dict): The parameters of the model, a snapshot of the
+            instance attributes taken at the end of the child ``__init__``. It is
+            the store returned by ``get_params``.
     """
 
     def __init__(self) -> None:
+        """Create an empty parameter store.
+
+        Sets ``_init_params`` to an empty dict and ``_is_fitted`` to ``False``. The
+        child classes call this method before the TabPFN constructor runs and fill
+        ``_init_params`` after it.
+        """
         # dictionary to save all tunable parameters
         self._init_params: dict = {}
 
@@ -127,24 +124,21 @@ class _TabPFNHyperParams(AbstractMotherPipeline):
         self._is_fitted: bool = False
 
     def get_hyperparameter_space(self, X, y, trial: Trial, prefix: str = "") -> dict:
-        """
-        Defines the Optuna hyperparameter search space for TabPFN models based on the input data and trial.
+        """Define the Optuna hyperparameter search space for TabPFN models.
 
-        Parameters
-        ----------
-        X : pd.DataFrame
-            Feature data.
-        y : pd.Series or pd.DataFrame
-            Target data.
-        trial : optuna.trial.Trial
-            Optuna trial object.
-        prefix : str, optional
-            Optional prefix for parameter names.
+        ``softmax_temperature`` is sampled from ``[0.5, 2.0]``. ``average_before_softmax``
+        is sampled from ``(True, False)``, and fixed to ``False`` when the model's
+        ``n_estimators`` is 1. ``n_estimators`` itself is not searched.
 
-        Returns
-        -------
-        dict
-            Suggested hyperparameters for the current trial.
+        Args:
+            X: Feature data. Not used, required by the interface.
+            y: Target data. Not used, required by the interface.
+            trial: Optuna trial object used to sample the values.
+            prefix: Prefix of the parameter names, both for Optuna and for the keys
+                of the returned dict (for example ``"model__"`` inside a pipeline).
+
+        Returns:
+            Suggested hyperparameters for the current trial, with prefixed keys.
         """
         suggested_params: dict = {
             "softmax_temperature": trial.suggest_float(prefix + "softmax_temperature", 0.5, 2.0, log=False)
@@ -163,6 +157,15 @@ class _TabPFNHyperParams(AbstractMotherPipeline):
         return utils.add_prefix_to_dict_keys(suggested_params, prefix=prefix)
 
     def _check_input_shape(self, X_shape: Union[list, tuple]) -> None:
+        """Turn on ``ignore_pretraining_limits`` when the data exceeds TabPFN's limits.
+
+        Nothing happens if the option is already on. Otherwise a warning is logged
+        when the input has more than 500 features or more than 10,000 samples, and
+        ``ignore_pretraining_limits`` is set to ``True`` through ``set_params``.
+
+        Args:
+            X_shape: Shape of the input, ``(n_samples, n_features)``.
+        """
         if not self._init_params["ignore_pretraining_limits"]:
             if X_shape[1] > 500:
                 module_logger.warning(
@@ -180,6 +183,20 @@ class _TabPFNHyperParams(AbstractMotherPipeline):
                 module_logger.warning("ignore_pretraining_limits option is automatically turned on")
 
     def _check_input_type(self, X: pd.DataFrame, y: Optional[Union[np.ndarray, pd.Series]]) -> None:
+        """Check that ``X`` and ``y`` have a usable type and contain no invalid values.
+
+        Missing values (NaN) are allowed, because TabPFN handles them.
+
+        Args:
+            X: Feature data with a ``shape`` attribute, for example a ``DataFrame``.
+            y: Target values with a ``shape`` attribute, for example an array or a
+                ``Series``.
+
+        Raises:
+            TypeError: If ``X`` or ``y`` has no ``shape``.
+            ValueError: If ``X`` or ``y`` is empty, or if scikit-learn's
+                ``check_array`` rejects them (for example because of infinite values).
+        """
         if not hasattr(X, "shape") or (X.shape is None):
             raise TypeError(f"X must be pd.DataFrame not {type(X)}.")
         elif not hasattr(y, "shape") or (y.shape is None):
@@ -193,66 +210,72 @@ class _TabPFNHyperParams(AbstractMotherPipeline):
 
 
 class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
-    """
-     A custom implementation of TabPFNRegressor with extended functionality for hyperparameter tuning.
+    """Mother-compatible wrapper around :class:`tabpfn.TabPFNRegressor`.
 
-    This class extends the TabPFNRegressor and integrates with the Mother framework to provide
-    dynamic hyperparameter tuning using Optuna.
+    Extends the TabPFN regressor with the hyperparameter handling of the Mother
+    framework and dynamic tuning using Optuna (``softmax_temperature`` and
+    ``average_before_softmax``). TabPFN does not train a model on your data:
+    ``fit`` stores the data as the context and predictions read it in a forward
+    pass of a pretrained network. ``predict_uncertainty`` reports the spread of
+    TabPFN's predicted quantiles, or, with ``epicl_uncertainty=True``, EpICL's
+    split into knowledge and data uncertainty and batch selection with
+    ``acquisition_batch``. The wrapper keeps its parameters in a store (see
+    ``get_params``) and refuses to change them after ``fit``.
 
-    Parameters
-    ----------
-    epicl_uncertainty : bool, default False
-        Chooses how uncertainty is computed, in the way CatBoost's
-        ``data_uncertainty`` switches to ``RMSEWithUncertainty``.
+    If no ``model_path`` is given, the V2 weights of TabPFN are used (the
+    commercially licensed version), and ``softmax_temperature`` defaults to 1.
 
-        - ``False``: plain TabPFN. ``total_uncertainty`` is the interquartile
-          range of TabPFN's predicted distribution. The knowledge / data split
-          is empty, because the quantiles of one predictive distribution do not
-          separate the two.
-        - ``True``: also fits EpICL (arXiv:2612.04473), a copula on top of
-          TabPFN's marginal quantiles, which are kept. The copula models the
-          dependence between the predictions at different rows. That gives
-          EpICL's predictive mean (``mean_predictions``), splits the total into
-          ``knowledge_uncertainty`` (the model does not know, shrinks with
-          more training data) and ``data_uncertainty`` (noise in the target,
-          stays), and enables ``predict_mean_quantiles`` and
-          ``acquisition_batch`` (batch active learning). It is the whole
-          EpICL output, not only the epistemic part. It costs an extra fit of
-          the copula head, and EpICL reads ``n_quantiles`` quantiles from
-          TabPFN at each prediction. ``pred`` stays TabPFN's own mean.
-          ``epicl`` is part of the ``tabpfn`` extra.
-    epicl_size : {"small", "large"}, default "small"
-        EpICL checkpoint, used when ``epicl_uncertainty=True``.
-    n_quantiles : int, default 999
-        Number of quantile levels EpICL reads from TabPFN, used when
-        ``epicl_uncertainty=True``.
-    latent, rff, n_draws
-        EpICL copula settings, used when ``epicl_uncertainty=True``.
-    **kwargs
-        Any keyword argument accepted by :class:`tabpfn.TabPFNRegressor`.
-        ``n_estimators`` is TabPFN's ensemble and is also EpICL's number of views.
+    Args:
+        epicl_uncertainty: Chooses how uncertainty is computed, in the way
+            CatBoost's ``data_uncertainty`` switches to ``RMSEWithUncertainty``.
+            Default ``False``.
 
-    Methods
-    -------
-    default_parameters(prefix: str = "") -> dict
-        Returns the default parameters for the TabPFNRegressor.
-    get_params() -> dict
-        Returns the current parameters for the TabPFNRegressor.
-    set_params(**params) -> None
-        Sets the given parameters with new values (applicable only when the model is not fitted).
+            - ``False``: plain TabPFN. ``total_uncertainty`` is the interquartile
+              range of TabPFN's predicted distribution. The knowledge / data split
+              is empty, because the quantiles of one predictive distribution do not
+              separate the two.
+            - ``True``: also fits EpICL (arXiv:2612.04473), a copula on top of
+              TabPFN's marginal quantiles, which are kept. The copula models the
+              dependence between the predictions at different rows. That gives
+              EpICL's predictive mean (``mean_predictions``), splits the total into
+              ``knowledge_uncertainty`` (the model does not know, shrinks with
+              more training data) and ``data_uncertainty`` (noise in the target,
+              stays), and enables ``predict_mean_quantiles`` and
+              ``acquisition_batch`` (batch active learning). It is the whole
+              EpICL output, not only the epistemic part. It costs an extra fit of
+              the copula head, and EpICL reads ``n_quantiles`` quantiles from
+              TabPFN at each prediction. ``pred`` stays TabPFN's own mean.
+              ``epicl`` is part of the ``tabpfn`` extra.
+        epicl_size: EpICL checkpoint, ``"small"`` (default) or ``"large"``. Used
+            when ``epicl_uncertainty=True``.
+        latent: Use EpICL's latent model, a mixture over a latent variable for
+            multimodal or table-level uncertainty. Default ``False``. Used when
+            ``epicl_uncertainty=True``.
+        rff: Number of random Fourier features for EpICL's conditioning on the
+            labelled rows. ``None`` (default) conditions exactly, which is
+            comfortable up to about 10,000 rows; above that, use a number such as
+            4096. Used when ``epicl_uncertainty=True``.
+        n_draws: Number of latent draws, used only when ``latent=True``. Default
+            32.
+        n_quantiles: Number of quantile levels EpICL reads from TabPFN. Default
+            999, at least 9. Used when ``epicl_uncertainty=True``.
+        **kwargs: Any keyword argument accepted by :class:`tabpfn.TabPFNRegressor`.
+            ``n_estimators`` is TabPFN's ensemble and is also EpICL's number of
+            views, so it must be an integer when ``epicl_uncertainty=True``.
 
-    Examples
-    --------
-    >>> from optuna.trial import Trial
-    >>> from mother.ml.m_tabpfn import TabPFNRegressorMother
-    >>> import pandas as pd
-    >>> import numpy as np
-    >>> trial = Trial(...)
-    >>> X = pd.DataFrame(np.random.rand(100, 10))
-    >>> y = pd.Series(np.random.rand(100))
-    >>> regressor = TabPFNRegressorMother()
-    >>> hyperparams = regressor.get_hyperparameter_space(X, y, trial)
-    >>> print(hyperparams)
+    Attributes:
+        epicl_model_ (epicl.EpiCopulaRegressor): The fitted EpICL copula. Set by
+            ``fit`` only when ``epicl_uncertainty=True``.
+
+    Example:
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from mother.ml.models.m_tabpfn import TabPFNRegressorMother
+        >>> X = pd.DataFrame(np.random.rand(100, 10))
+        >>> y = pd.Series(np.random.rand(100))
+        >>> regressor = TabPFNRegressorMother()  # doctest: +SKIP
+        >>> regressor.fit(X, y)  # doctest: +SKIP
+        >>> frame = regressor.predict_uncertainty(X.iloc[:5])  # doctest: +SKIP
     """
 
     def __init__(
@@ -266,6 +289,25 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         n_quantiles: int = 999,
         **kwargs: Any,
     ) -> None:
+        """Initialise the regressor with Mother defaults merged with the user kwargs.
+
+        The EpICL switches are stored on the wrapper and are not passed to
+        ``tabpfn.TabPFNRegressor``, which does not know them. If ``model_path`` is not
+        given, the V2 weights are used. The values of ``default_parameters`` are added
+        for keys the caller did not give. After the TabPFN constructor has run, all
+        instance attributes are copied into the parameter store ``_init_params``.
+
+        Args:
+            epicl_uncertainty: Also fit EpICL and report its uncertainty split.
+            epicl_size: EpICL checkpoint, ``"small"`` or ``"large"``.
+            latent: Use EpICL's latent model.
+            rff: Number of random Fourier features, or ``None`` for exact
+                conditioning.
+            n_draws: Number of latent draws.
+            n_quantiles: Number of quantile levels EpICL reads from TabPFN.
+            **kwargs: Parameters of :class:`tabpfn.TabPFNRegressor`. See the class
+                docstring for the meaning of each argument.
+        """
         _TabPFNHyperParams.__init__(self)
 
         # Mother-only switches. They must not reach TabPFNRegressor.__init__.
@@ -296,12 +338,52 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
                 self._init_params[k] = v
 
     def default_parameters(self, prefix: str = "") -> dict:
+        """Return the default parameters of the Mother wrapper.
+
+        Args:
+            prefix: Optional prefix prepended to every key (for pipeline usage).
+
+        Returns:
+            Dict with ``softmax_temperature`` set to 1, with prefixed keys.
+        """
         return utils.add_prefix_to_dict_keys({"softmax_temperature": 1}, prefix=prefix)
 
     def get_params(self, deep=True) -> dict:
+        """Return the parameters of the model from the Mother store.
+
+        The store holds the constructor values of TabPFN and the EpICL switches, which
+        TabPFN does not know. Returning it makes sure that the switches are part of
+        the parameters, so ``sklearn.base.clone`` and the Mother tuner keep them.
+
+        Args:
+            deep: Ignored; kept for sklearn API compatibility.
+
+        Returns:
+            The parameter store itself (not a copy), with the parameter names and
+            current values.
+        """
         return self._init_params
 
     def set_params(self, **params) -> "TabPFNRegressorMother":
+        """Set new values for parameters. This is only possible before ``fit``.
+
+        Known parameters are updated in the Mother store. The EpICL switches are
+        set on the wrapper only, because ``tabpfn.TabPFNRegressor`` does not accept
+        them. The other parameters are passed to ``TabPFNRegressor.set_params``.
+
+        After ``fit`` the parameters cannot be changed: an error is logged and the
+        estimator is returned without any change.
+
+        Args:
+            **params: Parameter names and their new values.
+
+        Returns:
+            The estimator itself.
+
+        Raises:
+            ValueError: If a name is not a parameter of the model (raised by
+                scikit-learn's ``set_params``).
+        """
         if self._is_fitted:
             module_logger.error("The model is already fitted. You cannot change the parameters in the fitted model.")
             return self
@@ -322,14 +404,28 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         return self
 
     def fit(self, X: pd.DataFrame, y: Optional[Union[np.ndarray, pd.Series]]) -> "TabPFNRegressorMother":
-        """
-        Fit the model to the given data.
+        """Fit the model to the given data.
+
+        The input is validated. If it exceeds the pretraining limits of TabPFN,
+        ``ignore_pretraining_limits`` is turned on with a warning. With
+        ``epicl_uncertainty=True`` the EpICL copula is fitted afterwards on the same
+        data. Sets ``_is_fitted=True`` to block further parameter modification via
+        ``set_params``.
 
         Args:
-            X : ArrayLike
-                input to fit.
-            y : ArrayLike
-                target value to fit.
+            X: Features of shape ``(n_samples, n_features)``. A list is converted to
+                a single-column array with a warning.
+            y: Target values of shape ``(n_samples,)``. A list is converted to an
+                array with a warning.
+
+        Returns:
+            The fitted regressor.
+
+        Raises:
+            TypeError: If ``X`` or ``y`` has no ``shape``.
+            ValueError: If ``X`` or ``y`` is empty or invalid, or if the EpICL
+                settings are invalid (``epicl_size`` not ``"small"`` or ``"large"``,
+                ``rff`` smaller than 1, ``n_quantiles`` smaller than 9).
         """
         if isinstance(X, list):
             X = np.array(X).reshape(-1, 1)
@@ -349,6 +445,22 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         return self
 
     def _fit_epicl(self, X: Any, y: Any) -> None:
+        """Fit the EpICL copula on top of the already fitted TabPFN regressor.
+
+        Builds an ``epicl.EpiCopulaRegressor`` whose marginals are the quantiles of
+        this regressor (:class:`~mother.ml.models._epicl.TabPFNQuantileMarginals`).
+        The marginals are not fitted again. The copula is fitted on ``X`` and ``y``
+        with a fixed ``random_state`` of 0 and stored on ``epicl_model_``.
+
+        Args:
+            X: Training features, as given to ``fit``.
+            y: Training targets, as given to ``fit``.
+
+        Raises:
+            ValueError: If ``epicl_size`` is not ``"small"`` or ``"large"``, if
+                ``rff`` is smaller than 1, or if ``n_quantiles`` is smaller than 9.
+            ExtrasDependencyImportError: If ``epicl`` is not installed.
+        """
         validate_epicl_size(self.epicl_size)
         validate_rff(self.rff)
         if int(self.n_quantiles) < 9:
@@ -373,7 +485,24 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         self.epicl_model_ = model
 
     def predict_mean_quantiles(self, X: Any, alphas: Optional[List[float]] = None) -> np.ndarray:
-        """Quantiles of the posterior of E[y | x]. Requires ``epicl_uncertainty=True``."""
+        """Quantiles of the posterior of ``E[y | x]``. Requires ``epicl_uncertainty=True``.
+
+        This describes what the model believes about the mean function at each row,
+        without the noise of a single label, so it is narrower than the quantiles of
+        ``y`` that ``predict_uncertainty`` returns.
+
+        Args:
+            X: Rows to predict.
+            alphas: Quantile levels between 0 and 1. Defaults to
+                ``[0.05, 0.5, 0.95]``.
+
+        Returns:
+            Array of shape ``(n_rows, len(alphas))``.
+
+        Raises:
+            ValueError: If ``epicl_uncertainty`` is ``False``.
+            NotFittedError: If the model has not been fitted.
+        """
         if not self.epicl_uncertainty:
             raise ValueError("predict_mean_quantiles requires epicl_uncertainty=True.")
         check_is_fitted(self, attributes=["epicl_model_"])
@@ -384,7 +513,26 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         """Positions into ``X_pool`` chosen by integrated variance reduction.
 
         Requires ``epicl_uncertainty=True``. ``X_score`` is where the variance should
-        fall. When it is omitted, the pool is scored against itself.
+        fall. When it is omitted, the pool is scored against itself. Rows are
+        chosen greedily, each one reducing the variance at the score rows the most
+        given the rows already chosen, so the batch is not made of near neighbours.
+
+        Args:
+            X_pool: Candidate rows to label.
+            batch_size: Number of rows to choose. At least 1 and at most the
+                number of pool rows.
+            X_score: Rows at which the variance should be reduced. ``None`` scores the
+                pool against itself.
+
+        Returns:
+            Integer array of ``batch_size`` positions into ``X_pool`` (not index
+            labels), in the order they were chosen. Use ``.iloc`` on a ``DataFrame``.
+
+        Raises:
+            ValueError: If ``epicl_uncertainty`` is ``False``, if ``batch_size`` is
+                invalid, or if the joint covariance over the rows would not fit in
+                memory (limit 2 GiB: ``n_estimators * n_draws * rows**2 * 8`` bytes).
+            NotFittedError: If the model has not been fitted.
         """
         if not self.epicl_uncertainty:
             raise ValueError("acquisition_batch requires epicl_uncertainty=True.")
@@ -408,8 +556,7 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         uncertainty_for_opt: bool = False,
         **kwargs,
     ) -> Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.ndarray]]:
-        """
-        Predict the target values and estimate uncertainty of given input.
+        """Predict the target values and estimate uncertainty of given input.
 
         Two choices, as on CatBoost (quantile regression or ``RMSEWithUncertainty``):
 
@@ -427,31 +574,42 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
         sigma_e when ``epicl_uncertainty=True``.
 
         Args:
-            X : ArrayLike
-                input to predict and estimate the uncertainty.
-            quantiles : list = [.25, .5, .75]
-                list of quantiles to calculate the uncertainty.
-            return_quantiles : bool
-                If True, return quantile values (default is False). Ignored if `uncertainty_for_opt=True`.
-            uncertainty_for_opt : bool
-                If True, return only the 'total_uncertainty' values as a one-dimensional numpy array
-                (default is False).
+            X: Input to predict and estimate the uncertainty for.
+            return_quantiles: If ``True``, also return the quantile matrix. Ignored
+                if ``uncertainty_for_opt=True``. Default ``False``.
+            quantiles: Quantile levels to calculate. The levels 0.25, 0.5 and 0.75 are
+                always added, because the interquartile range needs them. The given
+                list is not modified.
+            uncertainty_for_opt: If ``True``, return only one value per row as a
+                one-dimensional array: ``total_uncertainty`` (interquartile range) by
+                default, ``knowledge_uncertainty`` when ``epicl_uncertainty=True``.
+                Default ``False``.
+            **kwargs: Not used.
 
         Returns:
-            Union[pd.DataFrame, np.ndarray, tuple[pd.DataFrame, np.array]]:
-                - If `uncertainty_for_opt=True`: A one-dimensional numpy array of the 'total_uncertainty'
-                  values, also when `return_quantiles=True`.
-                - If `return_quantiles=False`: A DataFrame with columns:
-                    - 'pred': The point prediction, TabPFN's mean of its predicted distribution.
-                    - 'mean_predictions': Empty by default. TabPFN has no separate ensemble mean.
-                    With ``epicl_uncertainty=True`` it is the mean of EpICL's predictive distribution.
-                    - 'knowledge_uncertainty': Empty by default, sigma_e with ``epicl_uncertainty=True``.
-                    - 'data_uncertainty': Empty by default, sigma_a with ``epicl_uncertainty=True``.
-                    - 'total_uncertainty': The interquartile range by default, sigma_t with
-                    ``epicl_uncertainty=True``.
-                - If `return_quantiles=True`: A tuple containing:
-                    - The DataFrame described above.
-                    - np.array of quantile values whose shape is (# samples, # quantiles).
+            pandas.DataFrame, numpy.ndarray or tuple:
+                Depending on the arguments.
+
+                - With ``uncertainty_for_opt=True``, a one-dimensional array of floats, also if
+                  ``return_quantiles=True``.
+                - With ``return_quantiles=False``, a ``DataFrame`` with the columns
+                  ``pred``, ``mean_predictions``, ``knowledge_uncertainty``,
+                  ``data_uncertainty`` and ``total_uncertainty``. It has the index of
+                  ``X`` if ``X`` is a ``DataFrame``. ``pred`` is TabPFN's point prediction
+                  (the mean of its predicted distribution). ``mean_predictions`` is empty
+                  by default, because TabPFN has no separate ensemble mean, and is the
+                  mean of EpICL's predictive distribution with ``epicl_uncertainty=True``.
+                  ``knowledge_uncertainty`` and ``data_uncertainty`` are empty by default
+                  and sigma_e and sigma_a with ``epicl_uncertainty=True``.
+                  ``total_uncertainty`` is the interquartile range by default and sigma_t
+                  with ``epicl_uncertainty=True``.
+                - With ``return_quantiles=True``, a tuple of the ``DataFrame`` above and an
+                  array of quantile values of shape ``(n_samples, n_levels)``. The columns
+                  follow the sorted union of the requested levels and 0.25, 0.5 and 0.75.
+
+        Raises:
+            NotFittedError: If the model (or, with ``epicl_uncertainty=True``, its
+                ``epicl_model_``) has not been fitted.
         """
         check_is_fitted(self)
 
@@ -496,41 +654,47 @@ class TabPFNRegressorMother(TabPFNRegressor, _TabPFNHyperParams):
 
 
 class TabPFNClassifierMother(TabPFNClassifier, _TabPFNHyperParams):
-    """
-     A custom implementation of TabPFNClassifier with extended functionality for hyperparameter tuning.
+    """Mother-compatible wrapper around :class:`tabpfn.TabPFNClassifier`.
 
-    This class extends the TabPFNClassifier and integrates with the Mother framework to provide
-    dynamic hyperparameter tuning using Optuna.
+    Extends the TabPFN classifier with the hyperparameter handling of the Mother
+    framework and dynamic tuning using Optuna (``softmax_temperature`` and
+    ``average_before_softmax``). TabPFN does not train a model on your data:
+    ``fit`` stores the data as the context and predictions read it in a forward
+    pass of a pretrained network. The wrapper keeps its parameters in a store (see
+    ``get_params``) and refuses to change them after ``fit``.
 
-    Attributes
-    ----------
+    Mother changes these defaults: if no ``model_path`` is given, the V2 weights
+    of TabPFN are used (the commercially licensed version), ``softmax_temperature``
+    is 1, ``ignore_pretraining_limits`` is ``False`` and ``balance_probabilities``
+    is ``True``. The constructor sets ``balance_probabilities`` to ``True`` even if
+    the caller passes another value. ``set_params`` can change it before ``fit``.
 
-    Methods
-    -------
-    default_parameters(prefix: str = "") -> dict
-        Returns the default parameters for the TabPFNClassifier.
+    Args:
+        **kwargs: Any keyword argument accepted by :class:`tabpfn.TabPFNClassifier`.
 
-    get_params() -> dict
-        Returns the current parameters for the TabPFNClassifier.
-
-    set_params(**params) -> None
-        Sets the given parameters with new values (applicable only when the model is not fitted).
-
-    Examples
-    --------
-    >>> from optuna.trial import Trial
-    >>> from mother.ml.m_tabpfn import TabPFNClassifierrMother
-    >>> import pandas as pd
-    >>> import numpy as np
-    >>> trial = Trial(...)
-    >>> X = pd.DataFrame(np.random.rand(100, 10))
-    >>> y = pd.Series(np.random.rand(100))
-    >>> classifier = TabPFNClassifierMother()
-    >>> hyperparams = classifier.get_hyperparameter_space(X, y, trial)
-    >>> print(hyperparams)
+    Example:
+        >>> import numpy as np
+        >>> import pandas as pd
+        >>> from mother.ml.models.m_tabpfn import TabPFNClassifierMother
+        >>> X = pd.DataFrame(np.random.rand(100, 10))
+        >>> y = pd.Series(np.random.randint(0, 2, 100))
+        >>> classifier = TabPFNClassifierMother()  # doctest: +SKIP
+        >>> classifier.fit(X, y)  # doctest: +SKIP
+        >>> probabilities = classifier.predict_proba(X.iloc[:5])  # doctest: +SKIP
     """
 
     def __init__(self, **kwargs):
+        """Initialise the classifier with Mother defaults merged with the user kwargs.
+
+        If ``model_path`` is not given, the V2 weights are used. The values of
+        ``default_parameters`` are added for keys the caller did not give, and
+        ``balance_probabilities`` is set to ``True`` in any case. After the TabPFN
+        constructor has run, all instance attributes are copied into the parameter
+        store ``_init_params``.
+
+        Args:
+            **kwargs: Parameters of :class:`tabpfn.TabPFNClassifier`.
+        """
         _TabPFNHyperParams.__init__(self)
 
         # Default to commercially-licensed V2 model weights.
@@ -555,6 +719,15 @@ class TabPFNClassifierMother(TabPFNClassifier, _TabPFNHyperParams):
                 self._init_params[k] = v
 
     def default_parameters(self, prefix: str = "") -> dict:
+        """Return the default parameters of the Mother wrapper.
+
+        Args:
+            prefix: Optional prefix prepended to every key (for pipeline usage).
+
+        Returns:
+            Dict with ``softmax_temperature`` (1), ``ignore_pretraining_limits``
+            (``False``) and ``balance_probabilities`` (``True``), with prefixed keys.
+        """
         return utils.add_prefix_to_dict_keys(
             {
                 "softmax_temperature": 1,
@@ -565,9 +738,40 @@ class TabPFNClassifierMother(TabPFNClassifier, _TabPFNHyperParams):
         )
 
     def get_params(self, deep=True) -> dict:
+        """Return the parameters of the model from the Mother store.
+
+        The store holds the constructor values of TabPFN as they were after
+        initialisation. Returning it lets ``sklearn.base.clone`` and the Mother tuner
+        rebuild an unfitted copy.
+
+        Args:
+            deep: Ignored; kept for sklearn API compatibility.
+
+        Returns:
+            The parameter store itself (not a copy), with the parameter names and
+            current values.
+        """
         return self._init_params
 
     def set_params(self, **params) -> "TabPFNClassifierMother":
+        """Set new values for parameters. This is only possible before ``fit``.
+
+        Known parameters are updated in the Mother store, and all parameters are passed
+        to ``TabPFNClassifier.set_params``.
+
+        After ``fit`` the parameters cannot be changed: an error is logged and the
+        estimator is returned without any change.
+
+        Args:
+            **params: Parameter names and their new values.
+
+        Returns:
+            The estimator itself.
+
+        Raises:
+            ValueError: If a name is not a parameter of the model (raised by
+                scikit-learn's ``set_params``).
+        """
         if self._is_fitted:
             module_logger.error("The model is already fitted. You cannot change the parameters in the fitted model.")
             return self
@@ -582,14 +786,24 @@ class TabPFNClassifierMother(TabPFNClassifier, _TabPFNHyperParams):
         return self
 
     def fit(self, X: pd.DataFrame, y: Optional[Union[np.ndarray, pd.Series]]) -> "TabPFNClassifierMother":
-        """
-        Fit the model to the given data.
+        """Fit the model to the given data.
+
+        The input is validated. If it exceeds the pretraining limits of TabPFN,
+        ``ignore_pretraining_limits`` is turned on with a warning. Sets
+        ``_is_fitted=True`` to block further parameter modification via ``set_params``.
 
         Args:
-            X : ArrayLike
-                input to fit.
-            y : ArrayLike
-                target value to fit.
+            X: Features of shape ``(n_samples, n_features)``. A list is converted to
+                a single-column array with a warning.
+            y: Class labels of shape ``(n_samples,)``. A list is converted to an
+                array with a warning.
+
+        Returns:
+            The fitted classifier.
+
+        Raises:
+            TypeError: If ``X`` or ``y`` has no ``shape``.
+            ValueError: If ``X`` or ``y`` is empty or invalid.
         """
         if isinstance(X, list):
             X = np.array(X).reshape(-1, 1)
@@ -609,46 +823,67 @@ class TabPFNClassifierMother(TabPFNClassifier, _TabPFNHyperParams):
 
 
 class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
-    """
-    Transformer that extracts TabPFN embeddings using a k-fold approach for training data.
+    """Transformer that extracts TabPFN embeddings using a k-fold approach for training data.
 
     Uses k-fold cross-validation to generate out-of-fold embeddings for training data to avoid data leakage.
     Uses a single model trained on all data to generate embeddings for new data.
 
-    Parameters
-    ----------
-    task : {'classification', 'regression'}, default='classification'
-        The type of task to perform. This is ignored when 'model' is given.
-    device : str, default='cpu'
-        Device to run the TabPFN model on ('cpu' or 'cuda'). Only applied when Mother fits
-        a new model; ignored when a pre-fitted `model` is supplied (see `model` below).
-    n_folds : int, default=5
-        Number of folds for cross-validation when generating training embeddings.
-    use_kfold : bool, default=True
-        Whether to use k-fold strategy for training embeddings.
-        If False, falls back to standard fitting.
-    random_state : int, default=None
-        Random state for k-fold splitting.
-    embedding_column_name : str, default='tabpfnembedding'
-        Name of the column containing the embedding vectors in the output DataFrame.
-        When return_separate_columns=True, used as the prefix for column names.
-    return_separate_columns : bool, default=False
-        If True, returns each embedding dimension as a separate column.
-        If False, returns embeddings as vectors in a single column.
-    model : TabPFNClassifierMother or TabPFNRegressorMother, default=None
-        A pre-fitted TabPFN model instance. If provided, this model will be used instead
-        of fitting a new one, and the k-fold scheme will be skipped for training data.
-        The model's existing device placement is used as-is; `device` is not applied to
-        it, so make sure the model is already on the device you want before passing it
-        in. Its ``use_autocast_`` flag is temporarily forced to ``False`` for the duration
-        of each ``get_embeddings()`` call (some torch/tabpfn builds can't convert
-        bfloat16-autocast output to numpy on CPU) and restored to its original value
-        immediately afterward, so the model itself is left unchanged.
-    ignore_pretraining_limits : bool, default=True
-        When True, bypasses TabPFN's restriction on the number of features (default 500).
-        Set to False to enforce the pretraining limits.
-    **kwargs
-        Additional parameters passed to TabPFNClassifierMother or TabPFNRegressorMother.
+    Args:
+        model_type: ``"classification"`` (default) or ``"regression"``. It selects
+            :class:`TabPFNClassifierMother` or :class:`TabPFNRegressorMother` for the
+            models Mother fits. With a pre-fitted ``model`` it is not used to choose
+            the model, but ``only_best_embeddings=True`` still uses it to score the
+            embeddings (silhouette score for ``"classification"``, out-of-bag R2 of a
+            random forest for ``"regression"``).
+        device: Device to run the TabPFN model on (``"cpu"``, the default, or
+            ``"cuda"``). Only applied when Mother fits a new model; ignored when a
+            pre-fitted ``model`` is supplied (see ``model`` below).
+        n_folds: Number of folds for cross-validation when generating training
+            embeddings. Default 5.
+        use_kfold: Whether to use k-fold strategy for training embeddings. Default
+            ``True``. If ``False``, one model is fitted on all data and the
+            training embeddings come from that model (so they are not out of fold).
+            This is also the fallback, with a warning, if there are fewer samples
+            than ``n_folds``.
+        random_state: Random state for k-fold splitting. Default ``None``. If it is
+            not ``None``, the constructor also seeds the global random number
+            generators of Python, NumPy and torch.
+        embedding_column_name: Name of the column containing the embedding vectors
+            in the output DataFrame. When ``return_separate_columns=True``, used as
+            the prefix for column names. Default ``"tabpfnembedding"``.
+        return_separate_columns: If ``True`` (default), returns each embedding
+            dimension as a separate column. If ``False``, returns embeddings as
+            vectors in a single column.
+        model: A pre-fitted TabPFN model instance, or ``None`` (default). If
+            provided, this model will be used instead of fitting a new one, and the
+            k-fold scheme will be skipped for training data (so ``use_kfold`` must be
+            ``False``). The model's existing device placement is used as-is;
+            ``device`` is not applied to it, so make sure the model is already on
+            the device you want before passing it in. Its ``use_autocast_`` flag is
+            temporarily forced to ``False`` for the duration of each
+            ``get_embeddings()`` call (some torch/tabpfn builds can't convert
+            bfloat16-autocast output to numpy on CPU) and restored to its original
+            value immediately afterward, so the model itself is left unchanged.
+        ignore_pretraining_limits: When ``True`` (default), bypasses TabPFN's
+            restriction on the number of features (default 500) for the models
+            Mother fits. Set to ``False`` to enforce the pretraining limits.
+        **kwargs: Additional parameters passed to :class:`TabPFNClassifierMother` or
+            :class:`TabPFNRegressorMother` for the models Mother fits.
+            ``inference_precision`` is always set to ``torch.float32`` for them.
+
+    Attributes:
+        model (TabPFNClassifierMother or TabPFNRegressorMother or None): The model
+            used to embed new data. Set by ``fit`` unless a model was given.
+        pre_fitted (bool): ``True`` if a pre-fitted ``model`` was given.
+        input_features_ (list of str or None): Column names seen during ``fit``.
+            ``None`` when ``X`` was not a DataFrame.
+        train_embeddings_ (numpy.ndarray): Embeddings of the training rows, of shape
+            ``(n_samples, embedding_dim)``. Out of fold when k-fold was used.
+        train_index_ (pandas.Index or None): Index of the training DataFrame.
+        best_estimator_idx (int or None): Index of the ensemble member whose
+            embeddings were kept when ``fit`` ran with ``only_best_embeddings=True``,
+            otherwise ``None``. Only set if TabPFN returned one embedding per
+            ensemble member.
     """
 
     def __init__(
@@ -664,6 +899,29 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
         ignore_pretraining_limits: bool = True,
         **kwargs: Any,
     ):
+        """Store the parameters and check that they are consistent.
+
+        See the class docstring for the meaning of each parameter. If ``random_state``
+        is not ``None``, the random number generators of Python, NumPy and torch are
+        seeded here.
+
+        Args:
+            model_type: ``"classification"`` or ``"regression"``.
+            device: Device for the models Mother fits.
+            n_folds: Number of folds for the out-of-fold training embeddings.
+            use_kfold: Whether to compute the training embeddings out of fold.
+            random_state: Seed for the k-fold splitting and the global generators.
+            embedding_column_name: Name or prefix of the output columns.
+            return_separate_columns: One column per dimension (``True``) or one column
+                of vectors (``False``).
+            model: A pre-fitted TabPFN model, or ``None``.
+            ignore_pretraining_limits: Passed to the models Mother fits.
+            **kwargs: Extra parameters for the models Mother fits.
+
+        Raises:
+            ValueError: If a pre-fitted ``model`` is given together with
+                ``use_kfold=True``.
+        """
         self.model_type: Literal["classification", "regression"] = model_type
         self.device: str = device
         self.n_folds: int = n_folds
@@ -696,6 +954,10 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
             self._set_random_state()
 
     def _set_random_state(self) -> None:
+        """Seed the global random number generators with ``random_state``.
+
+        Seeds ``random``, ``torch`` and ``numpy``. This changes global state.
+        """
         random.seed(self.random_state)
         torch.manual_seed(self.random_state)
         np.random.seed(self.random_state)
@@ -704,6 +966,24 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
     def _get_embeddings_with_safe_precision(
         model: Union[TabPFNClassifierMother, TabPFNRegressorMother], X_array: np.ndarray
     ) -> np.ndarray:
+        """Get the embeddings of ``X_array`` with autocast switched off for the call.
+
+        Some torch/tabpfn builds cannot convert the output of bfloat16 autocast to
+        NumPy on CPU. The ``use_autocast_`` flag of the model is forced to ``False``
+        while ``get_embeddings`` runs and restored afterwards, also if it raises.
+
+        Args:
+            model: A fitted TabPFN model.
+            X_array: Samples to embed, of shape ``(n_samples, n_features)``.
+
+        Returns:
+            The result of ``model.get_embeddings``: an array of shape
+            ``(n_estimators, n_samples, embedding_dim)`` for an ensemble.
+
+        Raises:
+            AssertionError: If the model has no ``use_autocast_`` attribute, which
+                means it has not been fitted.
+        """
         # `use_autocast_` only exists once `determine_precision` has run at fit time, so
         # an unfitted model would otherwise fail with a confusing AttributeError deep
         # inside `get_embeddings`.
@@ -728,8 +1008,23 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
         embeddings: np.ndarray,
         y: Optional[Union[np.ndarray, pd.Series]],
     ) -> Tuple[np.ndarray, np.intp]:
-        """
-        Get the best ensemble model and return embeddings from only the selected model
+        """Select the best ensemble member and return its embeddings.
+
+        Every member is scored. For classification the score is the silhouette
+        score of its embeddings with respect to ``y``. For regression it is the
+        out-of-bag R2 of a random forest fitted on its embeddings. The member with
+        the highest score is kept.
+
+        Args:
+            embeddings: Array of shape ``(n_estimators, n_samples, embedding_dim)``.
+            y: Target values of shape ``(n_samples,)``.
+
+        Returns:
+            Tuple of the embeddings of the best member, of shape
+            ``(n_samples, embedding_dim)``, and the index of that member.
+
+        Raises:
+            ValueError: If ``embeddings`` does not have three dimensions.
         """
         if len(embeddings.shape) != 3:
             raise ValueError(
@@ -763,34 +1058,39 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
         groups: Optional[Union[np.ndarray, pd.Series]] = None,
         only_best_embeddings: bool = False,
     ):
-        """
-        Fit the TabPFN model to the training data and generate TabPFN embeddings.
+        """Fit the TabPFN model to the training data and generate TabPFN embeddings.
 
         Uses k-fold cross-validation to generate out-of-fold embeddings for training data,
-        or fits a single model if a pre-fitted model is provided or use_kfold=False.
+        or fits a single model if ``use_kfold=False`` or if there are fewer samples than
+        ``n_folds``. With a pre-fitted model, nothing is fitted and the training
+        embeddings come from that model.
 
-        Parameters
-        ----------
-        X : array-like or DataFrame of shape (n_samples, n_features)
-            Training data.
-        y : array-like or Series of shape (n_samples,), default=None
-            Target values.
-        groups : array-like of shape (n_samples,), default=None
-            Group labels for the samples. Used for group-based cross-validation. When groups are given, classification
-            models perform StratifiedGroupKFold whereas regression
-            models perform GroupKFold.
-        only_best_embeddings : bool, default=False
-            If True, selects the best embedding space from multiple ensembles.
-            When ``use_kfold=True`` the best estimator index is determined from
-            the out-of-fold embeddings of the fold models, then reused for the
-            full-data model stored in ``self.model``. This is an approximation:
-            estimator ranking may differ slightly between fold models and the
-            full-data model.
+        When TabPFN returns one embedding matrix per ensemble member, they are
+        concatenated along the feature axis, or only the best member is kept if
+        ``only_best_embeddings=True``.
 
-        Returns
-        -------
-        self : object
-            Returns self.
+        Args:
+            X: Training data of shape ``(n_samples, n_features)``. It is converted to
+                ``float32``.
+            y: Target values of shape ``(n_samples,)``. Required, even though it is
+                optional in the signature.
+            groups: Group labels of shape ``(n_samples,)`` for group-based
+                cross-validation. When groups are given, classification models perform
+                StratifiedGroupKFold whereas regression models perform GroupKFold.
+            only_best_embeddings: If ``True``, selects the best embedding space from
+                multiple ensembles (see :meth:`_get_best_embeddings`). When
+                ``use_kfold=True`` the best estimator index is determined from the
+                out-of-fold embeddings of the fold models, then reused for the
+                full-data model stored in ``self.model``. This is an approximation:
+                estimator ranking may differ slightly between fold models and the
+                full-data model. The index is stored in ``best_estimator_idx``.
+
+        Returns:
+            The fitted transformer.
+
+        Raises:
+            ValueError: If ``y`` is ``None``, if ``model_type`` is invalid, or if
+                there are too few groups for the cross-validation.
         """
         # Store feature names if input is DataFrame
         is_dataframe: bool = isinstance(X, pd.DataFrame)
@@ -932,23 +1232,31 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
         X: Union[np.ndarray, pd.DataFrame],
         only_best_embeddings: bool = False,
     ) -> pd.DataFrame:
-        """
-        Transform new data into TabPFN embeddings using the fitted model.
+        """Transform new data into TabPFN embeddings using the fitted model.
 
-        For training data, returns stored out-of-fold embeddings.
-        For new data, generates embeddings using the model trained on all training data.
+        The embeddings come from the model trained on all training data. For the
+        training rows themselves use :meth:`fit_transform`, which returns the
+        out-of-fold embeddings.
 
-        Parameters
-        ----------
-        X : DataFrame of shape (n_samples, n_features)
-            Input data to transform.
-        only_best_embeddings : bool, default=False
-            If True, uses only the best embedding space if available.
+        Args:
+            X: Input data of shape ``(n_samples, n_features)``. It must be a
+                DataFrame, because its index is used for the output. If the
+                transformer was fitted on a DataFrame, it must contain the same
+                columns, which are used in the order seen in ``fit``.
+            only_best_embeddings: If ``True``, use only the embeddings of the best
+                ensemble member found in ``fit`` (``best_estimator_idx``). Default
+                ``False``, which concatenates the members.
 
-        Returns
-        -------
-        X_transformed : DataFrame
-            DataFrame containing TabPFN embeddings for each sample.
+        Returns:
+            DataFrame with the embeddings of each sample and the index of ``X``. With
+            ``return_separate_columns=True`` it has one column per dimension, named
+            ``{embedding_column_name}_{i}``, otherwise one column of vectors.
+
+        Raises:
+            ValueError: If the transformer has not been fitted, or if features seen in
+                ``fit`` are missing from ``X``.
+            AttributeError: If ``only_best_embeddings=True`` but ``fit`` did not select
+                a best member.
         """
         if self.model is None:
             raise ValueError("Transformer hasn't been fitted. Call 'fit' first or provide a pre-fitted model.")
@@ -1002,29 +1310,29 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
         groups: Optional[Union[np.ndarray, pd.Series]] = None,
         only_best_embeddings: bool = False,
     ) -> pd.DataFrame:
-        """
-        Fit the transformer and transform the training data in one step.
+        """Fit the transformer and transform the training data in one step.
 
-        Efficiently computes and returns TabPFN embeddings for the training data.
+        Efficiently computes and returns TabPFN embeddings for the training data
+        (out of fold when k-fold was used).
 
-        Parameters
-        ----------
-        X : array-like or DataFrame of shape (n_samples, n_features)
-            Training data.
-        y : array-like or Series of shape (n_samples,), default=None
-            Target values.
-        groups : array-like of shape (n_samples,), default=None
-            Group labels for the samples. Used for group-based
-            cross-validation. When groups are given, classification models
-            perform StratifiedGroupKFold whereas regression models perform
-            GroupKFold.
-        only_best_embeddings : bool, default=False
-            If True, selects the best embedding space from multiple ensembles.
+        Args:
+            X: Training data of shape ``(n_samples, n_features)``.
+            y: Target values of shape ``(n_samples,)``. Required.
+            groups: Group labels of shape ``(n_samples,)`` for group-based
+                cross-validation. When groups are given, classification models
+                perform StratifiedGroupKFold whereas regression models perform
+                GroupKFold.
+            only_best_embeddings: If ``True``, selects the best embedding space from
+                multiple ensembles. See :meth:`fit`.
 
-        Returns
-        -------
-        X_transformed : DataFrame
-            DataFrame containing TabPFN embeddings for each sample.
+        Returns:
+            DataFrame with the training embeddings and, if ``X`` was a DataFrame, its
+            index. The layout follows ``return_separate_columns`` as in
+            :meth:`transform`.
+
+        Raises:
+            ValueError: If ``y`` is ``None``, if ``model_type`` is invalid, or if
+                there are too few groups for the cross-validation.
         """
 
         self.fit(X, y, groups, only_best_embeddings)
@@ -1051,13 +1359,16 @@ class TabPFNEmbeddingTransformer(BaseEstimator, TransformerMixin):
         return df
 
     def get_feature_names_out(self) -> np.ndarray:
-        """
-        Get output feature names for the TabPFN embeddings.
+        """Get output feature names for the TabPFN embeddings.
 
-        Returns
-        -------
-        feature_names_out : ndarray of str
-            Names of the output embedding features.
+        Returns:
+            Array of str with the column names matching the output of
+            :meth:`transform`: ``{embedding_column_name}_{i}`` for every embedding
+            dimension if ``return_separate_columns=True``, otherwise the single
+            ``embedding_column_name``.
+
+        Raises:
+            ValueError: If the transformer has not been fitted.
         """
         if self.model is None:
             raise ValueError("Transformer hasn't been fitted. Call 'fit' first or provide a pre-fitted model.")
