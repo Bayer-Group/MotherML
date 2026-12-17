@@ -3,9 +3,9 @@
 Mother is a machine-learning framework for predicting properties of mainly chemical molecules. The major features are:
 
 - 🔬 **SMILES** preprocessing and standardisation
-- 💾 Generation of **feature vectors** from molecules: RDKit descriptors, Morgan, MACCS and other RDKit fingerprints, and pretrained CheMeleon embeddings
+- 💾 Generation of **feature vectors** from molecules: RDKit descriptors, Morgan, MACCS and other RDKit fingerprints, and the pretrained embeddings **CheMeleon** (graph neural network) and **Atom-JEPA** (3D structure encoder)
 - 📈 Grouping and cross-validation based on chemical similarity, scaffolds or time
-- 💻 Model training with CatBoost, random forest and lasso, Gaussian-process CatBoost, learning-to-rank, the tabular foundation models TabPFN, TabICL and NVIDIA Kumo, NODE neural networks, and TabM, plus feature selection
+- 💻 Model training with CatBoost (regression, classification, Gaussian-process regression and the CatBoost ranker for learning-to-rank), random forest and lasso, the tabular foundation models TabPFN, TabICL and NVIDIA Kumo, and the NODE and TabM neural networks, plus feature selection
 - 🎯 A common **uncertainty** interface (`predict_uncertainty`) across model backends
 - 🚴 Cross-validation and hyperparameter optimisation of complete pipelines with Optuna
 - 🌀 Handling of gene expression data from transcriptomics experiments, including different normalisation techniques
@@ -25,7 +25,7 @@ Mother keeps the parts of a molecular ML workflow connected without requiring yo
 - **Exchange compatible transformers and estimators.** Preprocessing, molecular feature generation, feature selection, cross-validation grouping, and models follow scikit-learn's estimator and transformer interfaces. Mother components work in `Pipeline`, `ColumnTransformer`, and `FeatureUnion`, and can be combined with your own scikit-learn components.
 - **Use consistent, analysis-ready outputs.** Components preserve pandas-friendly tabular data where appropriate. `predict_uncertainty(...)` exposes a common prediction and uncertainty schema across model backends, while `mother_cv(...)` returns fold-level predictions together with evaluation metadata for straightforward comparison and downstream analysis.
 - **Evaluate chemical models more realistically.** Chemistry-aware grouping, including Tanimoto-similarity and Murcko-scaffold groups, makes it practical to use group-aware splits that better test generalisation to dissimilar compounds.
-- **Choose models without rewriting the workflow.** The model registry discovers integrated model wrappers and presents a common interface for CatBoost, random forest, lasso, TabPFN, TabICL, NVIDIA Kumo and NODE (when their extras are installed), and compatible custom models.
+- **Choose models without rewriting the workflow.** The model registry discovers integrated model wrappers and presents a common interface for CatBoost (including the CatBoost ranker), random forest, lasso, TabPFN, TabICL, NVIDIA Kumo, NODE and TabM (when their extras are installed), and compatible custom models.
 - **Make workflows reproducible and configurable.** `MotherSettings` keeps input, preprocessing, feature generation, cross-validation, model, and tuning configuration in one validated object that can be loaded from or written to YAML.
 
 ## Install
@@ -43,22 +43,48 @@ pip install mother-ml
 
 ### Optional Features and Extras
 
-To keep the package size small, some dependencies are added as optional extras. These extras provide additional functionality for specific use cases:
+To keep the package size small, some dependencies are added as optional extras. The extras are grouped below by what they enable.
 
-| Extra | Description | Key Packages | Notes |
-|-------|-------------|--------------|-------|
-| `report` | Visualisation and reporting tools | matplotlib, seaborn, plotly, umap-learn, igraph, leidenalg | For plots, cluster reports and Optuna QC |
-| `rna` | Gene expression (transcriptomics) preprocessing | anndata, scanpy | Needed for `mother.ml.rna` |
-| `clustering` | K-medoids compound clustering | kmedoids | Needed for `KMedoidsGroupingFromMols` |
-| `torch` | PyTorch | torch | **Adds several GB to the environment!** |
+**Models**
+
+| Extra | Enables | Key Packages | Notes |
+|-------|---------|--------------|-------|
 | `tabpfn` | TabPFN models, and EpICL (`epicl_uncertainty=True`) | tabpfn, epicl, torch | Tabular foundation model; downloads a checkpoint on first use |
 | `tabicl` | TabICL models, SHAP explainability and EpICL (`epicl_uncertainty=True`) | tabicl[shap], epicl, torch, matplotlib | Tabular foundation model; downloads a checkpoint on first use |
 | `kumo` | NVIDIA Kumo Tabular models, and EpICL (`epicl_uncertainty=True`) | structured-data-models, epicl, torch | In-context tabular FM; downloads weights from Hugging Face on first use. EpICL adds a knowledge/data split and batch acquisition (weights under OpenMDW-1.1, downloaded on first use) |
 | `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | Neural oblivious decision ensembles |
 | `tabm` | TabM regression and classification | torch, skorch | Neural ensembles trained with mini-batches |
-| `chemprop` | CheMeleon / GNN molecular fingerprints | chemprop | Pretrained molecular embeddings |
 
-The extras that pull in torch add several GB to the environment.
+CatBoost, random forest and lasso need no extra.
+
+**Molecular feature generation**
+
+| Extra | Enables | Key Packages | Notes |
+|-------|---------|--------------|-------|
+| `chemprop` | CheMeleon embeddings (`CheMeleonFingerprintFactory`) | chemprop | Pretrained graph neural network; downloads the checkpoint on first use |
+| `atom_jepa` | Atom-JEPA embeddings (`AtomJEPAFingerprintFactory`) | atom-jepa[rdkit], torch | Pretrained 3D structure encoder that builds a conformer for each molecule; loads a checkpoint on first use |
+
+**Visualisation, reporting and chemical-space analysis**
+
+| Extra | Enables | Key Packages | Notes |
+|-------|---------|--------------|-------|
+| `report` | Plots, cluster reports and Optuna QC | matplotlib, seaborn, plotly, umap-learn, igraph, leidenalg | Visualisation and reporting tools |
+| `clustering` | K-medoids compound clustering | kmedoids | Needed for `KMedoidsGroupingFromMols` |
+
+**Other data types**
+
+| Extra | Enables | Key Packages | Notes |
+|-------|---------|--------------|-------|
+| `rna` | Gene expression (transcriptomics) preprocessing | anndata, scanpy | Needed for `mother.ml.rna` |
+
+**Building block**
+
+| Extra | Enables | Key Packages | Notes |
+|-------|---------|--------------|-------|
+| `torch` | PyTorch on its own, for your own neural-network code | torch | **Adds several GB to the environment!** The `tabpfn`, `tabicl`, `kumo`, `node`, `tabm` and `atom_jepa` extras already include it |
+
+The extras that pull in torch (`tabpfn`, `tabicl`, `kumo`, `node`, `tabm`, `atom_jepa` and `torch`) add several GB to the environment.
+`uv sync --all-extras` installs every extra when you develop Mother itself.
 
 #### Installation Examples
 
@@ -70,6 +96,9 @@ pip install 'mother-ml[report]'
 
 # Install with TabICL support (includes torch)
 pip install 'mother-ml[tabicl]'
+
+# Install the pretrained molecular embeddings CheMeleon and Atom-JEPA
+pip install 'mother-ml[chemprop,atom_jepa]'
 
 # Install multiple extras
 pip install 'mother-ml[report,tabpfn,tabicl,node]'
@@ -132,7 +161,17 @@ Customise by changing the `flags` attribute. All available flags are described i
 
 ### 💾 Feature Generation
 
-Mother provides several feature generators, among them `MaccsFingerprints`, `MorganFingerprints`, and `ChemicalDescriptors`:
+Mother provides three kinds of feature generators. All of them are scikit-learn transformers that take RDKit `Mol` objects, so they can be combined freely:
+
+| Kind | Classes | Output | Extra |
+|------|---------|--------|-------|
+| RDKit fingerprints and descriptors | `MorganFingerprints`, `MaccsFingerprints`, `AtomPairFingerprints`, `RDKitFingerprints`, `TopologicalTorsionFingerprints`, `FingerprintsGeneric`, `ChemicalDescriptors` | Bit or count vectors and physico-chemical descriptors | none |
+| **CheMeleon** | `CheMeleonFingerprintFactory`, `CheMeleonFingerprintTransformer` | 2048 learned values per molecule from a pretrained graph neural network | `chemprop` |
+| **Atom-JEPA** | `AtomJEPAFingerprintFactory`, `AtomJEPAFingerprintTransformer` | 256 learned values per molecule from a pretrained 3D structure encoder | `atom_jepa` |
+
+#### RDKit fingerprints and descriptors
+
+Among the RDKit-based generators are `MaccsFingerprints`, `MorganFingerprints`, and `ChemicalDescriptors`:
 
 ```python
 from sklearn import pipeline as sklearn_pipeline
@@ -166,9 +205,43 @@ atom_pairs = FingerprintsGeneric(fp_type="AtomPairFP", parameters={"fpSize": 204
 atom_pair_features = atom_pairs.fit_transform(mol_data["Molecule"])
 ```
 
-Pretrained **CheMeleon** embeddings from a graph neural network are available with the `chemprop` extra via
-`CheMeleonFingerprintFactory` / `CheMeleonFingerprintTransformer`; see the
-[CheMeleon notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/04_chemeleon_fingerprints.ipynb).
+#### Pretrained embeddings: CheMeleon and Atom-JEPA
+
+**CheMeleon** and **Atom-JEPA** are pretrained models that turn each molecule into a vector of learned values. They are used exactly like the fingerprint classes above, and each comes as a factory and a transformer that share the same settings.
+
+- **CheMeleon** (`chemprop` extra) is a message-passing graph neural network. It reads the molecular graph and returns 2048 numeric columns.
+- **Atom-JEPA** (`atom_jepa` extra) is a pretrained 3D structure encoder. It builds a conformer for each molecule, so its input is the 3D geometry and not only the molecular graph. The default `"bio"` checkpoint is the structure encoder continued with PCBA bioassay supervision. The default output is 256 numeric columns, averaged over the 8 encoder blocks.
+
+```py
+import mother.feature_generation as fg
+
+# CheMeleon: 2048 numeric columns
+chemeleon = fg.CheMeleonFingerprintFactory().get_fingerprint_generator()
+chemeleon_features = chemeleon.fit_transform(mol_data["Molecule"])
+
+# Atom-JEPA: 256 numeric columns from the Bio checkpoint
+atom_jepa = fg.AtomJEPAFingerprintFactory().get_fingerprint_generator()
+atom_jepa_features = atom_jepa.fit_transform(mol_data["Molecule"])
+```
+
+Molecules that cannot be featurised become `NaN` rows, so drop or impute them before fitting a model that needs complete input. Both can be combined with the RDKit generators in a `FeatureUnion`, for example Morgan counts next to Atom-JEPA embeddings:
+
+```py
+from sklearn.pipeline import FeatureUnion
+
+features = FeatureUnion(
+    [
+        ("morgan", fg.MorganFingerprints(radius=2, fpSize=2048)),
+        ("atom_jepa", fg.AtomJEPAFingerprintFactory().get_fingerprint_generator()),
+    ]
+).fit_transform(mol_data["Molecule"])
+```
+
+The [feature generation docs](https://bayer-group.github.io/MotherML/feature_generation/#pretrained-molecular-embeddings) describe the settings, the output layout and the handling of failed molecules. The notebooks
+[CheMeleon fingerprints](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/04_chemeleon_fingerprints.ipynb),
+[Atom-JEPA fingerprints](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/05_atom_jepa_fingerprints.ipynb) and
+[ECFP, CheMeleon, Atom-JEPA and Monroe embeddings on BBBP](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/04_feature_engineering/06_monroe_embeddings.ipynb)
+show them in use.
 
 ### 📈 Grouping and Cross-Validation
 
@@ -299,7 +372,7 @@ preprocessing step is added to the model, can be found in the
 | `catboost` | `CatboostRegressorMother` | Strong, fast default for tabular and fingerprint data; handles categorical features and missing values natively; multi-target regression with missing labels (`MultiRMSEWithMissingValues`); knowledge uncertainty from virtual ensembles, plus data uncertainty with `data_uncertainty=True` | — |
 | `catboost` | `CatboostClassifierMother` | Binary, multiclass and multi-label classification; tunes Logloss against Focal loss for imbalanced data; balanced class weights by default; knowledge and data uncertainty from the entropy of the virtual ensemble, per label for multi-label | — |
 | `catboost` | `CatboostGaussianProcessRegressorMother` | Gaussian-process-like knowledge uncertainty from an ensemble of posterior samples ([Ustimenko et al.](https://arxiv.org/abs/2206.05608)); scales to large datasets and many or mixed features where an exact Gaussian process becomes impractical | — |
-| `catboost` | `CatboostRankerMother` | Learning-to-rank within groups (e.g. series or assays) with YetiRank, PairLogit and other ranking losses; returns ranks and uncertainty; useful when only the order matters or measurements are not comparable across groups | — |
+| `catboost` | `CatboostRankerMother` | CatBoost ranker (`CatBoostRanker`) for learning-to-rank within groups (e.g. series or assays) with YetiRank, PairLogit and other ranking losses; returns ranks and uncertainty; useful when only the order matters or measurements are not comparable across groups | — |
 | `randomforest` | `RandomForestRegressorMother` | Robust baseline that needs little tuning; quantile regression forest, so it predicts arbitrary quantiles and prediction intervals without assuming a distribution | — |
 | `randomforest` | `RandomForestClassifierMother` | Robust, low-variance classification baseline with balanced class weights; hard to overfit on small datasets; knowledge and data uncertainty from the entropy of the trees | — |
 | `lasso` | `LassoRegressorMother`, `LassoClassifierMother` | Sparse linear models: fast, interpretable coefficients and built-in feature selection; good baseline for small datasets with many features (e.g. gene expression) | — |
@@ -561,8 +634,8 @@ The [example notebooks](https://github.com/Bayer-Group/MotherML/tree/main/exampl
 | [`01_basics`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/01_basics) | Framework overview, configuration with `MotherSettings`, custom preprocessing, compound clustering, the prediction and uncertainty interface |
 | [`02_regression`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/02_regression) | CatBoost and random forest regression, regression with uncertainty, multi-task models, TabICL |
 | [`03_classification`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/03_classification) | Lasso, binary classification with uncertainty, ordinal classification, TabICL |
-| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon fingerprints |
-| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank, NODE, CheMeleon with CatBoost, TabICL embeddings, Kumo and EpICL (uncertainty and batch selection), TabM |
+| [`04_feature_engineering`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/04_feature_engineering) | Feature selection, Boruta, RNA preprocessing, CheMeleon and Atom-JEPA fingerprints, and a comparison of ECFP, CheMeleon, Atom-JEPA and Monroe embeddings |
+| [`05_advanced`](https://github.com/Bayer-Group/MotherML/tree/main/examples/notebooks/05_advanced) | Custom hyperparameter optimisation, TabPFN, learning-to-rank with the CatBoost ranker, NODE, CheMeleon with CatBoost, TabICL embeddings, Kumo and EpICL (uncertainty and batch selection), TabM |
 
 ## Contributing
 
@@ -577,5 +650,7 @@ Thank you to the following contributors:
 - Thomas Wolf
 - Lukas Hebing
 - Kai Sommer
+- Yunhee Jeong
+- Agata Zieba
 
 and [all the others](https://github.com/Bayer-Group/MotherML/blob/main/pyproject.toml).
