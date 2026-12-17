@@ -81,7 +81,7 @@ CatBoost, random forest and lasso need no extra.
 
 | Extra | Enables | Key Packages | Notes |
 |-------|---------|--------------|-------|
-| `torch` | PyTorch on its own, for your own neural-network code | torch | **Adds several GB to the environment!** The `tabpfn`, `tabicl`, `kumo`, `node`, `tabm` and `atom_jepa` extras already include it |
+| `torch` | PyTorch on its own, for your own neural-network code. Also enables early stopping in Optuna (`MotherTuner(early_stopping_optuna=True)`) | torch | **Adds several GB to the environment!** The `tabpfn`, `tabicl`, `kumo`, `node`, `tabm` and `atom_jepa` extras already include it |
 
 The extras that pull in torch (`tabpfn`, `tabicl`, `kumo`, `node`, `tabm`, `atom_jepa` and `torch`) add several GB to the environment.
 `uv sync --all-extras` installs every extra when you develop Mother itself.

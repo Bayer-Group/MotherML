@@ -72,7 +72,7 @@ EpICL has no extra of its own: the `tabpfn`, `tabicl` and `kumo` extras include 
 
 | Extra | Description | Key packages | Installation |
 |-------|-------------|--------------|--------------|
-| `torch` | PyTorch on its own. The `tabpfn`, `tabicl`, `kumo`, `node`, `tabm` and `atom_jepa` extras already include it | torch | `uv sync --extra torch` |
+| `torch` | PyTorch on its own. Also enables early stopping in Optuna (`MotherTuner(early_stopping_optuna=True)`). The `tabpfn`, `tabicl`, `kumo`, `node`, `tabm` and `atom_jepa` extras already include it | torch | `uv sync --extra torch` |
 
 CatBoost, random forest and lasso need no extra. The extras that include torch add several GB to the environment.
 
