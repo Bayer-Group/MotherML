@@ -2,8 +2,9 @@
 
 Mother wraps a range of machine-learning models behind one interface. Every model works in a scikit-learn
 `Pipeline`, with `mother_cv` and with `MotherTuner`, and every model that can estimate uncertainty returns the same
-table from `predict_uncertainty`. Although Mother is built around CatBoost, it supports other models from the ML
-community (like all scikit-learn estimators). [Own models](#providing-your-own-model) can be provided as well.
+table from `predict_uncertainty`, see [Prediction and Uncertainty Interface](#prediction-and-uncertainty-interface).
+Although Mother is built around CatBoost, it supports other models from the ML community (like all scikit-learn
+estimators). [Own models](#providing-your-own-model) can be provided as well.
 
 This page has one chapter for each algorithm, grouped by family. A chapter starts with what the algorithm does and
 what makes it different from the others, describes its model classes, and ends with what `MotherTuner` tunes.
@@ -67,12 +68,15 @@ The foundation models and EpICL (`epicl_uncertainty=True`) share their uncertain
     - [TabM](#tabm): [multitask learning](#multitask-learning-and-missing-labels),
       [preprocessing](#categorical-inputs-and-preprocessing), [embeddings](#optional-numerical-embeddings),
       [tuning](#tuning-tabm-with-mothertuner), [uncertainty](#regression-knowledge-uncertainty-from-tabm-members)
+- [Prediction and Uncertainty Interface](#prediction-and-uncertainty-interface): [output columns](#output-columns),
+  [probability names](#probability-column-names), [multi-target models](#multi-target-models),
+  [`uncertainty_for_opt`](#one-uncertainty-value-for-active-learning-uncertainty_for_opt),
+  [cross-validation](#uncertainty-in-cross-validation)
 - [Providing your own Model](#providing-your-own-model): [what a model consists of](#what-a-mother-model-consists-of),
   [search space](#the-search-space-get_hyperparameter_space),
   [starting points](#starting-points-default_parameters-and-additional_default_parameters),
   [complete example](#a-complete-example), [cloning](#cloning-get_params-and-set_params),
   [checklist](#checklist)
-- [Prediction and Uncertainty Interface](#prediction-and-uncertainty-interface)
 - [Registering your model](#registering-your-model-using-mothermodelregistry)
 
 ## Finding and using models
@@ -1634,6 +1638,114 @@ acquisition and optimization. Several tasks use the maximum across tasks.
 Non-shared training batches are not exposed by this adapter. Numerical
 embeddings remain opt-in as described above.
 
+## Prediction and Uncertainty Interface
+
+Every model answers the same two calls, so models can be swapped in a pipeline, in `mother_cv`
+and in `MotherTuner` without changing the code around them. Starting with the 1.0.1 release line, model wrappers
+expose a consistent prediction interface:
+
+- `predict(...)` returns aligned outputs across model backends.
+- `predict_uncertainty(...)` provides uncertainty outputs for models that support it.
+
+This chapter describes what `predict_uncertainty` returns. How each model obtains its uncertainty is described in the
+chapter of that model:
+
+| Model | Where the uncertainty comes from | Details |
+|---|---|---|
+| CatBoost | Virtual ensembles; with `data_uncertainty=True` also the data and total uncertainty | [CatBoost](#catboost) |
+| Random forest | The spread over the trees (quantiles for regression, an entropy decomposition for classification) | [Random forest](#random-forest) |
+| Lasso | The ARD posterior, with `uncertainty=True` | [Lasso](#lasso) |
+| TabPFN, TabICL, Kumo | Quantiles of the predictive distribution; with `epicl_uncertainty=True` also mean, knowledge and data uncertainty | [Uncertainty without EpICL](#uncertainty-without-epicl), [Uncertainty and batch selection with EpICL](#uncertainty-and-batch-selection-with-epicl) |
+| NODE | Monte Carlo samples: dropout passes or samples from a flow head | [NODE uncertainty](#node-uncertainty) |
+| TabM | The members of the ensemble | [TabM](#regression-knowledge-uncertainty-from-tabm-members) |
+
+### Output columns
+
+`predict_uncertainty(X)` returns a DataFrame with the same index as `X` and these columns:
+
+| Model type | Columns |
+|---|---|
+| Regressors | `pred`, `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
+| Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
+
+Uncertainty columns a model does not estimate are left empty. `pred` is always the point prediction of `predict()`.
+
+`mean_predictions` is reported only when it is a separate quantity from `pred`, namely the mean of the distribution
+the uncertainty is computed from. Where `pred` already is that mean, the column stays empty. This holds for one target
+and for several targets alike.
+
+- **CatBoost** with virtual ensembles: `mean_predictions` is the mean of the ensemble members, which differs from the
+  full model's `pred`.
+- **NODE:** `pred` is the mode of the predictive distribution, and `mean_predictions` is the mean of the Monte Carlo
+  samples (flow samples or dropout passes).
+- **`LassoRegressorMother(uncertainty=True)`:** `pred` is the ARD posterior mean, so the column stays empty.
+- **Random Forest, TabPFN, TabICL and Kumo** report quantiles instead of a mean and a standard deviation, and their
+  `total_uncertainty` is the interquartile range. With `epicl_uncertainty=True` on TabPFN, TabICL and Kumo
+  regressors, the mean and the knowledge and data columns are filled as well.
+- **`CatboostGaussianProcessRegressorMother`** also leaves the column empty.
+
+Classifier uncertainties are entropies in nats: `data_uncertainty` is the mean entropy of the ensemble members,
+`total_uncertainty` the entropy of their mean prediction, and `knowledge_uncertainty` the difference.
+
+### Probability column names
+
+CatBoost sets the probability names. `proba_<i>` is class `i` in `classes_`. For a binary label, `proba_1` is the
+probability that the label is 1 and `proba_0` is `1 - proba_1`.
+
+| Classifier | Probability columns |
+|---|---|
+| CatBoost, Random Forest and NODE, binary or multiclass | `proba_0` … `proba_<C-1>` |
+| CatBoost and NODE multi-label, including one label | `target_<idx>_proba_0`, `target_<idx>_proba_1` |
+| Random Forest with several outputs | `target_<idx>_proba_<i>` for each output |
+| Random Forest with one output | `proba_0` … `proba_<C-1>`, as a single-target CatBoost classifier |
+| Lasso, TabPFN, TabICL and Kumo classifiers | `proba_0` … `proba_<C-1>`. Each classifies one target, and the shared fallback writes `predict_proba` |
+| `EnsembleDerivedUncertaintyClassifier` and `EnsembleAverageUncertaintyClassifier` | `proba_0` … `proba_<C-1>` |
+
+A single CatBoost or NODE label stays on `target_0_`. CatBoost's `predict_proba` returns `[P(0), P(1)]` for that
+label, and Mother stores `P(1)`. CatBoost's own `TotalUncertainty` would softmax across the labels
+([catboost#2926](https://github.com/catboost/catboost/discussions/2926)). Multi-target regression repeats the
+regressor block under `target_<idx>_`.
+
+### Multi-target models
+
+**CatBoost.** `CatboostRegressorMother` with `target_type="multi_target"` trains with `MultiRMSE`, which rejects
+`virtual_ensembles_predict`. Knowledge uncertainty is the standard deviation of the virtual ensembles CatBoost builds
+for a single target. Every member shares the first half of the trees and then adds one more slice of the second half,
+and every member except the last is unshrunk. The last member is the full model. `mean_predictions` is the mean of the
+members. Data and total uncertainty stay empty, as they do for single-target RMSE. CatBoost needs two trees per
+ensemble, so a smaller model uses the largest count that call accepts, at most `n_ensembles`.
+
+**NODE classifiers**, including multi-label, use the CatBoost columns. A multi-label label has its own
+`knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`, the Bernoulli entropy of that label.
+`uncertainty_for_opt=True` returns the highest per-label knowledge. NODE multi-target regressors with a non-flow head
+use the per-target regressor columns.
+
+**NODE flow regressors.** A multi-target flow regressor reports `target_<idx>_pred` and
+`target_<idx>_mean_predictions`. The three uncertainty columns stay unprefixed, because the flow is one density over
+all targets. `uncertainty_for_opt=True` returns that joint knowledge, or the joint total uncertainty when the flow has
+no dropout.
+
+### One uncertainty value for active learning: `uncertainty_for_opt`
+
+With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
+active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
+packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
+`total_uncertainty`; for several targets the maximum over the targets, except for a NODE flow regressor as above.
+
+The fallback of `AbstractMotherPipeline` raises `NotImplementedError` when no uncertainty is available, e.g. for
+`LassoRegressorMother(uncertainty=False)`, ensuring that optimization workflows fail visibly rather than silently
+receiving an unusable full-table output.
+
+### Uncertainty in cross-validation
+
+`mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
+trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that
+output contains no predictions.
+
+!!! note
+
+    `mother_cv` now has improved return typing and estimator-return behavior to better support workflows that inspect trained estimators after CV.
+
 ## Providing your own Model
 
 Every Mother model is a scikit-learn estimator that also answers three more questions: *which hyperparameters are worth
@@ -1908,103 +2020,6 @@ those arguments. The whole source follows.
 The CatBoost models, `NODERegressor`, `NODEClassifier` and the TabM models implement `additional_default_parameters`
 as well, with one start per optional branch. Read it in `m_catboost.py` to see the pattern at its largest.
 
-## Prediction and Uncertainty Interface
-
-Starting with the 1.0.1 release line, model wrappers expose a more consistent prediction interface:
-
-- `predict(...)` returns aligned outputs across model backends.
-- `predict_uncertainty(...)` provides uncertainty outputs for models that support it.
-
-`predict_uncertainty(X)` returns a DataFrame with the same index as `X` and these columns:
-
-| Model type | Columns |
-|---|---|
-| Regressors | `pred`, `mean_predictions`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
-| Classifiers | `pred`, `proba_0` … `proba_<C-1>`, `knowledge_uncertainty`, `data_uncertainty`, `total_uncertainty` |
-
-Uncertainty columns a model does not estimate are left empty. `pred` is always the point prediction of `predict()`.
-`mean_predictions` is reported only when it is a separate quantity from `pred`, namely the mean of the distribution the
-uncertainty is computed from. `pred` is always the point prediction of `predict()`. For CatBoost with virtual ensembles,
-`mean_predictions` is the mean of the ensemble members, which differs from the full model's `pred`. For NODE, `pred` is the
-mode of the predictive distribution, and `mean_predictions` is the mean of the Monte Carlo samples (flow samples or dropout
-passes). Where `pred` already is that mean, the column stays empty. `LassoRegressorMother(uncertainty=True)` is one such
-case, because `pred` is the ARD posterior mean. Random Forest, TabPFN, TabICL and Kumo report quantiles instead of a mean and a
-standard deviation, and their `total_uncertainty` is the interquartile range. With `epicl_uncertainty=True` on TabPFN, TabICL and Kumo regressors, the mean and
-the knowledge and data columns are filled as well. `CatboostGaussianProcessRegressorMother` also
-leaves the column empty. This holds for one target and for several targets alike.
-Classifier uncertainties are entropies in nats:
-`data_uncertainty` is the mean entropy of the ensemble members, `total_uncertainty` the entropy of their mean
-prediction, and `knowledge_uncertainty` the difference.
-
-CatBoost sets the probability names. `proba_<i>` is class `i` in `classes_`. For a binary label, `proba_1` is the
-probability that the label is 1 and `proba_0` is `1 - proba_1`.
-
-| Classifier | Probability columns |
-|---|---|
-| CatBoost, Random Forest and NODE, binary or multiclass | `proba_0` … `proba_<C-1>` |
-| CatBoost and NODE multi-label, including one label | `target_<idx>_proba_0`, `target_<idx>_proba_1` |
-| Random Forest with several outputs | `target_<idx>_proba_<i>` for each output |
-| Random Forest with one output | `proba_0` … `proba_<C-1>`, as a single-target CatBoost classifier |
-| Lasso, TabPFN, TabICL and Kumo classifiers | `proba_0` … `proba_<C-1>`. Each classifies one target, and the shared fallback writes `predict_proba` |
-| `EnsembleDerivedUncertaintyClassifier` and `EnsembleAverageUncertaintyClassifier` | `proba_0` … `proba_<C-1>` |
-
-A single CatBoost or NODE label stays on `target_0_`. CatBoost's `predict_proba` returns `[P(0), P(1)]` for that
-label, and Mother stores `P(1)`. CatBoost's own `TotalUncertainty` would softmax across the labels
-([catboost#2926](https://github.com/catboost/catboost/discussions/2926)). Multi-target regression repeats the
-regressor block under `target_<idx>_`.
-
-`CatboostRegressorMother` with `target_type="multi_target"` trains with `MultiRMSE`, which rejects
-`virtual_ensembles_predict`. Knowledge uncertainty is the standard deviation of the virtual ensembles CatBoost builds
-for a single target. Every member shares the first half of the trees and then adds one more slice of the second half,
-and every member except the last is unshrunk. The last member is the full model. `mean_predictions` is the mean of the
-members. Data and total uncertainty stay empty, as they do for single-target RMSE. CatBoost needs two trees per
-ensemble, so a smaller model uses the largest count that call accepts, at most `n_ensembles`.
-
-NODE classifiers, including multi-label, use the CatBoost columns. A multi-label label has its own
-`knowledge_uncertainty`, `data_uncertainty` and `total_uncertainty`, the Bernoulli entropy of that label.
-`uncertainty_for_opt=True` returns the highest per-label knowledge. NODE multi-target regressors with a non-flow head
-use the per-target regressor columns.
-
-A multi-target flow regressor reports `target_<idx>_pred` and `target_<idx>_mean_predictions`. The three uncertainty
-columns stay unprefixed, because the flow is one density over all targets. `uncertainty_for_opt=True` returns that
-joint knowledge, or the joint total uncertainty when the flow has no dropout.
-
-With `uncertainty_for_opt=True`, all models return a one-dimensional float numpy array of shape `(n_samples,)` for
-active learning and Bayesian optimization, so it can be passed directly to acquisition functions of active learning
-packages. It holds `knowledge_uncertainty` where the model can separate it (epistemic/model uncertainty), otherwise
-`total_uncertainty`; for several targets the maximum over the targets, except for a NODE flow regressor as above. The fallback of
-`AbstractMotherPipeline` raises `NotImplementedError` when no uncertainty is available, e.g. for
-`LassoRegressorMother(uncertainty=False)`, ensuring that optimization workflows fail visibly rather than silently
-receiving an unusable full-table output.
-
-`mother_cv` aligns the `proba_<i>` columns of all folds to the classes of the complete target, so a fold that was
-trained without a class gets probability 0 for it. `mother_cv` does not accept `uncertainty_for_opt=True`, because that
-output contains no predictions.
-
-!!! note
-
-    `mother_cv` now has improved return typing and estimator-return behavior to better support workflows that inspect trained estimators after CV.
-
-!!! tip
-
-    === "Getting a list of provided algorithms"
-        ```python exec="on" source="tabbed-left"
-        from mother import ml
-        print(ml.get_available_algorithms())
-        ```
-
-    === "Getting a list of oob models"
-        ```python exec="on" source="tabbed-left"
-        from mother import ml
-        print(ml.get_supported_models())
-        ```
-
-    === "Getting information on a model class"
-        ```python exec="on" source="tabbed-left"
-        from mother import ml
-        print(ml.describe_model("RandomForestClassifierMother"))
-        ```
-
 ## Registering your model using MotherModelRegistry
 
 To register your own model and use it easily within the mother framework you can register your model with the available decorator.
@@ -2031,3 +2046,26 @@ To register your own model and use it easily within the mother framework you can
 
     print(ml.get_model_class_by_algorithm("custom_rf"))
     ```
+
+Registering a model adds it to the lists Mother reports. These calls show what is available in your environment and
+how a registered class describes itself:
+
+!!! tip
+
+    === "Getting a list of provided algorithms"
+        ```python exec="on" source="tabbed-left"
+        from mother import ml
+        print(ml.get_available_algorithms())
+        ```
+
+    === "Getting a list of oob models"
+        ```python exec="on" source="tabbed-left"
+        from mother import ml
+        print(ml.get_supported_models())
+        ```
+
+    === "Getting information on a model class"
+        ```python exec="on" source="tabbed-left"
+        from mother import ml
+        print(ml.describe_model("RandomForestClassifierMother"))
+        ```
