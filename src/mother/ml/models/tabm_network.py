@@ -11,6 +11,44 @@
 # NOTE
 # The minimum required versions of the dependencies are specified in README.md.
 
+"""PyTorch network components of TabM (parameter-efficient MLP ensembles).
+
+TabM represents an ensemble of ``k`` MLPs that share most of their weights, so that the
+members are trained and evaluated together in a single forward pass. This module holds
+the network side of that model; the scikit-learn estimators that train it live in
+:mod:`mother.ml.models.m_tabm`.
+
+The module provides:
+
+- Initializers: :func:`init_rsqrt_uniform_` and :func:`init_random_signs_`.
+- Ensemble building blocks: :class:`NLinear` (``n`` independent linear layers),
+  :class:`LinearEfficientEnsemble` (a BatchEnsemble-style linear layer with optional
+  member-specific input scale, output scale and bias) and :class:`ScaleEnsemble`
+  (a per-member scale on the flattened input, used by the TabM-mini variants).
+- Input handling: :class:`OneHotEncoding0d`, a one-hot encoder for categorical indices
+  in which out-of-vocabulary indices become all-zero vectors.
+- Backbone: :class:`MLP`, together with :func:`make_efficient_ensemble` and
+  :func:`make_module` to turn linear layers into ensemble layers and to build modules
+  by name (from ``torch.nn`` or from the numerical embeddings in
+  :mod:`mother.ml.models.tabm_utils`).
+- Optimization helpers: :func:`default_zero_weight_decay_condition` and
+  :func:`make_parameter_groups`, which split parameters into weight-decay groups.
+- :class:`Model`: the full network. It combines numeric features (optionally embedded),
+  one-hot encoded categorical features and the ensembled MLP, and returns one
+  prediction per ensemble member with shape ``(batch, members, outputs)``. The
+  ``arch_type`` argument selects the variant: ``"plain"``, ``"tabm"``, ``"tabm-mini"``,
+  ``"tabm-packed"``, ``"tabm-normal"`` or ``"tabm-mini-normal"``.
+
+This file is adapted from the TabM implementation in pytabkit (Apache-2.0) by David
+Holzmueller, Leo Grinsztajn and Ingo Steinwart (``pytabkit/models/nn_models/tabm.py``,
+https://github.com/dholzmueller/pytabkit), which in turn implements TabM by Yandex
+Research (Apache-2.0, Copyright 2024 Yandex LLC, https://github.com/yandex-research/tabm).
+The modifications made for Mother are a local import of the numerical embeddings,
+formatting and type annotations. The Apache-2.0 license text is distributed in
+``tabm.LICENSE`` next to this file (see also ``THIRD_PARTY_NOTICES`` in the repository
+root).
+"""
+
 from __future__ import annotations
 
 import itertools
@@ -116,6 +154,18 @@ class NLinear(nn.Module):
 
 
 class OneHotEncoding0d(nn.Module):
+    """One-hot encode integer categorical features and concatenate the results.
+
+    Feature ``i`` has ``cardinalities[i]`` known categories, encoded as indices in
+    ``range(cardinalities[i])``. Any other index (the code reserves the index
+    ``cardinalities[i]`` for out-of-vocabulary values) is encoded as an all-zero vector.
+
+    **Shape**
+
+    - Input: ``(*, len(cardinalities))``, integer indices, one column per feature.
+    - Output: ``(*, sum(cardinalities))``, concatenated one-hot vectors.
+    """
+
     # Input:  (*, n_cat_features=len(cardinalities))
     # Output: (*, sum(cardinalities))
 
@@ -166,6 +216,19 @@ class OneHotEncoding0d(nn.Module):
 
 
 class ScaleEnsemble(nn.Module):
+    """Multiply the input of each ensemble member by its own learned scale vector.
+
+    The layer holds one trainable weight of shape ``(k, d)`` and multiplies it
+    element-wise with the input. It is the only ensemble-specific adapter of the
+    TabM-mini variants, where it is applied to the concatenated input features before
+    the shared backbone.
+
+    **Shape**
+
+    - Input: ``(*, k, d)``, with ensemble members on the penultimate axis.
+    - Output: ``(*, k, d)``.
+    """
+
     def __init__(
         self,
         k: int,

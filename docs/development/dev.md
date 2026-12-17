@@ -22,7 +22,8 @@ In case you want to develop mother further, do the following steps:
 - install uv following the steps outlined here (<https://docs.astral.sh/uv/getting-started/installation/>)
 - clone the repository
 - create the uv venv with base dependencies: `uv sync`
-- optionally install extras: `uv sync --extra report --extra torch --extra tabpfn --extra tabicl --extra tabm`
+- on a minimal Linux system, install the system library `libXrender` before running the tests, otherwise `test/unit/test_report.py` and `test/unit/test_chemeleon_integration.py` fail at import with `ImportError: libXrender.so.1` (Debian or Ubuntu: `sudo apt-get install libxrender1`; Fedora or Amazon Linux: `sudo dnf install libXrender`)
+- optionally install extras, for example `uv sync --extra report --extra tabpfn --extra tabicl --extra tabm`, or all of them with `uv sync --all-extras` (see [Understanding Extras vs Dependency Groups](#understanding-extras-vs-dependency-groups))
 - run unittests `uv run poe test-unit`
 - run acceptance tests `uv run poe test-acceptance`
 
@@ -32,23 +33,58 @@ Mother uses two different mechanisms for optional dependencies:
 
 #### Extras (User-Facing)
 
-Extras are pip-installable optional dependencies that end users can install:
+Extras are pip-installable optional dependencies that end users can install. They are defined in
+`[project.optional-dependencies]` in `pyproject.toml`. There is no catch-all extra; use `uv sync --all-extras` to install
+every one of them. The extras are grouped here by what they enable.
 
-| Extra | Description | Installation |
-|-------|-------------|--------------|
-| `all` | All optional features | `uv sync --extra all` |
-| `report` | Visualization and reporting tools | `uv sync --extra report` |
-| `rna` | RNA sequence analysis | `uv sync --extra rna` |
-| `torch` | PyTorch neural network support | `uv sync --extra torch` |
-| `tabpfn` | TabPFN model support | `uv sync --extra tabpfn` |
-| `tabicl` | TabICL models and built-in SHAP explainability | `uv sync --extra tabicl` |
-| `tabm` | TabM models using PyTorch and skorch | `uv sync --extra tabm` |
-| `clustering` | Chemical compound clustering | `uv sync --extra clustering` |
+**Models**
+
+| Extra | Description | Key packages | Installation |
+|-------|-------------|--------------|--------------|
+| `tabpfn` | TabPFN models, and EpICL (`epicl_uncertainty=True`) | tabpfn, epicl, torch | `uv sync --extra tabpfn` |
+| `tabicl` | TabICL models, built-in SHAP explainability and EpICL (`epicl_uncertainty=True`) | tabicl[shap], epicl, torch, matplotlib | `uv sync --extra tabicl` |
+| `kumo` | NVIDIA Kumo Tabular models, and EpICL (`epicl_uncertainty=True`) | structured-data-models, epicl, torch | `uv sync --extra kumo` |
+| `node` | NODE neural networks with uncertainty heads | skorch, zuko, torch | `uv sync --extra node` |
+| `tabm` | TabM models using PyTorch and skorch | skorch, torch | `uv sync --extra tabm` |
+
+EpICL has no extra of its own: the `tabpfn`, `tabicl` and `kumo` extras include it.
+
+**Molecular feature generation**
+
+| Extra | Description | Key packages | Installation |
+|-------|-------------|--------------|--------------|
+| `chemprop` | CheMeleon (graph neural network) molecular embeddings | chemprop | `uv sync --extra chemprop` |
+| `atom_jepa` | Atom-JEPA (3D structure encoder) molecular embeddings | atom-jepa[rdkit], torch | `uv sync --extra atom_jepa` |
+
+**Visualisation, reporting and chemical-space analysis**
+
+| Extra | Description | Key packages | Installation |
+|-------|-------------|--------------|--------------|
+| `report` | Visualisation and reporting tools (plots, cluster reports, Optuna QC) | matplotlib, seaborn, plotly, umap-learn, igraph, leidenalg, ipywidgets | `uv sync --extra report` |
+| `clustering` | K-medoids compound clustering | kmedoids | `uv sync --extra clustering` |
+
+**Other data types**
+
+| Extra | Description | Key packages | Installation |
+|-------|-------------|--------------|--------------|
+| `rna` | Gene expression (transcriptomics) preprocessing | anndata, scanpy | `uv sync --extra rna` |
+
+**Building block**
+
+| Extra | Description | Key packages | Installation |
+|-------|-------------|--------------|--------------|
+| `torch` | PyTorch on its own. Also enables early stopping in Optuna (`MotherTuner(early_stopping_optuna=True)`). The `tabpfn`, `tabicl`, `kumo`, `node`, `tabm` and `atom_jepa` extras already include it | torch | `uv sync --extra torch` |
+
+CatBoost, random forest and lasso need no extra. The extras that include torch add several GB to the environment.
 
 **Install multiple extras:**
 ```bash
-uv sync --extra report --extra torch --extra tabpfn --extra tabicl --extra tabm
+uv sync --extra report --extra tabpfn --extra tabicl --extra tabm
+# or everything:
+uv sync --all-extras
 ```
+
+`.github/workflows/workflow.yml` shows which extras the CI test jobs install.
 
 #### Dependency Groups (Development Only)
 
@@ -56,6 +92,7 @@ Dependency groups are development dependencies that are NOT published with the p
 
 | Group | Description | Installation |
 |-------|-------------|--------------|
+| `dev` | Linting, typing, testing and release tooling (ruff, mypy, pytest, pre-commit, python-semantic-release, ...). `uv sync` installs it by default | `uv sync --group dev` |
 | `examples` | Dependencies for example notebooks (shap) | `uv sync --group examples` |
 | `docs` | Documentation building tools (zensical, mkdocstrings, etc.) | `uv sync --group docs` |
 | `test_duration` | Test performance analysis (pytest-html, pytest-xdist) | `uv sync --group test_duration` |

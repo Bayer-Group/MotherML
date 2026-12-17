@@ -1,3 +1,33 @@
+"""Ensembles of pre-fitted classifiers, typically the models of cross-validation folds.
+
+A cross-validation run trains one estimator per fold. The classes in this module combine such
+already fitted estimators into one scikit-learn compatible classifier and add an uncertainty
+estimate that uses the disagreement between the members. The members are not refitted, and their
+parameters cannot be changed through the ensemble. Only single-target classification is supported.
+
+The module provides:
+
+- :class:`UncertaintyType`: the kinds of uncertainty (knowledge, data and total) reported in the
+  ``*_uncertainty`` columns.
+- :class:`EnsembleDerivedUncertaintyMethod`: the formulas that
+  :class:`EnsembleDerivedUncertaintyClassifier` can use to compute uncertainty from the member
+  probabilities.
+- :class:`CVEnsembleClassifierMother`: abstract base class. It validates the members, averages their
+  predicted probabilities (``predict_proba``), takes the class with the highest averaged
+  probability (``predict``) and leaves ``predict_uncertainty`` to the subclasses.
+- :class:`EnsembleDerivedUncertaintyClassifier`: derives uncertainty from the member probabilities
+  (``predict_proba`` of each member) with entropy, variance or disagreement, instead of using the
+  uncertainty values of the members.
+- :class:`EnsembleAverageUncertaintyClassifier`: averages the uncertainties that each member returns
+  from its own ``predict_uncertainty`` method.
+
+Example:
+    >>> from mother.ml.ensembles.cvEnsemble import EnsembleDerivedUncertaintyClassifier
+    >>> ensemble = EnsembleDerivedUncertaintyClassifier(estimators=fold_models)  # doctest: +SKIP
+    >>> probabilities = ensemble.predict_proba(X)  # doctest: +SKIP
+    >>> uncertainty = ensemble.predict_uncertainty(X, uncertainty_method="entropy")  # doctest: +SKIP
+"""
+
 import logging
 from abc import ABC, abstractmethod
 from copy import deepcopy
@@ -15,6 +45,21 @@ module_logger: logging.Logger = logging.getLogger(__name__)
 
 
 class UncertaintyType(Enum):
+    """Kinds of predictive uncertainty reported by the ensembles.
+
+    The value of each member is the prefix of the corresponding ``<value>_uncertainty`` column of
+    the result of ``predict_uncertainty``. :class:`EnsembleAverageUncertaintyClassifier` uses the
+    values to find these columns in the output of the member estimators.
+
+    Attributes:
+        KNOWLEDGE: ``"knowledge"``. Uncertainty that comes from the model, estimated from the
+            disagreement between ensemble members.
+        DATA: ``"data"``. Uncertainty that comes from the data itself, estimated as the average
+            uncertainty of the individual members.
+        TOTAL: ``"total"``. Overall predictive uncertainty. For the entropy method it equals the
+            sum of knowledge and data uncertainty.
+    """
+
     __order__ = "KNOWLEDGE DATA TOTAL"
     KNOWLEDGE = "knowledge"
     DATA = "data"
@@ -22,6 +67,27 @@ class UncertaintyType(Enum):
 
 
 class EnsembleDerivedUncertaintyMethod(Enum):
+    """Formulas used by :class:`EnsembleDerivedUncertaintyClassifier` to derive uncertainty.
+
+    All methods work on the member probabilities with shape ``(n_estimators, n_samples,
+    n_classes)``. The ``uncertainty_method`` argument of
+    :meth:`EnsembleDerivedUncertaintyClassifier.predict_uncertainty` accepts a member or its
+    string value.
+
+    Attributes:
+        ENTROPY: ``"entropy"``. Total uncertainty is the Shannon entropy (natural logarithm) of
+            the averaged probabilities and data uncertainty is the mean entropy of the members.
+            Knowledge uncertainty is their difference, clamped at zero, so that total equals
+            knowledge plus data.
+        VARIANCE: ``"variance"``. Knowledge uncertainty is the variance of the member
+            probabilities across members, averaged over the classes. No data or total uncertainty
+            is returned.
+        DISAGREEMENT: ``"disagreement"``. Knowledge uncertainty is the sum over members of the
+            Kullback-Leibler divergence between each member's probabilities and the averaged
+            probabilities (Lakshminarayanan et al., 2017). No data or total uncertainty is
+            returned.
+    """
+
     ENTROPY = "entropy"
     VARIANCE = "variance"
     DISAGREEMENT = "disagreement"
@@ -54,6 +120,23 @@ class CVEnsembleClassifierMother(ABC, MetaEstimatorMixin, ClassifierMixin, BaseE
     """
 
     def __init__(self, estimators: list):
+        """Create an ensemble from pre-fitted estimators.
+
+        The members are validated once. Afterwards ``classes_`` and, when the first member exposes
+        them, ``feature_names_in_`` and ``n_features_in_`` are copied from the first member so that
+        the ensemble counts as fitted.
+
+        Args:
+            estimators: Pre-fitted estimators of the same type, at least two. Each one needs a
+                ``classes_`` attribute with distinct one-dimensional labels that are identical
+                across members, and a ``predict_uncertainty`` method. Subclasses additionally use
+                ``predict_proba`` of the members.
+
+        Raises:
+            ValueError: If there are fewer than two estimators, they are not all of the same type,
+                one is not fitted, one lacks ``classes_`` or ``predict_uncertainty``, or the class
+                labels are invalid or differ between members.
+        """
         self.estimators = estimators
         self._validate_estimators(estimators)
 
@@ -400,26 +483,35 @@ class EnsembleDerivedUncertaintyClassifier(CVEnsembleClassifierMother):
     using methods such as entropy, variance, or disagreement, without requiring pre-computed uncertainties
     from member estimators.
 
-    Uncertainty Methods
-    -------------------
-    entropy : Computes the entropy of the average predicted probabilities. Provides a full decomposition:
-        total uncertainty = knowledge uncertainty + data uncertainty.
-    variance : Computes the variance of predicted probabilities across estimators (knowledge uncertainty only).
-    disagreement : Computes disagreement using sum of Kullback-Leibler divergences among members
-        (Lakshminarayanan et al., 2017; knowledge uncertainty only).
+    The uncertainty methods are:
 
-    See Also
-    --------
-    EnsembleAveragedUncertaintyClassifier : Aggregates pre-computed uncertainties from member estimators.
-    CVEnsembleClassifierMother : Parent class with full interface details.
+    - ``entropy``: Computes the entropy of the average predicted probabilities. Provides a full decomposition:
+      total uncertainty = knowledge uncertainty + data uncertainty.
+    - ``variance``: Computes the variance of predicted probabilities across estimators (knowledge uncertainty only).
+    - ``disagreement``: Computes disagreement using sum of Kullback-Leibler divergences among members
+      (Lakshminarayanan et al., 2017; knowledge uncertainty only).
 
-    Notes
-    -----
-    For full interface details, including attributes, methods, and usage constraints, refer to the
-    parent class `CVEnsembleClassifierMother`.
+    See also:
+        ``EnsembleAverageUncertaintyClassifier`` aggregates pre-computed uncertainties from member estimators.
+        ``CVEnsembleClassifierMother`` is the parent class with full interface details.
+
+    Note:
+        For full interface details, including attributes, methods, and usage constraints, refer to the
+        parent class ``CVEnsembleClassifierMother``.
     """
 
     def __init__(self, estimators: list):
+        """Create an ensemble that derives uncertainty from the member probabilities.
+
+        Args:
+            estimators: Pre-fitted estimators of the same type, at least two. See
+                :class:`CVEnsembleClassifierMother` for the requirements on the members; the
+                members' ``predict_proba`` output is used to compute the uncertainty.
+
+        Raises:
+            ValueError: If the estimators fail the validation of
+                :class:`CVEnsembleClassifierMother`.
+        """
         super().__init__(estimators=estimators)
 
     def _calculate_uncertainty(
@@ -542,23 +634,32 @@ class EnsembleAverageUncertaintyClassifier(CVEnsembleClassifierMother):
     (typically by averaging). It preserves the uncertainty decomposition (knowledge, data, total) provided by
     member models, making it compatible with any estimator that implements `predict_uncertainty`.
 
-    Aggregation Strategy
-    --------------------
-    average : Computes the mean of uncertainties across all ensemble members, maintaining the uncertainty
-        decomposition structure (knowledge, data, total) if available from members.
+    The aggregation strategy is ``average``: it computes the mean of uncertainties across all ensemble members,
+    maintaining the uncertainty decomposition structure (knowledge, data, total) if available from members.
 
-    See Also
-    --------
-    EnsembleDerivedUncertaintyClassifier : Derives uncertainties from ensemble predictions using mathematical formulas.
-    CVEnsembleClassifierMother : Parent class with full interface details.
+    See also:
+        ``EnsembleDerivedUncertaintyClassifier`` derives uncertainties from ensemble predictions using
+        mathematical formulas. ``CVEnsembleClassifierMother`` is the parent class with full interface details.
 
-    Notes
-    -----
-    For full interface details, including attributes, methods, and usage constraints, refer to the
-    parent class `CVEnsembleClassifierMother`.
+    Note:
+        For full interface details, including attributes, methods, and usage constraints, refer to the
+        parent class ``CVEnsembleClassifierMother``.
     """
 
     def __init__(self, estimators: list):
+        """Create an ensemble that averages the uncertainties returned by its members.
+
+        Args:
+            estimators: Pre-fitted estimators of the same type, at least two. See
+                :class:`CVEnsembleClassifierMother` for the requirements on the members. Their
+                ``predict_uncertainty`` output must hold ``proba_*`` columns and at least one
+                valid ``knowledge_uncertainty``, ``data_uncertainty`` or ``total_uncertainty``
+                column (finite and nonnegative); every member must provide the same ones.
+
+        Raises:
+            ValueError: If the estimators fail the validation of
+                :class:`CVEnsembleClassifierMother`.
+        """
         super().__init__(estimators=estimators)
 
     def _collect_member_outputs(self, X: pd.DataFrame, **kwargs) -> tuple[np.ndarray, np.ndarray, list[str]]:
