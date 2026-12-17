@@ -22,6 +22,7 @@ In case you want to develop mother further, do the following steps:
 - install uv following the steps outlined here (<https://docs.astral.sh/uv/getting-started/installation/>)
 - clone the repository
 - create the uv venv with base dependencies: `uv sync`
+- on a minimal Linux system, install the system library `libXrender` before running the tests, otherwise `test/unit/test_report.py` and `test/unit/test_chemeleon_integration.py` fail at import with `ImportError: libXrender.so.1` (Debian or Ubuntu: `sudo apt-get install libxrender1`; Fedora or Amazon Linux: `sudo dnf install libXrender`)
 - optionally install extras, for example `uv sync --extra report --extra tabpfn --extra tabicl --extra tabm`, or all of them with `uv sync --all-extras` (see [Understanding Extras vs Dependency Groups](#understanding-extras-vs-dependency-groups))
 - run unittests `uv run poe test-unit`
 - run acceptance tests `uv run poe test-acceptance`

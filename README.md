@@ -41,6 +41,13 @@ pip install mother-ml
 > [!CAUTION]
 > There is also a different `mother` package on PyPI. Be sure to install `mother-ml`.
 
+> [!NOTE]
+> On a minimal Linux system (a container or a bare cloud image, for example), RDKit's drawing module and the CheMeleon
+> backend need the system library `libXrender`. If you see `ImportError: libXrender.so.1: cannot open shared object
+> file`, install it with your package manager, for example `sudo apt-get install libxrender1` on Debian or Ubuntu, or
+> `sudo dnf install libXrender` on Fedora and Amazon Linux. The report functions in `mother.cv.report` and the CheMeleon
+> fingerprints (`chemprop` extra) import it.
+
 ### Optional Features and Extras
 
 To keep the package size small, some dependencies are added as optional extras. The extras are grouped below by what they enable.
