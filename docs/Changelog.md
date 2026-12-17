@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.2 (2026-12-17)
+
+### Documentation
+
+- Document libXrender system dependency for Linux environments
+  ([#199](https://github.com/Bayer-Group/MotherML/pull/199),
+  [`71fc3e8`](https://github.com/Bayer-Group/MotherML/commit/71fc3e82e8fa01e236998720ad03798888575e68))
+
+- Document that torch extra enables Optuna early stopping
+  ([#199](https://github.com/Bayer-Group/MotherML/pull/199),
+  [`71fc3e8`](https://github.com/Bayer-Group/MotherML/commit/71fc3e82e8fa01e236998720ad03798888575e68))
+
+- Reorganise README, dev and models docs; document Atom-JEPA
+  ([#199](https://github.com/Bayer-Group/MotherML/pull/199),
+  [`71fc3e8`](https://github.com/Bayer-Group/MotherML/commit/71fc3e82e8fa01e236998720ad03798888575e68))
+
+- **models**: Add comprehensive documentation for the prediction and uncertainty interface
+  ([#199](https://github.com/Bayer-Group/MotherML/pull/199),
+  [`71fc3e8`](https://github.com/Bayer-Group/MotherML/commit/71fc3e82e8fa01e236998720ad03798888575e68))
+
+- **models**: Add Google-style docstrings for ensembles and model utility/hyperparameter modules
+  ([#199](https://github.com/Bayer-Group/MotherML/pull/199),
+  [`71fc3e8`](https://github.com/Bayer-Group/MotherML/commit/71fc3e82e8fa01e236998720ad03798888575e68))
+
+- **models**: Add Google-style docstrings for model classes and utilities
+  ([#199](https://github.com/Bayer-Group/MotherML/pull/199),
+  [`71fc3e8`](https://github.com/Bayer-Group/MotherML/commit/71fc3e82e8fa01e236998720ad03798888575e68))
+
+
 ## v4.2.1 (2026-12-16)
 
 ### Bug Fixes
