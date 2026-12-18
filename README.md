@@ -43,10 +43,10 @@ pip install mother-ml
 
 > [!NOTE]
 > On a minimal Linux system (a container or a bare cloud image, for example), RDKit's drawing module and the CheMeleon
-> backend need the system library `libXrender`. If you see `ImportError: libXrender.so.1: cannot open shared object
-> file`, install it with your package manager, for example `sudo apt-get install libxrender1` on Debian or Ubuntu, or
-> `sudo dnf install libXrender` on Fedora and Amazon Linux. The report functions in `mother.cv.report` and the CheMeleon
-> fingerprints (`chemprop` extra) import it.
+> backend need the system libraries `libXrender` and `libXext`. If you see `ImportError: libXrender.so.1: cannot open
+> shared object file` or the same error for `libXext.so.6`, install both with your package manager, for example
+> `sudo apt-get install libxrender1 libxext6` on Debian or Ubuntu, or `sudo dnf install libXrender libXext` on Fedora and
+> Amazon Linux. The report functions in `mother.cv.report` and the CheMeleon fingerprints (`chemprop` extra) import them.
 
 ### Optional Features and Extras
 
