@@ -228,8 +228,8 @@ class LogisticRegressionL1FeatureSelector(BaseEstimator, TransformerMixin, OneTo
             max_features=max_features,
         )
 
-        # Encode y if it is of type object
-        if y is not None and y.dtype == "object":
+        # Encode y if it holds text labels: object dtype, or the string dtype that pandas >= 3 uses by default
+        if y is not None and (pd.api.types.is_object_dtype(y) or pd.api.types.is_string_dtype(y)):
             le: LabelEncoder = LabelEncoder()
             y = le.fit_transform(y)
 

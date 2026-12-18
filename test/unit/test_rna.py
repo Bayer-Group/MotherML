@@ -77,6 +77,34 @@ class TestLogisticRegressionL1FeatureSelector:
         assert len(selector.selected_features_) <= 10
         assert all(feat in X.columns for feat in selector.selected_features_)
 
+    @pytest.mark.parametrize(
+        "label_dtype, is_text", [("str", True), ("object", True), ("string", True), ("int64", False)]
+    )
+    def test_fit_encodes_text_labels(
+        self,
+        sample_rna_data: Tuple[pd.DataFrame, pd.Series],
+        monkeypatch: pytest.MonkeyPatch,
+        label_dtype: str,
+        is_text: bool,
+    ) -> None:
+        """Text labels are label-encoded for every text dtype, including the pandas >= 3 default string dtype."""
+        import mother.ml.rna as rna_module
+
+        X, y_int = sample_rna_data
+        y = y_int.map({0: "normal", 1: "tumor"}).astype(label_dtype) if is_text else y_int
+        encoder_fits: list[int] = []
+
+        class SpyEncoder(rna_module.LabelEncoder):
+            def fit_transform(self, y):
+                encoder_fits.append(len(y))
+                return super().fit_transform(y)
+
+        monkeypatch.setattr(rna_module, "LabelEncoder", SpyEncoder)
+        selector = LogisticRegressionL1FeatureSelector(n_features=10).fit(X, y)
+
+        assert (len(encoder_fits) == 1) is is_text
+        assert len(selector.selected_features_) <= 10
+
     def test_fit_more_features_than_available(self, small_rna_data: Tuple[pd.DataFrame, pd.Series]) -> None:
         """Test fit method when n_features > number of available features."""
         X, y = small_rna_data
