@@ -57,7 +57,9 @@ torch add several GB to the environment. See the [main README](../../README.md#i
 | `06_monroe_embeddings` | A separate environment with Monroe installed, see the first section of the notebook |
 
 Notebooks that plot need the `report` extra. On a minimal Linux system, `mother.cv.report` and the CheMeleon
-fingerprints also need the system library `libXrender`, see the [main README](../../README.md#install).
+fingerprints also need the system libraries `libXrender` and `libXext`. Install both with
+`sudo apt-get install libxrender1 libxext6` on Debian or Ubuntu, or `sudo dnf install libXrender libXext` on Fedora and
+Amazon Linux. See the [main README](../../README.md#install) for details.
 
 ## 📂 Tutorial Categories
 
