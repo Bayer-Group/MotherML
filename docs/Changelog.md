@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.3 (2026-12-19)
+
+### Documentation
+
+- Add Atom-JEPA, Monroe and prediction interface notebooks, and renumber examples
+  ([#205](https://github.com/Bayer-Group/MotherML/pull/205),
+  [`d5e0f6e`](https://github.com/Bayer-Group/MotherML/commit/d5e0f6e10b8614149b67a42c1765c9e50bc4e01e))
+
+- Add Atom-JEPA, Monroe and prediction interface notebooks, and r…
+  ([#205](https://github.com/Bayer-Group/MotherML/pull/205),
+  [`d5e0f6e`](https://github.com/Bayer-Group/MotherML/commit/d5e0f6e10b8614149b67a42c1765c9e50bc4e01e))
+
+- Update notebooks README with system library instructions for libXext
+  ([#205](https://github.com/Bayer-Group/MotherML/pull/205),
+  [`d5e0f6e`](https://github.com/Bayer-Group/MotherML/commit/d5e0f6e10b8614149b67a42c1765c9e50bc4e01e))
+
+
 ## v4.2.2 (2026-12-17)
 
 ### Documentation
