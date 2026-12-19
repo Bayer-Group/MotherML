@@ -1,6 +1,6 @@
 [project]
 name = "mother-ml"
-version = "4.2.3"
+version = "4.2.5"
 readme = "README.md"
 description = "A ML framework that takes care"
 requires-python = ">=3.12, <3.15"
@@ -84,7 +84,7 @@ clustering = [
 
 ### TabPFN (includes EpICL for epicl_uncertainty=True; EpICL has no extra of its own)
 tabpfn = [
-  "tabpfn==10.3.0",
+  "tabpfn==10.4.0",
   "epicl>=0.1.0,<0.2",
   "torch>=2.3.0,<3",
 ]
