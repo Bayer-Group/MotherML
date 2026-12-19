@@ -780,7 +780,7 @@ Things to keep in mind:
   rows. `acquisition_batch` refuses a block that would not fit.
 - Uncertainty values are not comparable between models. Use them to rank rows within one model.
 
-The notebook [09_kumo_epicl_uncertainty_and_batch_selection.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/09_kumo_epicl_uncertainty_and_batch_selection.ipynb)
+The notebook [11_kumo_epicl_uncertainty_and_batch_selection.ipynb](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/11_kumo_epicl_uncertainty_and_batch_selection.ipynb)
 walks through all of this on a real two-feature dataset that can be drawn on a map, including a labelling loop that
 compares random, per-row and batch selection.
 
@@ -942,7 +942,7 @@ columns, and it offers optional numerical embeddings.
 | `TabMClassifierMother` | Single-target binary and multiclass, and multi-target binary classification, also with missing labels | Entropy split over the members |
 
 For a runnable tour of the supported functionality, see the
-[TabM integration notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/06_tabm_skorch_integration.ipynb).
+[TabM integration notebook](https://github.com/Bayer-Group/MotherML/blob/main/examples/notebooks/05_advanced/10_tabm_skorch_integration.ipynb).
 
 Install the optional dependencies with `pip install 'mother-ml[tabm]'` or
 `uv sync --extra tabm`. TabM uses PyTorch and skorch; installing pytabkit is
