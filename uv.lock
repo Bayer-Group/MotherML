@@ -2956,7 +2956,7 @@ requires-dist = [
     { name = "skorch", marker = "extra == 'tabm'", specifier = ">=1.4.0,<2" },
     { name = "structured-data-models", marker = "extra == 'kumo'", specifier = ">=0.2.1,<1" },
     { name = "tabicl", extras = ["shap"], marker = "extra == 'tabicl'", specifier = ">=2.1.1" },
-    { name = "tabpfn", marker = "extra == 'tabpfn'", specifier = "==10.3.0" },
+    { name = "tabpfn", marker = "extra == 'tabpfn'", specifier = "==10.4.0" },
     { name = "torch", marker = "extra == 'atom-jepa'", specifier = ">=2.3.0,<3" },
     { name = "torch", marker = "extra == 'kumo'", specifier = ">=2.7.0,<3" },
     { name = "torch", marker = "extra == 'node'", specifier = ">=2.3.0,<3" },
@@ -5687,7 +5687,7 @@ shap = [
 
 [[package]]
 name = "tabpfn"
-version = "10.3.0"
+version = "10.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "einops" },
@@ -5711,9 +5711,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/11/f3/5e8db463e8d002082dd2dd38be230a5d5226cabefd0ed565d0256922d3d5/tabpfn-10.3.0.tar.gz", hash = "sha256:4e751ea2e9283e9a18d92f05b13713aad4b2676196fa9e9c5b936d7f34192346", size = 1059362, upload-time = "2026-11-26T19:43:16.606Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/0f/59d5ef19229dfe34e9373bec1401f5fe29bb943d1b606a5795a0331011e1/tabpfn-10.4.0.tar.gz", hash = "sha256:f3711581b63d90f1f977e1d28c169ded150310fc9d50741102d84ba30554100e", size = 1072755, upload-time = "2026-12-14T12:31:24.588Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/3e/0d9aa989798922c8a37ab718015940928042c9d59adc6f1f5afbd7c7c51a/tabpfn-10.3.0-py3-none-any.whl", hash = "sha256:dc49b759919214c3db55dfc4c4f6b13b475bbff7a45f52f3003eae4054fcef22", size = 938840, upload-time = "2026-11-26T19:43:14.59Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/8a/0eb17b0fd218f5654b6826bae249c36114c4779576058ec27dd763a98b33/tabpfn-10.4.0-py3-none-any.whl", hash = "sha256:cc9134ccd6a8facfe03acb1bfe90ade4d3756f47f83147726db92628444b6eb6", size = 948539, upload-time = "2026-12-14T12:31:22.756Z" },
 ]
 
 [[package]]
