@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.5 (2026-12-19)
+
+### Chores
+
+- **deps-dev**: Bump ruff from 0.17.3 to 0.17.7
+  ([#202](https://github.com/Bayer-Group/MotherML/pull/202),
+  [`b8c80c8`](https://github.com/Bayer-Group/MotherML/commit/b8c80c8d8d3423679806719f26559b262b6d78ec))
+
+
 ## v4.2.4 (2026-12-19)
 
 ### Chores
