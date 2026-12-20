@@ -109,7 +109,7 @@ def get_categorical_column_names(data: pd.DataFrame) -> typing.List[str]:
 
     This function identifies columns in the provided DataFrame that have
     data types typically associated with categorical data, such as 'object',
-    'bool', and 'category', and returns their names.
+    'string', 'bool', and 'category', and returns their names.
 
     Parameters:
     data (pd.DataFrame): The DataFrame from which to extract categorical column names.
@@ -117,7 +117,8 @@ def get_categorical_column_names(data: pd.DataFrame) -> typing.List[str]:
     Returns:
     typing.List[str]: A list of column names that are of categorical data types.
     """
-    return data.select_dtypes(include=["object", "bool", "category"]).columns.tolist()
+    # "string" selects pandas string columns explicitly; pandas >= 3 stores text as such by default.
+    return data.select_dtypes(include=["object", "string", "bool", "category"]).columns.tolist()
 
 
 def get_default_parameters(

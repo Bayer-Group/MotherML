@@ -47,6 +47,12 @@ _SMILES_LIST = [
 ]
 _CANONICAL_SMILES_LIST = standardize(mol_list=_SMILES_LIST)
 
+
+def _missing_as_none(values: typing.Iterable) -> list:
+    # Pandas >= 3 stores text as a string dtype, so missing SMILES round-trip as NaN or pd.NA, not None.
+    return [None if pd.isna(value) else value for value in values]
+
+
 _CONTAINER_CREATORS = [
     lambda x: x,
     lambda x: np.array(x),
@@ -96,7 +102,7 @@ class TestStdTransformer:
         else:
             result_smiles = result.flatten()
         assert len(result_smiles) == len(smiles_container)
-        assert all([a == b for a, b in zip(_CANONICAL_SMILES_LIST, result_smiles)])
+        assert _missing_as_none(result_smiles) == _CANONICAL_SMILES_LIST
 
     def test_as_transformer(self, std_transformer: StandardizerTransformer, smiles_frame: pd.DataFrame) -> None:
         # ColumnTransformer to apply transformations to specific columns
@@ -120,7 +126,7 @@ class TestStdTransformer:
             expected_smiles = result
             smi_result = smiles_results.flatten()
         assert len(result) == len(smiles_results)
-        assert all([a == b for a, b in zip(expected_smiles, smi_result)])
+        assert _missing_as_none(smi_result) == _missing_as_none(expected_smiles)
 
         # pd_test.assert_frame_equal(result, smiles_results,check_names=False)
 
