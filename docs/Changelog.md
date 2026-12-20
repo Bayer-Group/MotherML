@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.6 (2026-12-20)
+
+### Chores
+
+- **deps**: Bump umap-learn from 0.5.12 to 0.6.0
+  ([#203](https://github.com/Bayer-Group/MotherML/pull/203),
+  [`2560e6c`](https://github.com/Bayer-Group/MotherML/commit/2560e6cc5887e4228434baff7c74f48c38062df5))
+
+
 ## v4.2.5 (2026-12-19)
 
 ### Chores
