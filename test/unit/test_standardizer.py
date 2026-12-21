@@ -10,9 +10,10 @@ import logging
 from io import StringIO
 
 import pytest
+from rdkit import Chem
+
 from mother.preprocessing.standardizer import Standardizer
 from mother.preprocessing.utils import StandardizationFlag, extract_log
-from rdkit import Chem
 
 # Test molecules covering various edge cases
 TEST_MOLECULES = {
