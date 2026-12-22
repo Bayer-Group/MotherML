@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.7 (2026-12-22)
+
+### Chores
+
+- **deps**: Bump numcodecs from 0.16.5 to 0.16.6
+  ([#211](https://github.com/Bayer-Group/MotherML/pull/211),
+  [`e5f4503`](https://github.com/Bayer-Group/MotherML/commit/e5f4503074106478ecf253da8573140b984332d7))
+
+
 ## v4.2.6 (2026-12-20)
 
 ### Chores
