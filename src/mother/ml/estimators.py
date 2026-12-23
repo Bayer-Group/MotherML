@@ -22,7 +22,7 @@ from sklearn.utils.validation import (
 )
 
 from mother import ml, utils
-from mother.ml.models.m_Catboost import (
+from mother.ml.models.m_catboost import (
     CatboostClassifierMother,
     CatboostRegressorMother,
 )
