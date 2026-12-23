@@ -241,7 +241,7 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
     fit(X: typing.Union[typing.Iterable, pd.DataFrame], y: typing.Union[typing.Iterable, pd.DataFrame])
         Compute `feature_importances_` attribute and optionally fit the base estimator.
 
-    _Catboost_importances(X: np.ndarray, y: np.ndarray)
+    _catboost_importances(X: np.ndarray, y: np.ndarray)
         Internal method to compute feature importances using Catboost.
     """
 
@@ -294,7 +294,7 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
 
         input_features: npt.NDArray = utils.convert_input(X, col=self.cols)
         input_target: npt.NDArray = utils.convert_input(y, col=self.cols)
-        results: np.ndarray = self._Catboost_importances(input_features, input_target)
+        results: np.ndarray = self._catboost_importances(input_features, input_target)
 
         self.feature_importances_ = results
         self.n_features_in_ = input_features.shape[1] if np.ndim(input_features) > 1 else 1
@@ -303,7 +303,7 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
 
         return self
 
-    def _Catboost_importances(
+    def _catboost_importances(
         self, X: typing.Union[typing.Iterable, pd.DataFrame], y: typing.Union[typing.Iterable, pd.DataFrame]
     ):
         thread_count: typing.Optional[int] = self.estimator.get_params().get("thread_count")
