@@ -85,7 +85,7 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
     Example
     -------
     >>> from sklearn.datasets import make_classification
-    >>> from Catboost import CatboostClassifierMother
+    >>> from mother.ml.models.m_catboost import CatboostClassifierMother
     >>> from mother.ml.estimators import MotherPermutationImportance
     >>> X, y = make_classification(n_samples=100, n_features=10, random_state=42)
     >>> estimator = CatboostClassifierMother(iterations=10, verbose=0)
@@ -186,6 +186,10 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
                     thread_count=thread_count,
                 )
             else:
+                if isinstance(self.random_state, np.random.RandomState):
+                    permutation_seeds = self.random_state.randint(0, np.iinfo(np.int32).max, size=6)
+                else:
+                    permutation_seeds = range(self.random_state, self.random_state + 6)
                 _importances_list_for_repeats: typing.List[np.ndarray] = [
                     permutation_importance(
                         est,
@@ -196,7 +200,7 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
                         n_jobs=thread_count,
                         n_repeats=1,
                     ).importances_mean
-                    for random_state in range(self.random_state, self.random_state + 6)
+                    for random_state in permutation_seeds
                 ]
                 _importances = np.nanmean(_importances_list_for_repeats, axis=0)
             feature_importances_list.append(np.array(_importances))
