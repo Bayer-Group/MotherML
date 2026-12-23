@@ -1,7 +1,7 @@
 import logging
 import typing
 
-import Catboost
+import catboost
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
@@ -181,8 +181,8 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
 
             if y.ndim == 1:
                 _importances = est.get_feature_importance(
-                    data=Catboost.Pool(X[test], y[test]),
-                    type=Catboost.EFstrType.LossFunctionChange,
+                    data=catboost.Pool(X[test], y[test]),
+                    type=catboost.EFstrType.LossFunctionChange,
                     thread_count=thread_count,
                 )
             else:
@@ -329,7 +329,7 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
 
         module_logger.debug(f"The number of cores used for feature importance calculation is {str(thread_count)}")
         _importances: typing.List[float] = est.get_feature_importance(
-            type=Catboost.EFstrType.PredictionValuesChange,
+            type=catboost.EFstrType.PredictionValuesChange,
             thread_count=thread_count,
         )
         module_logger.info("Finished Catboost feature importance calculation")
