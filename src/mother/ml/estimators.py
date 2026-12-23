@@ -22,7 +22,10 @@ from sklearn.utils.validation import (
 )
 
 from mother import ml, utils
-from mother.ml.models.m_catboost import CatBoostClassifier, CatBoostRegressor
+from mother.ml.models.m_catboost import (
+    CatboostClassifierMother,
+    CatboostRegressorMother,
+)
 from mother.ml.utils import get_tree_depth, signed_percentiles_independent
 
 module_logger = logging.getLogger(__name__)
@@ -42,7 +45,7 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
 
     Parameters
     ----------
-    estimator : typing.Union[CatBoostClassifier, CatBoostRegressor]
+    estimator : typing.Union[CatboostClassifierMother, CatboostRegressorMother]
         The base estimator used to compute feature importances. Must support the `get_feature_importance` method.
     cv : typing.Optional[skl_model_sel.BaseCrossValidator], default=None
         The cross-validation strategy to use. If None, a default `RepeatedKFold` with 3 splits and 3 repeats
@@ -52,13 +55,13 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
     percentiles : bool, default=True
         Whether to scale the computed feature importances into percentiles.
     n_estimators : typing.Optional[int], default=None
-        The number of estimators to use in the CatBoost model.
+        The number of estimators to use in the Catboost model.
     random_state: int, default=42
         The random seed to use for the multitarget permutation importance
     max_depth : int, default=None
-        The maximum depth of the trees in the CatBoost model. If None, it is determined from the estimator.
-        Please keep in mind that the CatBoost model will be trained with this depth. Also please keep in mind that
-        for CatBoost only either max_depth or depth can be set, not both. In mother the max_depth is used.
+        The maximum depth of the trees in the Catboost model. If None, it is determined from the estimator.
+        Please keep in mind that the Catboost model will be trained with this depth. Also please keep in mind that
+        for Catboost only either max_depth or depth can be set, not both. In mother the max_depth is used.
 
     Attributes
     ----------
@@ -82,10 +85,10 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
     Example
     -------
     >>> from sklearn.datasets import make_classification
-    >>> from catboost import CatBoostClassifier
+    >>> from mother.ml.models.m_catboost import CatboostClassifierMother
     >>> from mother.ml.estimators import MotherPermutationImportance
     >>> X, y = make_classification(n_samples=100, n_features=10, random_state=42)
-    >>> estimator = CatBoostClassifier(iterations=10, verbose=0)
+    >>> estimator = CatboostClassifierMother(iterations=10, verbose=0)
     >>> mpi = MotherPermutationImportance(estimator=estimator)
     >>> mpi.fit(X, y)
     >>> print(mpi.feature_importances_)
@@ -93,7 +96,7 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
 
     def __init__(
         self,
-        estimator: typing.Union[CatBoostClassifier, CatBoostRegressor],
+        estimator: typing.Union[CatboostClassifierMother, CatboostRegressorMother],
         cv: typing.Optional[skl_model_sel.BaseCrossValidator] = None,
         cols: typing.Optional[typing.Union[str, typing.List[str]]] = None,
         percentiles: bool = True,
@@ -101,12 +104,11 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
         random_state: typing.Union[int, np.random.RandomState] = 42,
         max_depth: typing.Optional[int] = None,
     ):
-        self.estimator: typing.Union[CatBoostClassifier, CatBoostRegressor] = estimator
+        self.estimator: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = estimator
         self.cv: skl_model_sel.BaseCrossValidator
         self.cols: typing.Optional[typing.Union[str, typing.List[str]]] = cols
         self.percentiles = percentiles
         self.n_estimators: typing.Optional[int] = n_estimators
-        self.estimator: typing.Union[CatBoostClassifier, CatBoostRegressor] = estimator
         self.random_state: typing.Union[int, np.random.RandomState] = random_state
         if max_depth is None:
             self.max_depth: int = get_tree_depth(estimator)
@@ -169,11 +171,13 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
         module_logger.info("Start permutation feature importance calculation for selection")
         module_logger.debug(f"The number of cores used for feature importance calculation is {str(thread_count)}")
         for train, test in cv.split(X, y):
-            est: typing.Union[CatBoostClassifier, CatBoostRegressor] = skl_base.clone(self.estimator)
+            est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = skl_base.clone(self.estimator)
             if self.n_estimators is not None:
                 module_logger.info("User defined number of estimators was passed so it will be used for the model")
-                est: typing.Union[CatBoostClassifier, CatBoostRegressor] = est.set_params(iterations=self.n_estimators)
-            est: typing.Union[CatBoostClassifier, CatBoostRegressor] = est.fit(X[train], y[train])
+                est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = est.set_params(
+                    iterations=self.n_estimators
+                )
+            est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = est.fit(X[train], y[train])
 
             if y.ndim == 1:
                 _importances = est.get_feature_importance(
@@ -182,6 +186,10 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
                     thread_count=thread_count,
                 )
             else:
+                if isinstance(self.random_state, np.random.RandomState):
+                    permutation_seeds = self.random_state.randint(0, np.iinfo(np.int32).max, size=6)
+                else:
+                    permutation_seeds = range(self.random_state, self.random_state + 6)
                 _importances_list_for_repeats: typing.List[np.ndarray] = [
                     permutation_importance(
                         est,
@@ -192,7 +200,7 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
                         n_jobs=thread_count,
                         n_repeats=1,
                     ).importances_mean
-                    for random_state in range(self.random_state, self.random_state + 6)
+                    for random_state in permutation_seeds
                 ]
                 _importances = np.nanmean(_importances_list_for_repeats, axis=0)
             feature_importances_list.append(np.array(_importances))
@@ -209,19 +217,19 @@ class MotherPermutationImportance(BaseEstimator, _AbstractImportanceClass):
 
 class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
     """
-    MotherCatboostImportance is a custom estimator that computes feature importances using CatBoost models.
+    MotherCatboostImportance is a custom estimator that computes feature importances using Catboost models.
 
-    estimator : typing.Union[CatBoostClassifier, CatBoostRegressor]
-        The CatBoost estimator to be used for computing feature importances.
+    estimator : typing.Union[CatboostClassifierMother, CatboostRegressorMother]
+        The Catboost estimator to be used for computing feature importances.
         The importances ave to be percentiles, so for the estimator set percentiles=True
     n_estimators : int, default=1000
-        The number of estimators to use in the CatBoost model.
+        The number of estimators to use in the Catboost model.
     random_state: int, default=42
-        Used when training the provided CatBoost model
+        Used when training the provided Catboost model
     max_depth : int, default=None
-        The maximum depth of the trees in the CatBoost model. If None, it is determined from the estimator.
-        Please keep in mind that the CatBoost model will be trained with this depth. Also please keep in mind that
-        for CatBoost only either max_depth or depth can be set, not both. In mother the max_depth is used.
+        The maximum depth of the trees in the Catboost model. If None, it is determined from the estimator.
+        Please keep in mind that the Catboost model will be trained with this depth. Also please keep in mind that
+        for Catboost only either max_depth or depth can be set, not both. In mother the max_depth is used.
 
     Attributes
     feature_importances_ : typing.Optional[np.ndarray]
@@ -238,26 +246,25 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
         Compute `feature_importances_` attribute and optionally fit the base estimator.
 
     _catboost_importances(X: np.ndarray, y: np.ndarray)
-        Internal method to compute feature importances using CatBoost.
+        Internal method to compute feature importances using Catboost.
     """
 
     def __init__(
         self,
-        estimator: typing.Union[CatBoostClassifier, CatBoostRegressor],
+        estimator: typing.Union[CatboostClassifierMother, CatboostRegressorMother],
         percentiles: bool = True,
         scale: bool = False,
         n_estimators: typing.Optional[int] = None,
         random_state: typing.Union[int, np.random.RandomState] = 42,
         max_depth: typing.Optional[int] = None,
     ):
-        self.estimator = estimator
+        self.estimator: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = estimator
         self.feature_importances_: typing.Optional[np.ndarray] = None
         self.n_features_in_: typing.Optional[int] = None
         self.cols: typing.Optional[typing.List[str]] = None
         self.percentiles: bool = percentiles
         self.scale: bool = scale
         self.n_estimators: typing.Optional[int] = n_estimators
-        self.estimator: typing.Union[CatBoostClassifier, CatBoostRegressor] = estimator
         self.random_state: typing.Union[int, np.random.RandomState] = random_state
         if max_depth is None:
             self.max_depth: int = get_tree_depth(estimator)
@@ -296,7 +303,7 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
         self.feature_importances_ = results
         self.n_features_in_ = input_features.shape[1] if np.ndim(input_features) > 1 else 1
 
-        module_logger.info("Initialized catboost feature importance estimator")
+        module_logger.info("Initialized Catboost feature importance estimator")
 
         return self
 
@@ -307,9 +314,9 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
         if thread_count is None or thread_count == 0:
             thread_count = 1
 
-        est = skl_base.clone(self.estimator)
+        est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = skl_base.clone(self.estimator)
 
-        # Set random_seed (CatBoost's preferred parameter) using our random_state value
+        # Set random_seed (Catboost's preferred parameter) using our random_state value
         if isinstance(self.random_state, np.random.RandomState):
             random_seed = self.random_state.randint(1, 42)
         else:
@@ -318,16 +325,18 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
 
         if self.n_estimators is not None:
             module_logger.info("User defined number of estimators was passed so it will be used for the model")
-            est: typing.Union[CatBoostClassifier, CatBoostRegressor] = est.set_params(iterations=self.n_estimators)
+            est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = est.set_params(
+                iterations=self.n_estimators
+            )
 
-        est: typing.Union[CatBoostClassifier, CatBoostRegressor] = est.fit(X, y)
+        est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = est.fit(X, y)
 
         module_logger.debug(f"The number of cores used for feature importance calculation is {str(thread_count)}")
         _importances: typing.List[float] = est.get_feature_importance(
             type=catboost.EFstrType.PredictionValuesChange,
             thread_count=thread_count,
         )
-        module_logger.info("Finished catboost feature importance calculation")
+        module_logger.info("Finished Catboost feature importance calculation")
 
         feature_importances: np.ndarray = np.array(_importances)
 
