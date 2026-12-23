@@ -314,7 +314,7 @@ class MotherCatboostImportance(BaseEstimator, _AbstractImportanceClass):
         if thread_count is None or thread_count == 0:
             thread_count = 1
 
-        est = skl_base.clone(self.estimator)
+        est: typing.Union[CatboostClassifierMother, CatboostRegressorMother] = skl_base.clone(self.estimator)
 
         # Set random_seed (Catboost's preferred parameter) using our random_state value
         if isinstance(self.random_state, np.random.RandomState):
