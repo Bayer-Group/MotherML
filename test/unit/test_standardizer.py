@@ -7,12 +7,13 @@ and edge cases.
 """
 
 import logging
+from io import StringIO
 
 import pytest
 from rdkit import Chem
 
 from mother.preprocessing.standardizer import Standardizer
-from mother.preprocessing.utils import StandardizationFlag
+from mother.preprocessing.utils import StandardizationFlag, extract_log
 
 # Test molecules covering various edge cases
 TEST_MOLECULES = {
@@ -574,3 +575,19 @@ class TestBatchProcessing:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_extract_log_keeps_each_failure_message_whole() -> None:
+    """Every failing step adds one entry, not the characters of the message."""
+    log = StringIO("Running FragmentRemover\nFAILED first\nRunning Normalizer\nFAILED second\n")
+    mol_props: dict[str, list[str]] = {}
+    extract_log(
+        logger_sio=log,
+        mol_props=mol_props,
+        pattern=r"(Removed .*)\n",
+        key="normalizations_applied",
+    )
+    assert mol_props["Failure"] == [
+        "FragmentRemover failed: first",
+        "Normalizer failed: second",
+    ]
