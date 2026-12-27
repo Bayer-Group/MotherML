@@ -5964,7 +5964,7 @@ wheels = [
 
 [[package]]
 name = "umap-learn"
-version = "0.6.0"
+version = "0.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numba", version = "0.62.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
@@ -5975,11 +5975,12 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "threadpoolctl" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/93/61/01c1de38a5e3b19e59afd845ca33a83bf8fe0282f250ef976b06ad153f4c/umap_learn-0.6.0.tar.gz", hash = "sha256:2f56945fdf8470efc12dc79c91d8a091a33d1e03ea3251d76e019da8e3617c38", size = 141068, upload-time = "2026-11-10T13:28:28.981Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b6/e8/e8eba153ac4a90bcfdc47b7218753b0ed5fb0c07e0c524d4a3a03b890ca7/umap_learn-0.6.1.tar.gz", hash = "sha256:967fa6538cb24b1146eb2c95fe38c706bba28cdf07ff1a6db0908e534cb6e94d", size = 200713, upload-time = "2026-12-18T20:07:32.066Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/8b/1f0f17e6515c70940974e5ca962fffdc2ea9da0093344611f9841145e6cb/umap_learn-0.6.0-py3-none-any.whl", hash = "sha256:31f0f6ab31e95463a33404b5228921d24f4314f1607c9db405446ab0fad23663", size = 136975, upload-time = "2026-11-10T13:28:27.411Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/a2/dcfcf0e4862789aa98f35f9281f6c3365b1ebb4ce82534ee912dbce6d0f4/umap_learn-0.6.1-py3-none-any.whl", hash = "sha256:b17d34992b2183bfc2feab050c624a533482f11859cc0443040cef0b5a319398", size = 197346, upload-time = "2026-12-18T20:07:30.636Z" },
 ]
 
 [[package]]
