@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.10 (2026-12-28)
+
+### Chores
+
+- **deps-dev**: Bump pylint from 4.1.5 to 4.2.1
+  ([#217](https://github.com/Bayer-Group/MotherML/pull/217),
+  [`8b8be41`](https://github.com/Bayer-Group/MotherML/commit/8b8be41fd06f8ba9eefbf2e0d61064776a3861fb))
+
+
 ## v4.2.9 (2026-12-27)
 
 ### Chores
