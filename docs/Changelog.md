@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.11 (2026-12-29)
+
+### Chores
+
+- **deps**: Bump actions/upload-pages-artifact from 4.0.0 to 5.0.1
+  ([#219](https://github.com/Bayer-Group/MotherML/pull/219),
+  [`d299cfd`](https://github.com/Bayer-Group/MotherML/commit/d299cfdd109c0da953a2f68323f1a6711bd82293))
+
+
 ## v4.2.10 (2026-12-28)
 
 ### Chores
