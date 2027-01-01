@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.13 (2027-01-01)
+
+### Bug Fixes
+
+- Update markdown-exec for zensical compatibility
+  ([#226](https://github.com/Bayer-Group/MotherML/pull/226),
+  [`48b9260`](https://github.com/Bayer-Group/MotherML/commit/48b92606eb98cd0433d0ca1aa3539334f4b59efe))
+
+### Chores
+
+- **deps-dev**: Bump zensical from 0.0.67 to 0.1.8
+  ([#226](https://github.com/Bayer-Group/MotherML/pull/226),
+  [`48b9260`](https://github.com/Bayer-Group/MotherML/commit/48b92606eb98cd0433d0ca1aa3539334f4b59efe))
+
+
 ## v4.2.12 (2027-01-01)
 
 ### Chores
