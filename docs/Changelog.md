@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.12 (2027-01-01)
+
+### Chores
+
+- **deps**: Bump numpy from 2.3.5 to 2.4.6
+  ([#224](https://github.com/Bayer-Group/MotherML/pull/224),
+  [`d4635a8`](https://github.com/Bayer-Group/MotherML/commit/d4635a8f4b37509d8f030d105a26bbe19e5386f2))
+
+
 ## v4.2.11 (2026-12-29)
 
 ### Chores
