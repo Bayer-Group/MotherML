@@ -79,7 +79,7 @@ def extract_log(logger_sio: StringIO, mol_props: dict[str, Any], pattern: str, k
     failure = re.findall("FAILED (.*?)\n", log_text)
     for t, f in zip(task, failure):
         if "Failure" in mol_props:
-            mol_props["Failure"].extend(f"{t} failed: {f}")
+            mol_props["Failure"].append(f"{t} failed: {f}")
         else:
             mol_props["Failure"] = [f"{t} failed: {f}"]
 
