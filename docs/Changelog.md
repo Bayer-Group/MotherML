@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v4.2.14 (2027-01-02)
+
+### Bug Fixes
+
+- **preprocessing**: Preserve whole standardization failure messages (#208)
+  ([#209](https://github.com/Bayer-Group/MotherML/pull/209),
+  [`b0572f0`](https://github.com/Bayer-Group/MotherML/commit/b0572f0f9365cda86d0315d894b340cb2798d677))
+
+
 ## v4.2.13 (2027-01-01)
 
 ### Bug Fixes
